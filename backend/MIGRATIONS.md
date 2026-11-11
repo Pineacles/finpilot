@@ -43,10 +43,6 @@ The `api` container does this on boot. Requires PostgreSQL 15 or newer
 schema must match the models (`compare_metadata` with type comparison), and
 `downgrade base` followed by `upgrade head` must work.
 
-## Revisions after the baseline
-
-- `0002_mail_cursor_backoff`: three columns on `mail_cursors` for the mail reader's backoff state.
-
 ## Notes on the baseline
 
 - Enumerations are `varchar` plus a CHECK constraint, not Postgres ENUM types,

@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.mail import guard
 from app.mail.dkim import sender_is_safe
 
 SOCKET_TIMEOUT_S = 30
@@ -107,6 +108,8 @@ def config_is_safe(cfg: ImapConfig) -> bool:
 
 
 def _classify(exc: BaseException) -> str:
+    if isinstance(exc, guard.GuardRefused):
+        return REFUSED  # indistinguishable from a refused connection: no probing oracle
     if isinstance(exc, ssl.SSLError):
         return TLS
     if isinstance(exc, socket.gaierror):
@@ -122,11 +125,25 @@ def _classify(exc: BaseException) -> str:
     return UNKNOWN
 
 
+class _PinnedImap(imaplib.IMAP4_SSL):
+    """IMAP over TLS that connects to an address the guard already checked, while TLS still verifies
+    the certificate against the configured host name."""
+
+    def __init__(self, destination: guard.Destination, timeout: int) -> None:
+        self._pinned = destination.address
+        super().__init__(
+            destination.host, destination.port, ssl_context=ssl.create_default_context(), timeout=timeout
+        )
+
+    def _create_socket(self, timeout: float | None) -> ssl.SSLSocket:
+        sock = socket.create_connection((self._pinned, self.port), timeout)
+        wrapped: ssl.SSLSocket = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+        return wrapped
+
+
 def default_client(cfg: ImapConfig) -> imaplib.IMAP4_SSL:
-    """Connect over TLS with certificate and host name verification."""
-    return imaplib.IMAP4_SSL(
-        cfg.host, cfg.port, ssl_context=ssl.create_default_context(), timeout=cfg.timeout_s
-    )
+    """Guard the destination, then connect over TLS to the checked address."""
+    return _PinnedImap(guard.resolve_checked(cfg.host, cfg.port), cfg.timeout_s)
 
 
 def search_date(day: dt.date) -> str:
@@ -243,7 +260,7 @@ def fetch_new(
         raise ImapFailure(CONFIG, "search") from exc
     try:
         client = (factory or default_client)(cfg)
-    except (OSError, imaplib.IMAP4.error) as exc:
+    except (OSError, imaplib.IMAP4.error, guard.GuardRefused) as exc:
         raise ImapFailure(_classify(exc), "connect") from exc
     try:
         return _fetch(client, cfg, cursor, criteria, deadline, max_per_poll, max_bytes)
@@ -326,22 +343,34 @@ _MESSAGES = {
 }
 
 
+MIN_FAILURE_S = 1.0  # a failed test always takes at least this long: a guard refusal is not faster
+
+
+def _failed(started: float, stage: str, code: str) -> ConnectionReport:
+    remaining = MIN_FAILURE_S - (time.monotonic() - started)
+    if remaining > 0:
+        time.sleep(remaining)
+    return ConnectionReport(False, stage, code, _MESSAGES[code])
+
+
 def check_connection(cfg: ImapConfig, *, factory: ClientFactory | None = None) -> ConnectionReport:
-    """Connect, log in and open the folder read only. Reports success or a fixed failure text."""
+    """Connect, log in and open the folder read only. Reports success or a fixed failure text.
+
+    Blocking; call through `asyncio.to_thread`. Failures are padded to a minimum duration so a
+    destination refused by the guard cannot be told apart from a failed connection by timing."""
+    started = time.monotonic()
     if not config_is_safe(cfg):
-        return ConnectionReport(False, "config", CONFIG, _MESSAGES[CONFIG])
+        return _failed(started, "config", CONFIG)
     try:
         client = (factory or default_client)(cfg)
-    except (OSError, imaplib.IMAP4.error) as exc:
-        code = _classify(exc)
-        return ConnectionReport(False, "connect", code, _MESSAGES[code])
+    except (OSError, imaplib.IMAP4.error, guard.GuardRefused) as exc:
+        return _failed(started, "connect", _classify(exc))
     try:
         _open_readonly(client, cfg)
     except ImapFailure as failure:
-        return ConnectionReport(False, failure.stage, failure.code, _MESSAGES[failure.code])
+        return _failed(started, failure.stage, failure.code)
     except (OSError, imaplib.IMAP4.error) as exc:
-        code = _classify(exc)
-        return ConnectionReport(False, "session", code, _MESSAGES[code])
+        return _failed(started, "session", _classify(exc))
     finally:
         _close(client)
     return ConnectionReport(True, "done", None, "Connected and the folder can be read.")

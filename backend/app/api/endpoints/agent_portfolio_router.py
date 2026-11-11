@@ -308,11 +308,11 @@ async def agent_list_import_profiles(
     return await import_profile_service.list_profiles(db, user.id)
 
 
-# ── Gmail Poll ───────────────────────────────────────────────────
+# ── Mail poll ───────────────────────────────────────────────────
 
 
-@router.post("/gmail/poll")
-async def agent_poll_gmail(
+@router.post("/mail/poll")
+async def agent_poll_mail(
     user: User = Depends(get_user_by_api_key),
     db: AsyncSession = Depends(get_db),
 ):

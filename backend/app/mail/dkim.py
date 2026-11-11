@@ -28,8 +28,8 @@ _SENDER = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+$|^@?[A-Za-z0-9.\-]+\.
 _DKIM_DOMAIN = re.compile(r"header\.(?:d|i)=@?([A-Za-z0-9.\-]+)", re.IGNORECASE)
 _AUTHSERV = re.compile(r"^[A-Za-z0-9.\-]+$")
 
-GMAIL_HOSTS = ("imap.gmail.com", "imap.googlemail.com")
-GMAIL_AUTHSERV = "mx.google.com"
+# authserv-id per known IMAP host (the user may always set `mail_trusted_authserv` for any other provider)
+KNOWN_AUTHSERV = {"imap.gmail.com": "mx.google.com", "imap.googlemail.com": "mx.google.com"}
 
 
 def sender_is_safe(value: str) -> bool:
@@ -44,8 +44,9 @@ def normalize_sender(value: str) -> str:
 
 
 def default_authserv(imap_host: str) -> tuple[str, ...]:
-    """The authserv-id to trust when the user did not set one: known for Gmail only, else none."""
-    return (GMAIL_AUTHSERV,) if imap_host.strip().lower() in GMAIL_HOSTS else ()
+    """The authserv-id to trust when the user did not set one: known for a few large providers, else none."""
+    known = KNOWN_AUTHSERV.get(imap_host.strip().lower())
+    return (known,) if known else ()
 
 
 def parse_authserv(value: str) -> tuple[str, ...]:

@@ -255,6 +255,22 @@ async def _finish(
     await db.commit()
 
 
+async def is_due(db: AsyncSession, user_id: str) -> bool:
+    """Whether a scheduled tick should poll this user now: configured, not off, interval elapsed and
+    not backing off. Cheap (settings and one cursor row); used by the job to skip without a run row."""
+    now = clock.utcnow()
+    try:
+        settings = await load_settings(db, user_id)
+    except MailConfigError:
+        cursor = await _get_cursor(db, user_id, "config")
+        return cursor is None or cursor.next_attempt_at is None or cursor.next_attempt_at <= now
+    if settings is None or settings.poll_minutes == 0:
+        return False
+    cfg = settings.imap
+    cursor = await _get_cursor(db, user_id, mailbox_key(cfg.username, cfg.host, cfg.folder))
+    return _not_due(cursor, settings, now) is None
+
+
 async def poll_mailbox(db: AsyncSession, user: User, *, force: bool = False) -> PollResult:
     """Poll the user's mailbox once. `force` ignores the interval and the backoff (manual runs).
 

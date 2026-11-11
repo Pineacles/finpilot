@@ -33,8 +33,20 @@ every received mail (open "show original" on any mail and look for it). For Gmai
 
 Example for Gmail: turn on 2-step verification, create an app password under the account's
 security settings, then use host `imap.gmail.com`, your address as user name and the 16 character
-app password. Use "Test connection" (`POST /api/sync/gmail/test`) to check the login: it answers
+app password. Use "Test connection" (`POST /api/sync/mail/test`) to check the login: it answers
 success or a fixed failure text and never repeats what the server said.
+
+## Where it may connect
+
+The host and port are user input, so every connection goes through `app/mail/guard.py`, which
+applies the rules of the outbound URL guard: the host must be a valid host name or IP literal, the
+port must be in `MAIL_ALLOWED_PORTS` (default `993`, TLS only), and every address the host resolves
+to must be public (no loopback, private, link-local, CGNAT, multicast or reserved addresses,
+IPv4-mapped IPv6 included) unless the host is listed in `ALLOWED_PRIVATE_HOSTS` (for a mail server on
+your own network). The connection goes to the address that was checked while TLS still verifies the
+certificate against the host name. A refusal looks like any failed connection (code `refused`), and
+failed connection tests always take at least a second, so the answer does not reveal what exists
+on the internal network. The connection test is rate limited like the login.
 
 ## What the reader trusts
 
@@ -56,8 +68,9 @@ there once you have real samples.
 
 ## How it runs
 
-- Job `mail_poll`, per user, ticks every minute and polls when the user's interval is due.
-  Manual: "Poll now" (`POST /api/sync/gmail`) or `python -m app.cli run-job mail_poll --email ...`
+- Job `mail_poll`, per user, ticks every minute and polls when the user's interval is due. A tick that
+  is not due writes no `job_runs` row; only real runs are recorded.
+  Manual: "Poll now" (`POST /api/sync/mail`) or `python -m app.cli run-job mail_poll --email ...`
   (both ignore interval and backoff).
 - IMAP runs in a worker thread (30 s socket timeout, 2 minute deadline), one poll per user at a
   time, one user's failure never affects another.
@@ -67,7 +80,7 @@ there once you have real samples.
   UIDVALIDITY rescans the last 14 days; duplicates are impossible because notifications are
   idempotent by Message-ID.
 - Failures back off exponentially (the interval doubled per consecutive failure, capped at 6 h).
-  `GET /api/sync/status` (source `gmail`) shows the last success, the error class (`dns`,
+  `GET /api/sync/status` (source `mail`) shows the last success, the error class (`dns`,
   `refused`, `tls`, `timeout`, `auth`, `folder`, `protocol`, `config`, `storage`, `unknown`), the
   streak start and the next attempt. After 3 failures in a row the review queue shows a
   `mail_connection` item ("failing since ...").

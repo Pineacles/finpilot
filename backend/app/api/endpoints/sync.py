@@ -2,13 +2,14 @@ import asyncio
 import dataclasses
 from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core import clock
 from app.core.database import get_db
+from app.core.ratelimit import LOGIN_LIMIT, limiter
 from app.jobs import mail_poll
 from app.jobs.runner import execute_job
 from app.mail import config as mail_config
@@ -18,22 +19,21 @@ from app.models.jobs import JobRun
 from app.models.ledger import MailCursor
 from app.models.user import User
 from app.schemas.stock import SyncStatusResponse
-from app.schemas.sync import GmailPollResponse, MailTestResponse
+from app.schemas.sync import MailPollResponse, MailTestResponse
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
 # API source name -> job. Rows are the user's own or global (user_id null, e.g. quotes, backup).
-# The source name "gmail" is kept for the current settings page; the reader works with any IMAP provider.
 _JOBS = {
-    "gmail": mail_poll.JOB_NAME,
+    "mail": mail_poll.JOB_NAME,
     "portfolio_snapshot": "portfolio_snapshot",
     "quotes": "quotes_refresh",
     "backup": "backup_check",
 }
 
 
-@router.post("/gmail", response_model=GmailPollResponse)
-async def trigger_gmail_poll(
+@router.post("/mail", response_model=MailPollResponse)
+async def trigger_mail_poll(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -48,8 +48,10 @@ async def trigger_gmail_poll(
     }
 
 
-@router.post("/gmail/test", response_model=MailTestResponse)
+@router.post("/mail/test", response_model=MailTestResponse)
+@limiter.limit(LOGIN_LIMIT)
 async def test_mail_connection(
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -106,7 +108,7 @@ async def get_sync_status(
             .limit(1)
         )
         log = result.scalar_one_or_none()
-        extra = await _mail_state(db, user.id) if source == "gmail" else {}
+        extra = await _mail_state(db, user.id) if source == "mail" else {}
         if log:
             results.append(
                 SyncStatusResponse(

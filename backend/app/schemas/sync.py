@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from app.core.money import MoneyOut
 
 
-class GmailPollResponse(BaseModel):
+class MailPollResponse(BaseModel):
     status: str
     new_transactions: int
     balance: MoneyOut | None

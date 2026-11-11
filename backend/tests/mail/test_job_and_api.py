@@ -24,16 +24,32 @@ async def test_job_is_registered_per_user_with_a_timeout():
     assert job.per_user and job.timeout_s > 0 and job.schedule.seconds == 60
 
 
-async def test_idle_ticks_do_not_fill_job_runs(db, mail_user, box):
+async def test_idle_ticks_write_no_job_run(db, mail_user, box):
     box.add(make_mail())
     first = await execute_job(db, mail_poll.JOB, mail_user.id)
     assert first.status == "ok" and first.items == 1
     for _ in range(3):  # not due yet
         assert (await execute_job(db, mail_poll.JOB, mail_user.id)).status == "skipped"
-    skipped = (
-        await db.execute(select(func.count()).select_from(JobRun).where(JobRun.status == "skipped"))
+    runs = (
+        await db.execute(select(func.count()).select_from(JobRun).where(JobRun.job == "mail_poll"))
     ).scalar_one()
-    assert skipped == 1
+    assert runs == 1  # only the real run is recorded
+
+
+async def test_unconfigured_and_backing_off_users_write_no_run(db, user_id, box):
+    assert (await execute_job(db, mail_poll.JOB, user_id)).status == "skipped"
+    assert (await db.execute(select(func.count()).select_from(JobRun))).scalar_one() == 0
+
+
+async def test_backing_off_user_writes_no_run_until_the_retry_is_due(db, mail_user, box):
+    box.connect_error = TimeoutError("x")
+    assert (await execute_job(db, mail_poll.JOB, mail_user.id)).status == "failed"
+    for _ in range(3):
+        assert (await execute_job(db, mail_poll.JOB, mail_user.id)).status == "skipped"
+    runs = (
+        await db.execute(select(func.count()).select_from(JobRun).where(JobRun.job == "mail_poll"))
+    ).scalar_one()
+    assert runs == 1
 
 
 async def test_manual_run_ignores_the_interval(db, mail_user, box):
@@ -70,10 +86,10 @@ async def test_sync_endpoint_old_response_shape_and_status(auth_client, db, box)
     await bank(db, auth_client.user.id)
     await configure(db, auth_client.user.id)
     box.add(make_mail())
-    resp = await auth_client.post("/api/sync/gmail")
+    resp = await auth_client.post("/api/sync/mail")
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok", "new_transactions": 1, "balance": None, "errors": []}
-    status = {r["source"]: r for r in (await auth_client.get("/api/sync/status")).json()}["gmail"]
+    status = {r["source"]: r for r in (await auth_client.get("/api/sync/status")).json()}["mail"]
     assert status["status"] == "success" and status["records_synced"] == 1
     assert status["last_success_at"] and status["error_class"] is None and status["consecutive_failures"] == 0
 
@@ -81,9 +97,9 @@ async def test_sync_endpoint_old_response_shape_and_status(auth_client, db, box)
 async def test_sync_status_shows_error_class_and_backoff(auth_client, db, box):
     await configure(db, auth_client.user.id)
     box.login_error = True
-    resp = await auth_client.post("/api/sync/gmail")
+    resp = await auth_client.post("/api/sync/mail")
     assert resp.json()["status"] == "failed" and resp.json()["errors"] == ["Mail connection failed: auth"]
-    status = {r["source"]: r for r in (await auth_client.get("/api/sync/status")).json()}["gmail"]
+    status = {r["source"]: r for r in (await auth_client.get("/api/sync/status")).json()}["mail"]
     assert status["status"] == "failed" and status["error_class"] == "auth"
     assert status["consecutive_failures"] == 1 and status["failing_since"] and status["backoff_until"]
     assert PASSWORD not in json.dumps(status)
@@ -108,10 +124,10 @@ async def test_review_queue_shows_a_failing_connection_after_repeated_failures(d
 
 async def test_connection_test_reports_without_echoing_the_server(auth_client, db, box):
     await configure(db, auth_client.user.id)
-    ok = await auth_client.post("/api/sync/gmail/test")
+    ok = await auth_client.post("/api/sync/mail/test")
     assert ok.status_code == 200 and ok.json()["ok"] is True
     box.login_error = True
-    bad = await auth_client.post("/api/sync/gmail/test")
+    bad = await auth_client.post("/api/sync/mail/test")
     body = bad.json()
     assert body["ok"] is False and body["error_class"] == "auth" and body["stage"] == "login"
     assert PASSWORD not in bad.text and "AUTHENTICATIONFAILED" not in bad.text
@@ -119,7 +135,7 @@ async def test_connection_test_reports_without_echoing_the_server(auth_client, d
 
 
 async def test_connection_test_without_settings(auth_client):
-    body = (await auth_client.post("/api/sync/gmail/test")).json()
+    body = (await auth_client.post("/api/sync/mail/test")).json()
     assert body["ok"] is False and body["error_class"] == "config"
 
 
@@ -140,7 +156,7 @@ async def test_settings_api_masks_the_password_and_validates(auth_client, db, ca
     assert put.status_code == 200 and PASSWORD not in put.text
     got = await auth_client.get("/api/settings")
     assert got.json()["settings"]["mail_password"] == "********" and PASSWORD not in got.text
-    assert "mail_imap_host" in got.json()["groups"]["gmail"]["keys"]
+    assert "mail_imap_host" in got.json()["groups"]["mail"]["keys"]
     raw = (
         await db.execute(select(__import__("app.models.settings", fromlist=["UserSetting"]).UserSetting))
     ).scalars()

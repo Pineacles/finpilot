@@ -84,6 +84,8 @@ async def get_batch(db: AsyncSession, user_id: str, batch_id: str) -> BatchDetai
         report.status = row.status
         report.reconciliation = row.reconciliation
         report.reconciliation_diff = row.reconciliation_diff
+        report.adjustment = row.adjustment_amount
+        report.adjustment_reason = row.adjustment_reason
         detail.report = report
     return detail
 

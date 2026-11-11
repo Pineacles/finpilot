@@ -68,7 +68,7 @@ async def get_settings(
                 "label": "Agent",
                 "keys": ["agent_endpoint", "agent_auth_header"],
             },
-            "gmail": {  # group key kept until the PWA; the keys are generic IMAP settings
+            "mail": {
                 "label": "Mail (Bank Notifications)",
                 "keys": [
                     "mail_imap_host",

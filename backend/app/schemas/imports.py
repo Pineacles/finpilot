@@ -30,6 +30,8 @@ class BatchSummary(BaseModel):
     rows_failed: int
     reconciliation: str  # not_applicable | balanced | mismatch | gap
     reconciliation_diff: MoneyOut | None
+    adjustment_amount: MoneyOut | None = None  # a difference the user accepted (review action)
+    adjustment_reason: str | None = None
     error: str | None
     created_at: datetime
     committed_at: datetime | None
@@ -42,6 +44,22 @@ class BatchDetail(BatchSummary):
 
 
 class ReviewItem(BaseModel):
+    """One open item of the review queue (`GET /api/review`, the only endpoint). Every action is a POST
+    (under `/api/review`, `resolve` under the card statements API) that checks the item belongs to the caller (404 otherwise).
+
+    kind -> actions:
+    - `batch` (statement failed, mismatch, gap): `accept_difference` (mismatch only)
+    - `card_statement` (bill that does not match its purchases): `resolve`
+    - `transaction` (needs_review): `restore` (void), `move_to_booked` (void, not in statement, edited),
+      `swap_match` (ambiguous match), `dismiss` (possible duplicate or ambiguous match)
+    - `deleted_transaction` and `expired_pending`: `restore`
+    - `notification` (unrouted or unparsed): `assign_account` and `dismiss` (unrouted), `reparse` and
+      `dismiss` (unparsed)
+    - `balance_observation` (a bank balance the ledger does not reproduce): none
+    - `rule` (disabled by repeated regex timeouts): none
+    - `mail_connection` (the mail reader has failed several polls in a row): none
+    """
+
     kind: str  # batch | card_statement | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule | mail_connection
     id: str
     reason: str
@@ -49,9 +67,7 @@ class ReviewItem(BaseModel):
     occurred_at: datetime | None = None
     difference: MoneyOut | None = None
     detail: dict[str, Any] = Field(default_factory=dict)
-    actions: list[str] = Field(
-        default_factory=list
-    )  # restore | swap_match | assign_account | reparse | dismiss | resolve
+    actions: list[str] = Field(default_factory=list)  # see ReviewItem docstring for every kind and action
 
 
 class ReviewQueue(BaseModel):

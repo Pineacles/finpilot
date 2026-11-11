@@ -73,6 +73,17 @@ async def _finish(db: AsyncSession, run_id: int, outcome: RunOutcome, finished: 
     await db.commit()
 
 
+async def _is_due(db: AsyncSession, job: Job, user_id: str | None) -> bool:
+    """The job's own due check; a check that fails counts as due, so the run is recorded and fails visibly."""
+    assert job.due is not None
+    try:
+        return await job.due(db, user_id)
+    except Exception as exc:
+        logger.warning("job %s: due check failed: %s", job.name, type(exc).__name__)
+        await db.rollback()
+        return True
+
+
 async def execute_job(
     db: AsyncSession,
     job: Job,
@@ -83,6 +94,8 @@ async def execute_job(
 ) -> RunOutcome:
     """Run `job` once on `db` and record it. Never raises (except for cancellation, which is
     recorded as a failed run first): the caller's loop must survive any job."""
+    if job.due is not None and not manual and not await _is_due(db, job, user_id):
+        return RunOutcome(job.name, user_id, JobStatus.SKIPPED, 0, None)  # not a real run: no row
     started = clock()
     row = JobRun(user_id=user_id, job=job.name, started_at=started, status=JobStatus.RUNNING, items=0)
     db.add(row)

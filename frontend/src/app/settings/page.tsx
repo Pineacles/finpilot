@@ -32,7 +32,7 @@ const PLACEHOLDERS: Record<string, string> = {
   mail_trusted_authserv: "mx.example.com",
 };
 const SENSITIVE = new Set(["agent_auth_header", "mail_password"]);
-const GROUP_ICONS: Record<string, typeof Brain> = { agent: Bot, gmail: Mail };
+const GROUP_ICONS: Record<string, typeof Brain> = { agent: Bot, mail: Mail };
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -41,7 +41,7 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [syncing, setSyncing] = useState<string | null>(null);
-  const [gmailResult, setGmailResult] = useState<string | null>(null);
+  const [mailResult, setMailResult] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus[]>([]);
 
   useEffect(() => {
@@ -60,16 +60,16 @@ export default function SettingsPage() {
     } finally { setSaving(false); }
   };
 
-  const handleSync = async (source: "gmail") => {
-    setSyncing(source); setGmailResult(null);
+  const handleSync = async (source: "mail") => {
+    setSyncing(source); setMailResult(null);
     if (Object.keys(edits).length > 0) {
       await api.updateSettings(edits);
       const d = await api.getSettings();
       setSettings(d.settings); setEdits({});
     }
     try {
-      const r = await api.syncGmail();
-      setGmailResult(
+      const r = await api.syncMail();
+      setMailResult(
         r.balance !== null
           ? `${r.new_transactions} new. Balance: CHF ${r.balance.toLocaleString("de-CH", { minimumFractionDigits: 2 })}`
           : `${r.new_transactions} new.${r.errors.length ? " " + r.errors.join(", ") : ""}`
@@ -186,7 +186,7 @@ export default function SettingsPage() {
               })}
             </div>
 
-            {groupKey === "gmail" && (
+            {groupKey === "mail" && (
               <div className="mt-5 pt-5 border-t border-border">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -201,15 +201,15 @@ export default function SettingsPage() {
                   </div>
                   <Button
                     variant="outline"
-                    onClick={() => handleSync("gmail")}
-                    disabled={syncing === "gmail"}
+                    onClick={() => handleSync("mail")}
+                    disabled={syncing === "mail"}
                     className="rounded-xl"
                   >
-                    <RefreshCw className={`h-4 w-4 mr-1.5 ${syncing === "gmail" ? "animate-spin" : ""}`} />
+                    <RefreshCw className={`h-4 w-4 mr-1.5 ${syncing === "mail" ? "animate-spin" : ""}`} />
                     Poll now
                   </Button>
                 </div>
-                {gmailResult && <p className="text-[13px] text-emerald-500 mt-2">{gmailResult}</p>}
+                {mailResult && <p className="text-[13px] text-emerald-500 mt-2">{mailResult}</p>}
               </div>
             )}
           </GlassCard>

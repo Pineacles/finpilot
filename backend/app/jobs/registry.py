@@ -86,6 +86,8 @@ class JobResult:
 
 
 JobFn = Callable[[AsyncSession, JobContext], Awaitable[JobResult]]
+# Optional cheap check before a scheduled run: False means "nothing to do now", and no run row is written.
+DueFn = Callable[[AsyncSession, str | None], Awaitable[bool]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +97,7 @@ class Job:
     per_user: bool
     run: JobFn
     timeout_s: int = 300
+    due: DueFn | None = None  # skipped for manual runs
 
 
 _REGISTRY: dict[str, Job] = {}

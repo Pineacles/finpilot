@@ -63,4 +63,4 @@ async def test_sync_status_reads_job_runs(auth_client, db):
     assert resp.status_code == 200
     by_source = {r["source"]: r for r in resp.json()}
     assert by_source["quotes"]["status"] == "success" and by_source["quotes"]["records_synced"] == 7
-    assert by_source["gmail"]["status"] == "never"
+    assert by_source["mail"]["status"] == "never"

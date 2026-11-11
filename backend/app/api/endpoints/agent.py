@@ -5,7 +5,7 @@ The agent can do everything a user can do through these endpoints.
 
 This module is a thin aggregator. The actual route implementations live in:
   - agent_finance_router.py   : summaries, stats, transactions, categorize
-  - agent_portfolio_router.py : trades, import, gmail, goals, milestones
+  - agent_portfolio_router.py : trades, import, mail, goals, milestones
 """
 
 from fastapi import APIRouter

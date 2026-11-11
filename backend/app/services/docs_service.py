@@ -39,7 +39,7 @@ _GROUP_LABELS = {
     "milestones": "Milestones",
     "watchlist": "Watchlist",
     "import": "Import",
-    "gmail": "Gmail sync",
+    "mail": "Mail sync",
 }
 
 _GROUP_ORDER = [
@@ -58,7 +58,7 @@ _GROUP_ORDER = [
     "milestones",
     "watchlist",
     "import",
-    "gmail",
+    "mail",
 ]
 
 

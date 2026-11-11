@@ -34,13 +34,13 @@ from app.connectors.base import ColumnMapping, ParsedStatement, ParseError, Pars
 from app.core import clock
 from app.core.config import settings
 from app.core.errors import DomainError, Invalid, NotFound, Unprocessable
-from app.ingest import apply, batches, categorize_step, dedup, expire, matching, reconcile, routing, settle
+from app.ingest import apply, batches, categorize_step, dedup, matching, reconcile, routing, settle
 from app.ingest.normalize import normalize_lines
 from app.ingest.report import ImportReport, LogEntry, StatementReport
 from app.models.account import Account
 from app.models.ledger import ImportBatch, Transaction
 from app.models.user import User
-from app.services import audit
+from app.services import audit, rules
 from app.services.actor import Actor
 from app.services.ownership import get_owned
 
@@ -213,37 +213,30 @@ async def _import_statement_rows(
         statement.opening_balance,
         statement.closing_balance,
     )
-    anchor_kept = await reconcile.reanchor(db, account, span)
-    others = await reconcile.statements_with_balances(db, account.id, batch.id)
-    check = await reconcile.evaluate(db, account, span, independent=bool(others) or anchor_kept)
-    voided = await expire.apply_statement_authority(
-        db,
-        user_id=user_id,
-        account_id=account.id,
-        period_start=statement.period_start,
-        period_end=statement.period_end,
-        policy=connector.MATCH_POLICY,
-        balanced=check.balanced,
-    )
-
     sr.rows_inserted = len(applied.inserted)
     sr.rows_merged = len(applied.merged)
     sr.rows_duplicate = len(split.duplicates)
+    sr.categorized = outcome.categorized
+    sr.uncategorized = outcome.uncategorized
+    sr.merges = applied.notes[:MAX_MERGE_NOTES]
+    await batches.commit_part(db, batch, sr, parts_total)
+    # The chain refresh decides the statement's status (and applies statement authority when it is
+    # `balanced`), so the report below carries the status AFTER it, not an earlier guess.
+    refreshed = await reconcile.refresh_detailed(db, account)
+    voided = refreshed.voided.get(batch.id, 0)
+    sr.voided = voided
+    sr.reconciliation = batch.reconciliation
+    sr.reconciliation_diff = batch.reconciliation_diff
+    sr.warnings = list(statement.warnings)
     if split.cross_source_matches:
         sr.warnings.append(
             f"{split.cross_source_matches} lines were already imported from another source of this account"
         )
     sr.bills_linked = context.bills_linked
     sr.bills_mismatched = context.bills_mismatched
-    sr.categorized = outcome.categorized
-    sr.uncategorized = outcome.uncategorized
-    sr.voided = voided
-    sr.reconciliation = check.status
-    sr.reconciliation_diff = check.diff
-    sr.merges = applied.notes[:MAX_MERGE_NOTES]
-    sr.warnings = list(statement.warnings)
-    if check.status in ("gap", "mismatch") and check.reason:
-        sr.review_reasons.append(check.reason)
+    reason = _reconciliation_reason(sr.reconciliation)
+    if reason:
+        sr.review_reasons.append(reason)
     if flagged_duplicates:
         sr.review_reasons.append(
             f"{flagged_duplicates} lines may be the same payment as a row another source imported"
@@ -256,13 +249,19 @@ async def _import_statement_rows(
         sr.review_reasons.append(f"{applied.flagged} merged transactions need a second look")
     sr.needs_review = bool(sr.review_reasons)
     sr.log = _summary_log(sr, outcome, voided)
-    await batches.commit_part(db, batch, sr, parts_total)
-    await reconcile.refresh_chain(db, account)
+    await batches.store_report(db, batch, sr, parts_total)
     await reconcile.record_observations(db, account, batch, span)
     # settlement rows are never categorized: they are no spending
     return [
         r.id for r in (*applied.inserted, *applied.merged) if r.category_id is None and r.kind == "regular"
     ]
+
+
+_RECONCILIATION_REASONS = {"gap": reconcile.GAP_REASON, "mismatch": reconcile.MISMATCH_REASON}
+
+
+def _reconciliation_reason(status: str) -> str | None:
+    return _RECONCILIATION_REASONS.get(status)
 
 
 async def _flag_possible_duplicates(
@@ -367,6 +366,7 @@ async def _import_statement(
                 data=data,
                 raw_token=raw_token,
             )
+        await rules.persist_disabled(db)
         return sr, open_ids
     except (ParseError, DomainError, IntegrityError) as exc:
         sr.status = "failed"
@@ -387,6 +387,7 @@ async def _import_statement(
         else:
             sr.error = str(exc)
         sr.log = [LogEntry(msg=f"Statement {part_index + 1} was not imported: {sr.error}", detail="error")]
+        await rules.persist_disabled(db)  # a rule switched off inside the rolled-back savepoint stays off
         await batches.record_failure(
             db,
             user_id=user_id,

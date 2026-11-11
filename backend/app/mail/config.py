@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors import registry
 from app.connectors.base import LiveConnector
-from app.mail import dkim
+from app.mail import dkim, guard
 from app.mail.imap_client import ImapConfig, config_is_safe
 from app.services.settings import get_setting
 
@@ -99,6 +99,9 @@ def _connector_senders(
 
 def validate_updates(values: Mapping[str, str]) -> None:
     """Check mail settings about to be saved; raises `MailConfigError` with a user-facing reason."""
+    host = values.get("mail_imap_host", "").strip()
+    if host and not guard.host_is_valid(host):
+        raise MailConfigError("mail_imap_host is not a valid host name")
     if "mail_imap_port" in values and values["mail_imap_port"].strip():
         _port(values["mail_imap_port"])
     if "mail_poll_minutes" in values and values["mail_poll_minutes"].strip():
@@ -118,6 +121,8 @@ def validate_updates(values: Mapping[str, str]) -> None:
 def _port(raw: str) -> int:
     if not raw.strip().isdigit() or not 0 < int(raw) < 65536:
         raise MailConfigError("mail_imap_port must be a port number")
+    if not guard.port_is_allowed(int(raw)):
+        raise MailConfigError("mail_imap_port is not an allowed TLS port")
     return int(raw)
 
 
@@ -156,6 +161,8 @@ async def load(db: AsyncSession, user_id: str) -> MailSettings | None:
     authserv = authserv or dkim.default_authserv(host)
     if not authserv:
         raise MailConfigError("mail_trusted_authserv is required for this provider")
+    if not guard.host_is_valid(host):
+        raise MailConfigError("mail_imap_host is not a valid host name")
     imap = ImapConfig(
         host=host,
         port=_port(port_raw) if port_raw else DEFAULT_PORT,
