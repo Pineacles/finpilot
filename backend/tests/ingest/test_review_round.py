@@ -361,7 +361,9 @@ async def test_edited_unmatched_pending_is_voided_flagged_and_restorable(db, use
     )
     await run_import(db, user_id, feb, "feb.xml")
     account = await _the_account(db, user_id)
-    edited = await add_pending(db, user_id, account.id, date(2026, 3, 6), "-1.00", notes="mine")
+    edited = await add_pending(
+        db, user_id, account.id, date(2026, 3, 6), "-1.00", notes="mine", notes_source="user"
+    )
     march = camt(
         [entry("2026-03-10", "-12.30", "Bakery", ref="R1")],
         start="2026-03-01",
@@ -502,7 +504,14 @@ async def _ambiguous(db, user_id):
     account = await make_account(db, user_id)
     plain = await add_pending(db, user_id, account.id, date(2026, 3, 9), "-20.00", merchant_raw="Alpha")
     edited = await add_pending(
-        db, user_id, account.id, date(2026, 3, 9), "-20.00", merchant_raw="Beta", notes="mine"
+        db,
+        user_id,
+        account.id,
+        date(2026, 3, 9),
+        "-20.00",
+        merchant_raw="Beta",
+        notes="mine",
+        notes_source="user",
     )
     data = camt(
         [entry("2026-03-10", "-20.00", "Shop", ref="R1")], start="2026-03-01", end="2026-03-31", opening=None
@@ -530,8 +539,8 @@ async def test_swap_moves_the_line_to_the_competing_pending_row(db, user_id):
 
 async def test_swap_exchanges_two_lines_of_one_statement(db, user_id):
     account = await make_account(db, user_id)
-    a = await add_pending(db, user_id, account.id, date(2026, 3, 9), "-20.00", notes="a")
-    b = await add_pending(db, user_id, account.id, date(2026, 3, 9), "-20.00", notes="b")
+    a = await add_pending(db, user_id, account.id, date(2026, 3, 9), "-20.00", notes="a", notes_source="user")
+    b = await add_pending(db, user_id, account.id, date(2026, 3, 9), "-20.00", notes="b", notes_source="user")
     data = camt(
         [
             entry("2026-03-10", "-20.00", "Alpha store", ref="R1"),

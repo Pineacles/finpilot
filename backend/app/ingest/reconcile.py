@@ -11,7 +11,10 @@ Three checks, in this order:
    the account must equal the closing balance (`mismatch` with the difference otherwise, for
    example after a row was deleted by hand).
 
-A statement is `balanced` only when all three hold. Statements without balances (CSV, PDF) are
+A statement is `balanced` only when all three hold AND something independent confirms it (see
+`evaluate`: a continuous neighbour or a manual anchor, never an unrelated statement elsewhere in
+time). A mismatch the user accepted (`ImportBatch.adjustment_amount`) is added to the ledger side of
+this and every later statement; ledger rows are never changed by it. Statements without balances (CSV, PDF) are
 `not_applicable`: they can never void pending rows, and bill coverage (B.6, a later package)
 is their completeness check. Statuses of committed statements are re-evaluated after every
 import (`refresh_chain`), so a late earlier statement turns an old `gap` into `balanced`.
@@ -20,18 +23,19 @@ import (`refresh_chain`), so a late earlier statement turns an old `gap` into `b
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.connectors.base import ParsedStatement
+from app.connectors.base import BANK_POLICY, MatchPolicy, ParsedStatement
 from app.core import clock
 from app.core.money import ZERO, money_sum
-from app.ingest import batches
+from app.ingest import batches, expire
 from app.models.account import Account, BalanceObservation
-from app.models.enums import ObservationSource, Reconciliation
+from app.models.enums import ObservationSource, OpeningBalanceSource, Reconciliation
 from app.models.ledger import ImportBatch, Transaction
 
 ONE_DAY = dt.timedelta(days=1)
@@ -85,6 +89,10 @@ class Check:
 
 
 NOT_APPLICABLE = Check(Reconciliation.NOT_APPLICABLE.value)
+GAP_REASON = "A statement before this one is missing or does not match"
+MISMATCH_REASON = (
+    "The ledger does not add up to the statement's closing balance (a row is missing, extra or edited)"
+)
 
 
 def check_internal(statement: ParsedStatement) -> Check:
@@ -128,16 +136,27 @@ async def statements_with_balances(
     ]
 
 
+def has_manual_anchor(account: Account) -> bool:
+    """A person set the opening balance (or nothing says a statement did): it is never overwritten."""
+    return (
+        account.opening_balance is not None
+        and account.opening_balance_source != OpeningBalanceSource.DERIVED.value
+    )
+
+
 async def reanchor(db: AsyncSession, account: Account, current: Span | None) -> bool:
-    """Keep `opening_balance` equal to "the balance before the first known booked transaction".
+    """Keep a derived `opening_balance` equal to "the balance before the first known booked transaction".
 
     The earliest statement with balances says what the balance was on its `period_start`; the
     anchor is that opening balance minus every booked row dated before that day (rows from another
     source, an earlier CSV, a manual entry). It is recomputed whenever rows or statements arrive,
-    so the booked balance is right in any import order. An anchor that starts before every
-    statement (set by hand, for example) is left alone and the statements are checked against it.
-    Returns True when such an independent, pre-existing anchor was kept.
+    so the booked balance is right in any import order. Whether an anchor may be replaced is decided
+    by `opening_balance_source`, never by dates: a `manual` anchor is kept and the statements are
+    checked against it (a contradiction shows as `mismatch` with the difference).
+    Returns True when a manual anchor was kept.
     """
+    if has_manual_anchor(account):
+        return True
     spans = await statements_with_balances(db, account.id, current.batch_id if current else None)
     if current is not None and current.has_balances:
         spans.append(current)
@@ -146,15 +165,9 @@ async def reanchor(db: AsyncSession, account: Account, current: Span | None) -> 
     earliest = min(spans, key=lambda s: (s.period_start or dt.date.max, s.period_end or dt.date.max))
     assert earliest.period_start is not None
     assert earliest.opening is not None
-    anchor_date = account.opening_balance_date
-    if (
-        account.opening_balance is not None
-        and anchor_date is not None
-        and earliest.period_start > anchor_date
-    ):
-        return True
     account.opening_balance = earliest.opening - await _booked_before(db, account, earliest.period_start)
     account.opening_balance_date = earliest.period_start
+    account.opening_balance_source = OpeningBalanceSource.DERIVED.value
     await db.flush()
     return False
 
@@ -203,10 +216,20 @@ async def check_continuity(db: AsyncSession, account_id: str, span: Span) -> Che
     if previous is not None and previous.period_end is not None and previous.period_end < span.period_start:
         touching = span.period_start - previous.period_end <= ONE_DAY
         if not touching or previous.closing_balance != span.opening:
-            return Check(
-                Reconciliation.GAP.value, None, "A statement before this one is missing or does not match"
-            )
+            return Check(Reconciliation.GAP.value, None, GAP_REASON)
     return Check(Reconciliation.BALANCED.value)
+
+
+async def adjustments_through(db: AsyncSession, account_id: str, day: dt.date) -> Decimal:
+    """Sum of the accepted differences of the account's statements ending on or before `day`."""
+    return sum(
+        (
+            b.adjustment_amount
+            for b in await batches.committed_batches(db, account_id)
+            if b.adjustment_amount is not None and b.period_end is not None and b.period_end <= day
+        ),
+        ZERO,
+    )
 
 
 async def check_ledger(db: AsyncSession, account: Account, span: Span) -> Check:
@@ -216,50 +239,130 @@ async def check_ledger(db: AsyncSession, account: Account, span: Span) -> Check:
     assert span.period_end is not None
     assert span.closing is not None
     ledger = await booked_balance(db, account, span.period_end)
+    ledger += await adjustments_through(db, account.id, span.period_end)
     diff = span.closing - ledger
     if diff != 0:
-        return Check(
-            Reconciliation.MISMATCH.value,
-            diff,
-            "The ledger does not add up to the statement's closing balance (a row is missing, extra or edited)",
-        )
+        return Check(Reconciliation.MISMATCH.value, diff, MISMATCH_REASON)
     return Check(Reconciliation.BALANCED.value)
 
 
-async def evaluate(db: AsyncSession, account: Account, span: Span, *, independent: bool) -> Check:
-    """Continuity first (`gap`), then the ledger (`mismatch`). `balanced` needs both AND an
-    independent anchor (`independent`: another statement with balances, or an anchor that existed
-    before this one). Without it the ledger check only repeats the statement's own sums, so the
-    result is `unverified`, which never voids pending rows."""
+async def _successor(db: AsyncSession, account_id: str, span: Span) -> ImportBatch | None:
+    """The committed statement with balances that ends closest after this one ends."""
+    assert span.period_end is not None
+    later = [
+        b
+        for b in await batches.committed_batches(db, account_id)
+        if b.id != span.batch_id
+        and b.opening_balance is not None
+        and b.closing_balance is not None
+        and b.period_start is not None
+        and b.period_end is not None
+        and b.period_end > span.period_end
+    ]
+    return min(
+        later, key=lambda b: (b.period_end or dt.date.max, b.period_start or dt.date.max), default=None
+    )
+
+
+async def is_confirmed(db: AsyncSession, account: Account, span: Span, *, manual_anchor: bool) -> bool:
+    """Does anything independent of this statement's own sums confirm it? One of:
+
+    - a manual anchor (a person's balance, checked against the statement);
+    - a continuous predecessor: it ends the day this one starts or the day before, and its closing
+      balance is this opening balance;
+    - a continuous successor: it starts the day this one ends or the day after, and opens with this
+      closing balance.
+
+    An unrelated statement elsewhere in time confirms nothing."""
+    if manual_anchor:
+        return True
+    assert span.period_start is not None
+    assert span.period_end is not None
+    previous = await _predecessor(db, account.id, span)
+    if (
+        previous is not None
+        and previous.period_end is not None
+        and previous.period_end <= span.period_start
+        and span.period_start - previous.period_end <= ONE_DAY
+        and previous.closing_balance == span.opening
+    ):
+        return True
+    following = await _successor(db, account.id, span)
+    return bool(
+        following is not None
+        and following.period_start is not None
+        and following.period_start >= span.period_end
+        and following.period_start - span.period_end <= ONE_DAY
+        and following.opening_balance == span.closing
+    )
+
+
+async def evaluate(db: AsyncSession, account: Account, span: Span, *, manual_anchor: bool) -> Check:
+    """Continuity first (`gap`), then the ledger (`mismatch`). `balanced` needs both AND confirmation
+    (`is_confirmed`). Without it the ledger check only repeats the statement's own sums, so the
+    result is `unverified`, which never voids pending rows. Depends only on the committed
+    statements and ledger rows, never on the order they arrived in."""
     if not span.has_balances:
         return NOT_APPLICABLE
     continuity = await check_continuity(db, account.id, span)
     if not continuity.balanced:
         return continuity
     ledger = await check_ledger(db, account, span)
-    if ledger.balanced and not independent:
+    if ledger.balanced and not await is_confirmed(db, account, span, manual_anchor=manual_anchor):
         return Check(Reconciliation.UNVERIFIED.value, None, None)
     return ledger
 
 
-async def refresh_chain(db: AsyncSession, account: Account) -> dt.date | None:
+@dataclass(frozen=True, slots=True)
+class Refresh:
+    chain_end: dt.date | None
+    voided: dict[str, int]  # batch id -> pending rows its statement authority voided in this refresh
+
+
+def _policy_of(connector_code: str) -> MatchPolicy:
+    """The match policy of a batch's connector (statement authority needs its window)."""
+    from app.connectors import registry
+    from app.connectors.base import ParseError
+    from app.core.config import settings
+
+    try:
+        return registry.get_statement_connector(connector_code, settings).MATCH_POLICY
+    except ParseError:
+        return BANK_POLICY
+
+
+async def refresh_detailed(db: AsyncSession, account: Account) -> Refresh:
     """B.7.4: re-evaluate the committed statements with balances, then set
-    `accounts.reconciled_through` to the end of the balanced chain from the first statement."""
-    await reanchor(db, account, None)
+    `accounts.reconciled_through` to the end of the balanced chain from the first statement.
+
+    A statement that turns `balanced` here (it was `unverified`, `gap` or `mismatch` before, or it is
+    new) gets statement authority applied now: unmatched pending rows of its period are voided
+    (B.3.7). Callers hold the account lock."""
+    manual = await reanchor(db, account, None)
     ordered = await batches.committed_batches(db, account.id)
     chain_end: dt.date | None = None
     broken = False
+    voided: dict[str, int] = {}
     for batch in ordered:
         span = Span.of_batch(batch)
         if not span.has_balances:
             continue
-        others = await statements_with_balances(db, account.id, batch.id)
-        independent = bool(others) or batch.reconciliation == Reconciliation.BALANCED.value
-        result = await evaluate(db, account, span, independent=independent)
+        was_balanced = batch.reconciliation == Reconciliation.BALANCED.value
+        result = await evaluate(db, account, span, manual_anchor=manual)
         batch.reconciliation = result.status
         batch.reconciliation_diff = result.diff
         assert span.period_start is not None
         assert span.period_end is not None
+        if result.balanced and not was_balanced:
+            voided[batch.id] = await expire.apply_statement_authority(
+                db,
+                user_id=account.user_id,
+                account_id=account.id,
+                period_start=span.period_start,
+                period_end=span.period_end,
+                policy=_policy_of(batch.connector),
+                balanced=True,
+            )
         if broken or not result.balanced:
             broken = True
             continue
@@ -269,7 +372,27 @@ async def refresh_chain(db: AsyncSession, account: Account) -> dt.date | None:
         chain_end = max(chain_end, span.period_end) if chain_end else span.period_end
     account.reconciled_through = chain_end
     await db.flush()
-    return chain_end
+    return Refresh(chain_end, voided)
+
+
+async def refresh_chain(db: AsyncSession, account: Account) -> dt.date | None:
+    """`refresh_detailed` for callers that only want the end of the balanced chain."""
+    return (await refresh_detailed(db, account)).chain_end
+
+
+async def lock_accounts(db: AsyncSession, account_ids: Iterable[str]) -> None:
+    """Take the advisory lock of every account, in sorted order (the one order all writers use)."""
+    for account_id in sorted(set(account_ids)):
+        await batches.lock_account(db, account_id)
+
+
+async def refresh_accounts(db: AsyncSession, user_id: str, account_ids: Iterable[str]) -> None:
+    """Re-read each account (the locks are held by the caller) and refresh its chain. Used after a
+    ledger row changes outside an import: delete, restore, swap, manual entries."""
+    for account_id in sorted(set(account_ids)):
+        account = await db.get(Account, account_id, populate_existing=True)
+        if account is not None and account.user_id == user_id:
+            await refresh_chain(db, account)
 
 
 async def record_observations(db: AsyncSession, account: Account, batch: ImportBatch, span: Span) -> None:

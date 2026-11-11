@@ -115,6 +115,7 @@ async def set_account_balance(
     previous = await booked_balance(db, user_id, account)
     booked_sum = await _sum(db, user_id, account.id, ("booked",))
     account.opening_balance = quantize_to(to_decimal(balance), "0.01") - booked_sum
+    account.opening_balance_source = "manual"  # a person's balance: statements never overwrite it
     first_booked = (
         await db.execute(
             select(func.min(Transaction.booking_date)).where(

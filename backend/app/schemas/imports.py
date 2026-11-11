@@ -30,6 +30,8 @@ class BatchSummary(BaseModel):
     rows_failed: int
     reconciliation: str  # not_applicable | balanced | mismatch | gap
     reconciliation_diff: MoneyOut | None
+    adjustment_amount: MoneyOut | None = None  # a difference the user accepted (review action)
+    adjustment_reason: str | None = None
     error: str | None
     created_at: datetime
     committed_at: datetime | None
@@ -49,7 +51,9 @@ class ReviewItem(BaseModel):
     occurred_at: datetime | None = None
     difference: MoneyOut | None = None
     detail: dict[str, Any] = Field(default_factory=dict)
-    actions: list[str] = Field(default_factory=list)  # restore | swap_match
+    actions: list[str] = Field(
+        default_factory=list
+    )  # restore | swap_match | dismiss | move_to_booked | accept_difference
 
 
 class ReviewQueue(BaseModel):

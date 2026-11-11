@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     false,
     text,
 )
@@ -28,6 +29,7 @@ from app.models.enums import (
     BatchStatus,
     CardStatementStatus,
     CategorySource,
+    NotesSource,
     NotificationStatus,
     Reconciliation,
     TransactionKind,
@@ -54,6 +56,19 @@ def _default_booking_date(context: DefaultExecutionContext) -> dt.date | None:
     return params.get("date") if params.get("status") == "booked" else None
 
 
+# A pending row that nobody gave an expiry still ends: the longest connector time to live (the card
+# policy). Connectors and the live ingest set their own; this is the guarantee behind them.
+DEFAULT_PENDING_TTL_DAYS = 40
+
+
+def _default_pending_expiry(context: DefaultExecutionContext) -> dt.datetime | None:
+    """Pending rows built without `pending_expires_at` get one, so the daily expiry job sees them."""
+    params = context.get_current_parameters()
+    if params.get("status") != "pending":
+        return None
+    return now_utc() + dt.timedelta(days=DEFAULT_PENDING_TTL_DAYS)
+
+
 class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (
@@ -71,6 +86,8 @@ class Transaction(Base):
             name="category_source",
         ),
         CheckConstraint("status <> 'booked' OR booking_date IS NOT NULL", name="booked_has_booking_date"),
+        CheckConstraint("status <> 'pending' OR pending_expires_at IS NOT NULL", name="pending_has_expiry"),
+        CheckConstraint(in_list("notes_source", NotesSource, nullable=True), name="notes_source"),
         CheckConstraint(
             "original_currency IS NULL OR original_amount IS NOT NULL", name="original_currency_amount"
         ),
@@ -131,6 +148,8 @@ class Transaction(Base):
     category_source: Mapped[str | None] = mapped_column(String(12), nullable=True)
     category_confidence: Mapped[Decimal | None] = mapped_column(CONFIDENCE, nullable=True)
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # Who wrote `notes` (user | agent | system). Only a person's notes make a row "edited".
+    notes_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
     external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
     dedup_key: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
@@ -140,7 +159,9 @@ class Transaction(Base):
     match_confidence: Mapped[Decimal | None] = mapped_column(CONFIDENCE, nullable=True)
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     review_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    pending_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pending_expires_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=_default_pending_expiry
+    )
     void_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # References of other sources for the same real payment: {source: external_ref}.
     source_refs: Mapped[dict[str, str]] = mapped_column(
@@ -156,6 +177,14 @@ class Transaction(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc, server_default=NOW
     )
+
+
+@event.listens_for(Transaction, "before_update")
+def _pending_keeps_an_expiry(_mapper: object, _connection: object, target: Transaction) -> None:
+    """A row that BECOMES pending (restored, reverted) gets an expiry too: no pending row can live
+    forever. The CHECK constraint is the backstop for writes that bypass the ORM."""
+    if target.status == "pending" and target.pending_expires_at is None:
+        target.pending_expires_at = now_utc() + dt.timedelta(days=DEFAULT_PENDING_TTL_DAYS)
 
 
 class ImportBatch(Base):
@@ -195,6 +224,11 @@ class ImportBatch(Base):
         String(16), nullable=False, default="not_applicable", server_default="not_applicable"
     )
     reconciliation_diff: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    # A difference the user accepted (review action): counted into the ledger check of this and every
+    # later statement, never written to the ledger rows.
+    adjustment_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    adjustment_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    adjusted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     report: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )

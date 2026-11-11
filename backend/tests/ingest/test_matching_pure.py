@@ -211,9 +211,16 @@ def test_ambiguous_with_user_edits_flags_review() -> None:
     with_merchant = pend(3, merchant_raw="Some Shop")
     (m2,) = assign([plain, with_merchant], [line()], BANK).matches
     assert m2.status is MatchStatus.AMBIGUOUS
-    # notes count as edits
-    (m3,) = assign([plain, pend(4, notes="lunch")], [line()], BANK).matches
+    # notes a person wrote count as edits
+    (m3,) = assign([plain, pend(4, notes="lunch", notes_source="user")], [line()], BANK).matches
     assert m3.status is MatchStatus.AMBIGUOUS
+    # notes an automatic source wrote do not: the rows stay interchangeable
+    (m4,) = assign(
+        [plain, pend(5, notes="Email notification", notes_source="system")], [line()], BANK
+    ).matches
+    assert m4.status is MatchStatus.MATCHED
+    (m5,) = assign([plain, pend(6, notes="no provenance")], [line()], BANK).matches
+    assert m5.status is MatchStatus.MATCHED
 
 
 def test_interchangeable_ambiguity_not_flagged() -> None:

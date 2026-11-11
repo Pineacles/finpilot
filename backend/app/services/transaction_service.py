@@ -12,12 +12,14 @@ from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.ingest import reconcile
+from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
 from app.models.ledger import Transaction
 from app.schemas.finance import TransactionCreate, TransactionResponse, TransactionUpdate
 from app.services.merchant_patterns import set_patterns
-from app.services.ownership import check_owned, get_owned, get_owned_many
+from app.services.ownership import NotOwnedError, check_owned, get_owned, get_owned_many
 
 
 class TransactionNotFoundError(Exception):
@@ -83,8 +85,12 @@ async def list_transactions(
 async def create_transaction(db: AsyncSession, user_id: str, body: TransactionCreate) -> TransactionResponse:
     await get_owned(db, Account, user_id, body.account_id)
     await check_owned(db, Category, user_id, body.category_id)
-    txn = Transaction(user_id=user_id, **body.model_dump())
+    # a manual row moves the account's booked balance: same lock as an import, chain refreshed after
+    await reconcile.lock_accounts(db, [body.account_id])
+    txn = Transaction(user_id=user_id, **body.model_dump(), notes_source="user" if body.notes else None)
     db.add(txn)
+    await db.flush()
+    await reconcile.refresh_accounts(db, user_id, [body.account_id])
     await db.commit()
     await db.refresh(txn)
     return TransactionResponse.model_validate(txn)
@@ -98,7 +104,8 @@ async def update_transaction(
     *,
     source: str = "user",
 ) -> TransactionResponse:
-    """Edit a transaction. A category set here is recorded as `category_source = source` (`user` or
+    """Edit a transaction. (Only category, notes and merchant can change here, none of which moves a
+    balance, so the statement chain needs no refresh.) A category set here is recorded as `category_source = source` (`user` or
     `agent`), which makes later imports keep it when they merge a statement line into the row."""
     result = await db.execute(
         select(Transaction).where(and_(Transaction.id == transaction_id, Transaction.user_id == user_id))
@@ -117,6 +124,8 @@ async def update_transaction(
         value = getattr(body, field, None)
         if value is not None:
             setattr(txn, field, value)
+    if body.notes is not None:
+        txn.notes_source = source  # provenance: a person's notes make the row "edited" (see `expire`)
     if body.category_id is not None:
         txn.category_source = source
         txn.category_confidence = None
@@ -166,9 +175,6 @@ async def update_transaction(
     return TransactionResponse.model_validate(txn)
 
 
-DELETED_BY_USER = "deleted_by_user"
-
-
 def _soft_delete(txn: Transaction) -> None:
     """Void instead of delete: the row keeps its reference and key, so re-importing an overlapping
     statement does not bring it back. It is hidden from lists and stats and can be restored from
@@ -180,16 +186,37 @@ def _soft_delete(txn: Transaction) -> None:
     txn.review_reason = None
 
 
-async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> None:
-    """Delete a single transaction (soft: see `_soft_delete`). Scoped to the owning user."""
-    result = await db.execute(
-        select(Transaction).where(and_(Transaction.id == transaction_id, Transaction.user_id == user_id))
+async def _locked_rows(db: AsyncSession, user_id: str, ids: list[str]) -> list[Transaction]:
+    """The rows with these ids, read again AFTER the advisory locks of their accounts are held (sorted
+    order), so an import that merged one of them a moment ago is seen. Foreign ids raise."""
+    rows = await get_owned_many(db, Transaction, user_id, ids)
+    await reconcile.lock_accounts(db, [r.account_id for r in rows])
+    fresh = await db.execute(
+        select(Transaction)
+        .where(Transaction.user_id == user_id, Transaction.id.in_([r.id for r in rows]))
+        .execution_options(populate_existing=True)
     )
-    txn = result.scalar_one_or_none()
-    if not txn:
-        raise TransactionNotFoundError(transaction_id)
-    _soft_delete(txn)
+    return list(fresh.scalars().all())
+
+
+async def _soft_delete_rows(db: AsyncSession, user_id: str, rows: list[Transaction]) -> None:
+    booked_accounts = {r.account_id for r in rows if r.status == "booked"}
+    for row in rows:
+        _soft_delete(row)
+    await db.flush()
+    await reconcile.refresh_accounts(db, user_id, booked_accounts)  # the balance moved
     await db.commit()
+
+
+async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> None:
+    """Delete a single transaction (soft: see `_soft_delete`). Scoped to the owning user. The account
+    chain is refreshed under the account lock, so statements it breaks show as `mismatch` and heal
+    when the row is restored."""
+    try:
+        rows = await _locked_rows(db, user_id, [transaction_id])
+    except NotOwnedError:
+        raise TransactionNotFoundError(transaction_id) from None
+    await _soft_delete_rows(db, user_id, rows)
 
 
 async def bulk_categorize(
@@ -225,10 +252,8 @@ async def bulk_delete_transactions(db: AsyncSession, user_id: str, transaction_i
     """
     if not transaction_ids:
         return 0
-    txns = await get_owned_many(db, Transaction, user_id, transaction_ids)
-    for txn in txns:
-        _soft_delete(txn)
-    await db.commit()
+    txns = await _locked_rows(db, user_id, transaction_ids)
+    await _soft_delete_rows(db, user_id, txns)
     return len(txns)
 
 

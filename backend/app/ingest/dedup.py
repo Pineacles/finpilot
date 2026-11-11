@@ -30,12 +30,13 @@ from dataclasses import dataclass, replace
 from datetime import date
 from itertools import islice
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import ParsedStatement
 from app.ingest import batches
-from app.ingest.matching import similarity_percent
+from app.ingest.expire import DELETED_BY_USER
+from app.ingest.matching import similarity_percent, strict_similarity_percent
 from app.ingest.normalize import NormalizedLine, dedup_key, normalize_merchant
 from app.models.account import Account
 from app.models.ledger import Transaction
@@ -172,28 +173,98 @@ async def split_known(
     return await _cross_source(db, account, source, new, duplicates)
 
 
-TEXT_SIMILARITY_MIN = 60  # percent; token-set similarity of the two descriptions
+# Similarity (percent, `strict_similarity_percent`) two texts of the same payment must reach before a
+# line is dropped as a repeat. "coop pronto" and "coop city" on the same day and amount are two
+# shops: they stay below the line and are flagged instead of merged.
+TEXT_SIMILARITY_MIN = 75
+# Looking for a twin of a row that is about to come back is deliberately more lenient (a hit only
+# asks the user to confirm), and uses the plain token-set similarity.
+TWIN_SIMILARITY_MIN = 80
+
+# Words a payment type adds to the text, not the merchant: they are dropped before comparing, so
+# "Kartenzahlung Coop Zuerich" and "COOP ZUERICH" read the same. Lowercase, one word each; a
+# phrase is listed as its words.
+GENERIC_PAYMENT_TOKENS = frozenset(
+    {
+        "kartenzahlung",
+        "kartenkauf",
+        "zahlung",
+        "einkauf",
+        "lastschrift",
+        "gutschrift",
+        "belastung",
+        "debitkarte",
+        "kreditkarte",
+        "twint",
+        "card",
+        "payment",
+        "purchase",
+        "debit",
+        "credit",
+        "pos",
+        "paiement",
+        "achat",
+        "carte",
+        "pagamento",
+        "acquisto",
+        "carta",
+    }
+)
+
+
+def strip_generic_tokens(text: str) -> str:
+    """`text` (already normalised) without the payment-type words of `GENERIC_PAYMENT_TOKENS` and
+    without repeated words (a row's description and merchant often say the same thing twice)."""
+    seen: dict[str, None] = {}
+    for word in text.split():
+        if word not in GENERIC_PAYMENT_TOKENS:
+            seen.setdefault(word)
+    return " ".join(seen)
 
 
 def _line_text(line: NormalizedLine) -> str:
-    return normalize_merchant(
-        " ".join(t for t in (line.description, line.merchant_raw, line.counterparty_name) if t)
+    return strip_generic_tokens(
+        normalize_merchant(
+            " ".join(t for t in (line.description, line.merchant_raw, line.counterparty_name) if t)
+        )
     )
 
 
 def _row_text(row: Transaction) -> str:
-    return normalize_merchant(" ".join(t for t in (row.description, row.merchant_raw, row.merchant) if t))
+    return strip_generic_tokens(
+        normalize_merchant(" ".join(t for t in (row.description, row.merchant_raw, row.merchant) if t))
+    )
 
 
 def _similarity(line: NormalizedLine, row: Transaction) -> int:
     a, b = _line_text(line), _row_text(row)
-    return similarity_percent(a, b) if a and b else 0
+    return strict_similarity_percent(a, b) if a and b else 0
 
 
-def _triple(
-    booking: date | None, value: date | None, amount: object
-) -> tuple[date | None, date | None, object]:
-    return (booking, value, amount)
+PLACEHOLDER_MERCHANTS = frozenset({"", "pending", "unknown"})  # names that mean "not known yet"
+
+
+def rows_alike(a: Transaction, b: Transaction) -> bool:
+    """Could two ledger rows be the same payment, judged by their texts? A row with no usable text
+    (a notification that only knew the amount) cannot contradict the other, so it is alike."""
+
+    def text(row: Transaction) -> str:
+        merchant = "" if (row.merchant or "").strip().lower() in PLACEHOLDER_MERCHANTS else row.merchant
+        return strip_generic_tokens(
+            normalize_merchant(" ".join(t for t in (row.description, row.merchant_raw, merchant) if t))
+        )
+
+    left, right = text(a), text(b)
+    return not left or not right or similarity_percent(left, right) >= TWIN_SIMILARITY_MIN
+
+
+def _value_dates_agree(line: NormalizedLine, row: Transaction) -> bool:
+    """A missing value date matches anything (only camt.053 has one); two different ones do not."""
+    return line.value_date is None or row.value_date is None or line.value_date == row.value_date
+
+
+def _pair_key(booking: date | None, amount: object) -> tuple[date | None, object]:
+    return (booking, amount)
 
 
 async def _cross_source(
@@ -205,8 +276,9 @@ async def _cross_source(
 ) -> KnownSplit:
     """The same payment exported by two sources (camt.053 and a CSV of the same account).
 
-    A booked row of ANOTHER source with the same booking date, value date and amount is the same
-    payment when the lines pair up one to one and their texts are similar: the line is a duplicate,
+    A row of ANOTHER source with the same booking date and amount (value dates only have to agree
+    when both sources give one) is the same payment when the lines pair up one to one and their
+    texts are similar: the line is a duplicate,
     and a reference it carries is recorded on the row (`source_refs`) so later imports from either
     source find it by reference. Anything less certain inserts the line and flags it and the
     existing rows `possible_duplicate`: never silently double counted, never silently dropped.
@@ -221,7 +293,11 @@ async def _cross_source(
                 .where(
                     Transaction.user_id == account.user_id,
                     Transaction.account_id == account.id,
-                    Transaction.status == "booked",
+                    # a row the user deleted still counts as known: it must not come back from another source
+                    or_(
+                        Transaction.status == "booked",
+                        and_(Transaction.status == "void", Transaction.void_reason == DELETED_BY_USER),
+                    ),
                     Transaction.source != source,
                     Transaction.booking_date.in_(sorted(days)),
                 )
@@ -235,12 +311,10 @@ async def _cross_source(
     for row in rows:
         if source in (row.source_refs or {}):
             continue  # already linked to a line of this source
-        candidates.setdefault(_triple(row.booking_date, row.value_date, row.amount), []).append(row)
+        candidates.setdefault(_pair_key(row.booking_date, row.amount), []).append(row)
     groups: dict[object, list[NormalizedLine]] = {}
     for line in new:
-        groups.setdefault(_triple(line.booking_date or line.date, line.value_date, line.amount), []).append(
-            line
-        )
+        groups.setdefault(_pair_key(line.booking_date or line.date, line.amount), []).append(line)
 
     recognised: set[int] = set()
     suspect_lines: set[int] = set()
@@ -276,7 +350,10 @@ def _pair(
     free = list(rows)
     pairs: list[tuple[NormalizedLine, Transaction]] = []
     for line in sorted(lines, key=lambda ln: ln.index):
-        best = max(free, key=lambda r: (_similarity(line, r), -free.index(r)))
+        compatible = [r for r in free if _value_dates_agree(line, r)]
+        if not compatible:
+            return None
+        best = max(compatible, key=lambda r: (_similarity(line, r), -free.index(r)))
         if _similarity(line, best) < TEXT_SIMILARITY_MIN:
             return None
         free.remove(best)

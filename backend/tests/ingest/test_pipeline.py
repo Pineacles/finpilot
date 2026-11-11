@@ -300,7 +300,14 @@ async def test_ambiguous_match_with_user_edits_is_flagged_for_review(db, user_id
     account = await make_account(db, user_id)
     plain = await add_pending(db, user_id, account.id, date(2026, 3, 9), "-20.00", merchant_raw="Alpha")
     edited = await add_pending(
-        db, user_id, account.id, date(2026, 3, 9), "-20.00", merchant_raw="Beta", notes="mine"
+        db,
+        user_id,
+        account.id,
+        date(2026, 3, 9),
+        "-20.00",
+        merchant_raw="Beta",
+        notes="mine",
+        notes_source="user",
     )
     data = camt(
         [entry("2026-03-10", "-20.00", "Shop", ref="R1")], start="2026-03-01", end="2026-03-31", opening=None
@@ -349,7 +356,14 @@ async def test_balanced_statement_voids_unmatched_pending(db, user_id):
         db, user_id, account.id, date(2026, 3, 30), "-8.00"
     )  # after period_end - window
     edited = await add_pending(
-        db, user_id, account.id, date(2026, 3, 6), "-1.00", notes="keep me", merchant="Mine"
+        db,
+        user_id,
+        account.id,
+        date(2026, 3, 6),
+        "-1.00",
+        notes="keep me",
+        notes_source="user",
+        merchant="Mine",
     )
     outside = await add_pending(db, user_id, account.id, date(2026, 4, 15), "-3.00")
     data = camt(

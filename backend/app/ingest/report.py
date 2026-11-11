@@ -58,6 +58,8 @@ class StatementReport(BaseModel):
     voided: int = 0
     reconciliation: str = "not_applicable"
     reconciliation_diff: MoneyOut | None = None
+    adjustment: MoneyOut | None = None  # a difference the user accepted; the ledger rows are unchanged
+    adjustment_reason: str | None = None
     needs_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
     merges: list[MergeNote] = Field(default_factory=list)

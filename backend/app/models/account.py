@@ -4,14 +4,21 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import CHAR, JSONB
+from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import AccountKind, ObservationSource, in_list
+from app.models.enums import AccountKind, ObservationSource, OpeningBalanceSource, in_list
 from app.models.types import CURRENCY, MONEY, NOW, UUID, default_currency, new_id, now_utc, owned_fk
 
 if TYPE_CHECKING:
     from app.models.user import User
+
+
+def _default_opening_source(context: DefaultExecutionContext) -> str | None:
+    """An account created with an opening balance and no stated source was set by a person."""
+    params = context.get_current_parameters()
+    return "manual" if params.get("opening_balance") is not None else None
 
 
 class Account(Base):
@@ -21,6 +28,10 @@ class Account(Base):
         owned_fk("settlement_account_id", "accounts", ondelete="SET NULL"),
         CheckConstraint(in_list("kind", AccountKind), name="kind"),
         CheckConstraint("settlement_account_id IS NULL OR kind = 'card'", name="settlement_card_only"),
+        CheckConstraint(
+            in_list("opening_balance_source", OpeningBalanceSource, nullable=True),
+            name="opening_balance_source",
+        ),
         Index("ix_accounts_user_id", "user_id"),
         Index("uq_accounts_user_name", "user_id", "name", unique=True),
         Index(
@@ -54,6 +65,11 @@ class Account(Base):
     settlement_match: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     opening_balance: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     opening_balance_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    # manual: a person set the anchor (never overwritten); derived: implied by a statement. NULL with
+    # an opening balance counts as manual.
+    opening_balance_source: Mapped[str | None] = mapped_column(
+        String(8), nullable=True, default=_default_opening_source
+    )
     reconciled_through: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     archived_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
