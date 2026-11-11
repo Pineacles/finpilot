@@ -16,8 +16,6 @@ absent from these docs:
   - /api/settings/*: user settings + API-key regeneration. The agent must
     never be able to rotate (or read) its own credentials; key management
     is a human-only action in the dashboard.
-  - /api/brokers/saxo/connect|callback|disconnect: broker OAuth. The agent
-    must not be able to establish or tear down brokerage credentials.
   - /api/dashboard/portfolio/public/toggle|status: public-share control.
     The agent must not be able to widen what is publicly exposed.
 These exclusions are intentional security boundaries, not gaps.

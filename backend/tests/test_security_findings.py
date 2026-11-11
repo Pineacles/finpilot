@@ -204,7 +204,7 @@ def test_migration_hashes_legacy_keys_in_place(monkeypatch):
 # ---- Settings encryption ------------------------------------------------------
 
 @pytest.mark.parametrize("key", [
-    "saxo_app_secret", "saxo_refresh_token", "ai_api_key", "ai_auth_header", "agent_auth_header",
+    "ai_api_key", "ai_auth_header", "agent_auth_header",
 ])
 async def test_more_settings_encrypted(db, user_id, monkeypatch, key):
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())

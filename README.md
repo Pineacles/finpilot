@@ -26,8 +26,6 @@ The screenshots use a deterministic, fully synthetic demo dataset (`backend/seed
 - **Portfolio**: positions and trades with live Yahoo Finance quotes, staleness and FX warnings,
   asset-type classification (equity, ETF, index, ...), value timeline and price charts, and an
   optional public read-only share link.
-- **Saxo Bank sync**: read-only OpenAPI adapter (OAuth with PKCE, rotating refresh tokens, SIM
-  environment, no order routing) with a background scheduler.
 - **Gmail poller**: reads bank notification emails over IMAP and records the transactions.
 - **Planning**: monthly and yearly statistics, budgets, savings goals with milestones, recurring
   payment detection with an upcoming-payments view, and a watchlist.
@@ -45,7 +43,7 @@ The screenshots use a deterministic, fully synthetic demo dataset (`backend/seed
 | Database | PostgreSQL 16 (SQLite in tests) |
 | Auth | JWT with refresh for the UI, per-user API key for the agent API |
 | ML | scikit-learn, thefuzz |
-| External | Yahoo Finance, Saxo OpenAPI, Anthropic / OpenAI-compatible LLM, Gmail IMAP |
+| External | Yahoo Finance, Anthropic / OpenAI-compatible LLM, Gmail IMAP |
 | Infra | Docker Compose, GitHub Actions (pytest, tsc, eslint, build) |
 
 Privacy: AI categorization sends merchant names, amounts and descriptions to the AI endpoint you configure, and Yahoo Finance receives the tickers you hold.

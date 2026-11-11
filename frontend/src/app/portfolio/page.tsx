@@ -16,8 +16,6 @@ import { ShareToggle } from "@/components/portfolio/share-toggle";
 import { PortfolioTimelineCard } from "@/components/portfolio/portfolio-timeline-card";
 import { TransactionHistoryTable } from "@/components/portfolio/transaction-history-table";
 import { SymbolChartDialog } from "@/components/portfolio/symbol-chart-dialog";
-import { SaxoSection } from "@/components/saxo-section";
-import { SaxoReconnectBanner } from "@/components/saxo-reconnect-banner";
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 
 export default function PortfolioPage() {
@@ -156,8 +154,6 @@ export default function PortfolioPage() {
       <PortfolioTimelineCard timeline={timeline} />
 
       <TransactionHistoryTable trades={trades} onOpenChart={setTradeChartSymbol} />
-      <SaxoReconnectBanner />
-      <SaxoSection />
 
       <SymbolChartDialog symbol={tradeChartSymbol} onClose={() => setTradeChartSymbol(null)} fetchChart={(t, r) => api.priceChart(t, r).then((res) => res.data)} />
       <TradeDialog open={showTrade} onOpenChange={setShowTrade} onSuccess={onMutated} />

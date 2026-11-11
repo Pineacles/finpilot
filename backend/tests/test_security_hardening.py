@@ -82,6 +82,6 @@ async def test_no_key_means_plaintext(db, user_id, monkeypatch):
     from app.models.settings import UserSetting
 
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", "")
-    await settings_svc.set_setting(db, user_id, "saxo_access_token", "tok123")
+    await settings_svc.set_setting(db, user_id, "agent_auth_header", "tok123")
     row = (await db.execute(select(UserSetting))).scalar_one()
     assert row.value == "tok123"

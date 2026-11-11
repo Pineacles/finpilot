@@ -14,8 +14,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:3010"
 
     # Fernet key(s) (comma-separated; the first encrypts, all decrypt) used to
-    # encrypt gmail_app_password and saxo_access_token at rest. Empty = those
-    # values are stored in plaintext. Generate with:
+    # encrypt Gmail, AI and agent credentials at rest. Empty = they
+    # are stored in plaintext. Generate with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     # Losing the key makes the encrypted settings unreadable (re-enter them).
     TOKEN_ENCRYPTION_KEY: str = ""

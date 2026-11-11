@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.models.account import Account
 from app.models.stock import StockPosition
 from app.models.user import User
 from app.services.prices import get_history
@@ -281,13 +280,8 @@ async def get_live_prices(
 ):
     """Lightweight live prices for held positions.
 
-    Routing: symbols that sit on a Saxo-sourced account are priced via Saxo's
-    native infoprices endpoint; everything else falls back to yfinance. If
-    Saxo pricing fails we silently fall back per-symbol so the ticker keeps
-    working during Saxo outages.
+    Prices come from Yahoo Finance (yfinance), cached for a few seconds.
     """
-    from app.brokers.saxo import sync as saxo_sync
-    from app.brokers import get_adapter
     from app.services.prices import get_quotes_batch
 
     result = await db.execute(
@@ -301,39 +295,12 @@ async def get_live_prices(
     if not positions:
         return {}
 
-    # Which accounts are Saxo-sourced?
-    saxo_account_ids: set[str] = set()
-    acct_result = await db.execute(
-        select(Account).where(and_(
-            Account.user_id == user.id,
-            Account.name.like(f"{saxo_sync.SAXO_ACCOUNT_NAME_PREFIX}%"),
-        ))
-    )
-    for a in acct_result.scalars().all():
-        saxo_account_ids.add(a.id)
-
-    saxo_symbols = {p.symbol for p in positions if p.account_id in saxo_account_ids}
-    other_symbols = {p.symbol for p in positions if p.account_id not in saxo_account_ids}
+    symbols = {p.symbol for p in positions}
 
     quotes: dict[str, dict] = {}
 
-    if saxo_symbols:
-        try:
-            saxo_adapter = get_adapter("saxo")
-            saxo_quotes = await saxo_adapter.get_live_prices(
-                db, user.id, symbols=list(saxo_symbols)
-            )
-            for sym, q in saxo_quotes.items():
-                quotes[sym] = q
-            # Fall back to yfinance for symbols Saxo couldn't price.
-            missing_from_saxo = saxo_symbols - set(saxo_quotes.keys())
-            other_symbols |= missing_from_saxo
-        except Exception:
-            # Broker-side failure: fall back to yfinance for all symbols.
-            other_symbols |= saxo_symbols
-
-    if other_symbols:
-        yf_quotes = await get_quotes_batch(list(other_symbols), cache_ttl=15)
+    if symbols:
+        yf_quotes = await get_quotes_batch(list(symbols), cache_ttl=15)
         for sym, q in yf_quotes.items():
             if sym not in quotes:
                 quotes[sym] = {

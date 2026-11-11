@@ -76,7 +76,7 @@ async def seed(demo: bool = False):
 
         # Create default accounts
         accounts = [
-            Account(user_id=user.id, name="Saxo Bank", type="brokerage", currency="CHF"),
+            Account(user_id=user.id, name="Broker", type="brokerage", currency="CHF"),
             Account(user_id=user.id, name="Viseca One", type="credit_card", currency="CHF"),
         ]
         db.add_all(accounts)
@@ -135,7 +135,7 @@ async def seed_demo_data(db: AsyncSession, user: User) -> None:
     result = await db.execute(
         select(Account).where(Account.user_id == user_id, Account.type == "brokerage")
     )
-    brokerage = result.scalars().first() or await _get_or_create_account(db, user_id, "Saxo Bank", "brokerage")
+    brokerage = result.scalars().first() or await _get_or_create_account(db, user_id, "Broker", "brokerage")
 
     # The base seed() flow also creates a "Viseca One" credit_card account.
     # services/settlement.py matches the bank-side payment against the FIRST
