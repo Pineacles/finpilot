@@ -1,0 +1,83 @@
+"""Connector registry: lookup by code, content sniffing, and which connectors are enabled.
+
+Connectors are optional. `CONNECTORS_DISABLED` (comma-separated codes) hides statement
+connectors; live connectors are enabled by the user's own settings (filled in the UI).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Protocol
+
+from app.connectors.base import LiveConnector, ParseError, StatementConnector
+from app.connectors.generic_csv import GenericCsv
+from app.connectors.postfinance_csv import PostfinanceCsv
+from app.connectors.postfinance_pdf import PostfinancePdf
+from app.connectors.valiant_camt053 import ValiantCamt053
+from app.connectors.valiant_csv import ValiantCsv
+from app.connectors.viseca_csv import VisecaCsv
+
+SNIFF_BYTES = 8192
+MIN_SNIFF_SCORE = 0.5
+
+
+class _HasDisabled(Protocol):
+    CONNECTORS_DISABLED: str
+
+
+# Order breaks ties between equal sniff scores (most specific formats first).
+STATEMENT_CONNECTORS: tuple[StatementConnector, ...] = (
+    ValiantCamt053(),
+    VisecaCsv(),
+    PostfinanceCsv(),
+    ValiantCsv(),
+    PostfinancePdf(),
+    GenericCsv(),
+)
+
+# Filled by the live-notification package; each entry is enabled by its own user settings.
+LIVE_CONNECTORS: tuple[LiveConnector, ...] = ()
+
+
+def disabled_codes(settings: _HasDisabled) -> frozenset[str]:
+    return frozenset(c.strip() for c in settings.CONNECTORS_DISABLED.split(",") if c.strip())
+
+
+def enabled_statement_connectors(settings: _HasDisabled) -> list[StatementConnector]:
+    hidden = disabled_codes(settings)
+    return [c for c in STATEMENT_CONNECTORS if c.code not in hidden]
+
+
+def get_statement_connector(code: str, settings: _HasDisabled) -> StatementConnector:
+    """The enabled connector with this code; `ParseError` when unknown or disabled."""
+    for connector in enabled_statement_connectors(settings):
+        if connector.code == code:
+            return connector
+    raise ParseError("Unknown or disabled import format")
+
+
+def sniff(filename: str, head: bytes, settings: _HasDisabled) -> StatementConnector | None:
+    """The enabled connector that claims the file most confidently, or None below the threshold."""
+    best: StatementConnector | None = None
+    best_score = 0.0
+    for connector in enabled_statement_connectors(settings):
+        score = connector.sniff(filename, head[:SNIFF_BYTES])
+        if score > best_score:
+            best, best_score = connector, score
+    return best if best_score >= MIN_SNIFF_SCORE else None
+
+
+def enabled_live_connectors(
+    user_settings: Mapping[str, str], disabled: frozenset[str] = frozenset()
+) -> list[LiveConnector]:
+    """Live connectors whose settings the user has filled in.
+
+    A live connector is configured when `<code>.sender` or `<code>.enabled` is set; the settings
+    keys are owned by the live-ingest package, which fills `LIVE_CONNECTORS`.
+    """
+    return [
+        c
+        for c in LIVE_CONNECTORS
+        if c.code not in disabled
+        and (user_settings.get(f"{c.code}.enabled") or user_settings.get(f"{c.code}.sender"))
+    ]

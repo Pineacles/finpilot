@@ -1,0 +1,10 @@
+Datum von: 01.03.2026
+Datum bis: 31.03.2026
+Kategorie: Alle
+Konto: CH9300762011623852957
+Währung: CHF
+
+Datum;Bewegungstyp;Avisierungstext;Gutschrift in CHF;Lastschrift in CHF;Label;Kategorie
+05.03.2026;Gutschrift;Example Employer Wage;5000.00;;;Lohn
+10.03.2026;Lastschrift;KAUF/DIENSTLEISTUNG VOM 08.03.2026 KARTEN NR. XXXX1234 Example Grocer Zurich (CH) WAREN;;89.50;;Einkauf
+12.03.2026;Lastschrift;TWINT GELD GESENDET AN TELEFON-NR. +41790000000 Example Friend MITTEILUNGEN: Lunch;;20.00;;
