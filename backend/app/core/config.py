@@ -132,6 +132,23 @@ class Settings(BaseSettings):
     # can be parsed again after a parser fix. Set false to store no raw files.
     IMPORT_KEEP_RAW: bool = True
 
+    # --- Background jobs (P2-05) ---
+    # Run the in-process job runner (snapshots, quotes, cleanup, backup check). On in the api
+    # container; tests turn it off. Only one runner executes at a time (Postgres advisory lock).
+    JOBS_ENABLED: bool = True
+    # How often the runner looks for due jobs, and the random delay (up to this many seconds)
+    # added to each due time so jobs do not all fire together.
+    JOBS_TICK_SECONDS: int = 15
+    JOBS_JITTER_SECONDS: int = 30
+    # Raw bank-notification text kept for unparsed messages is cleared after this many days.
+    RAW_PAYLOAD_RETENTION_DAYS: int = 90
+    # File the backup service writes after each successful dump (docker compose mounts the
+    # backup volume read-only at /backups). Empty = backups are not configured, which is not a failure.
+    BACKUP_STATUS_FILE: str = ""
+    # A backup older than this many hours is reported as stale.
+    BACKUP_STALE_HOURS: int = 36
+    # --- end background jobs block ---
+
     # AI Analysis
     ANTHROPIC_API_KEY: str = ""
     ANALYSIS_MODEL: str = "claude-haiku-4-5-20251001"

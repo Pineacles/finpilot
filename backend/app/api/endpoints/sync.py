@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -13,7 +13,13 @@ from app.schemas.sync import GmailPollResponse
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
 MAIL_POLL_JOB = "mail_poll"
-_JOBS = {"gmail": MAIL_POLL_JOB}
+# API source name -> job. Rows are the user's own or global (user_id null, e.g. quotes, backup).
+_JOBS = {
+    "gmail": MAIL_POLL_JOB,
+    "portfolio_snapshot": "portfolio_snapshot",
+    "quotes": "quotes_refresh",
+    "backup": "backup_check",
+}
 
 
 @router.post("/gmail", response_model=GmailPollResponse)
@@ -54,10 +60,14 @@ async def get_sync_status(
     db: AsyncSession = Depends(get_db),
 ):
     results = []
-    for source in ["gmail"]:
+    for source in _JOBS:
         result = await db.execute(
             select(JobRun)
-            .where(JobRun.user_id == user.id, JobRun.job == _JOBS[source])
+            .where(
+                or_(JobRun.user_id == user.id, JobRun.user_id.is_(None)),
+                JobRun.job == _JOBS[source],
+                JobRun.status != "running",
+            )
             .order_by(desc(JobRun.started_at))
             .limit(1)
         )

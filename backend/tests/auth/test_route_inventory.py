@@ -19,6 +19,7 @@ AUTH_DEPENDENCIES = {
 PUBLIC = {
     ("POST", "/api/auth/login"): "starts a session; rate limited, origin checked, constant-time",
     ("GET", "/health"): "liveness probe, no data",
+    ("GET", "/health/ready"): "readiness probe: ok or fail per component, no versions, paths or error text",
     ("GET", "/api/public/portfolio/{token}"): "owner-enabled public share, 256-bit token",
     ("GET", "/api/public/portfolio/{token}/chart/{ticker}"): "public share",
     ("GET", "/api/public/portfolio/{token}/trades"): "public share",

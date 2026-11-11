@@ -350,12 +350,14 @@ async def test_demo_data_refuses_non_empty_user(db):
     )  # deterministic references: no duplicates
 
 
-async def test_list_users_and_stub_job(db):
+async def test_list_users_and_run_job(db):
     await make_user(db)
     listing = await run(db, ["list-users"])
     assert EMAIL in listing.out and "off" in listing.out
-    job = await run(db, ["run-job", "nightly"])
-    assert job.code == 2
+    unknown = await run(db, ["run-job", "nightly"])
+    assert unknown.code == 1 and "unknown job" in unknown.err
+    job = await run(db, ["run-job", "session_cleanup"])
+    assert job.code == 0 and "session_cleanup: ok" in job.out
 
 
 async def test_every_command_writes_audit(db):
@@ -367,7 +369,7 @@ async def test_every_command_writes_audit(db):
         ["create-agent-key", "--email", EMAIL, "--name", "n", "--scope", "write"],
         ["list-agent-keys", "--email", EMAIL],
         ["demo-data", "--email", EMAIL],
-        ["run-job", "x"],
+        ["run-job", "session_cleanup"],
     ]
     expected = [
         "user.create",
@@ -377,7 +379,7 @@ async def test_every_command_writes_audit(db):
         "agent_key.create",
         "agent_key.list",
         "demo.generate",
-        "job.run_requested",
+        "job.run",
     ]
     seen: set[str] = set()
     for argv, action in zip(commands, expected, strict=True):

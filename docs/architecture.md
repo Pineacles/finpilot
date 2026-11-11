@@ -153,3 +153,14 @@ mode) and the settings API only ever returns the constant mask `********` for th
 default environment and refuses to start without an encryption key, https `APP_ORIGINS` and secure
 cookies; interactive docs and `/openapi.json` exist only in development, `/api/docs/agent*` needs an
 agent key or a session, and the public share routes are rate limited and bounded.
+
+## Background jobs
+
+One in-process runner (`backend/app/jobs/runner.py`) starts with the API when `JOBS_ENABLED=true`.
+It holds a Postgres advisory lock, so a second process waits instead of double-running. Jobs
+(`portfolio_snapshot`, `quotes_refresh`, `classifier_train`, `classifier_train_queued`,
+`session_cleanup`, `raw_purge`, `backup_check`) each run in their own session with a timeout and a
+`job_runs` row that never holds amounts, names, mail text or secrets. A run missed while the app was
+down happens once. `python -m app.cli run-job <name>` runs one job now. `/health` is liveness only;
+`/health/ready` reports ok or fail for database, migrations, runner heartbeat and backup freshness
+(a setup without the backup profile reports ok: "not configured" is not a failure).

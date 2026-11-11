@@ -49,7 +49,16 @@ def _log_startup_warnings() -> None:
 async def lifespan(app: FastAPI):
     _log_startup_warnings()
     start_gmail_scheduler()
+    runner = None
+    if settings.JOBS_ENABLED:
+        from app.jobs.runner import build_default_runner
+
+        runner = build_default_runner()
+        runner.start()
+    app.state.runner = runner
     yield
+    if runner is not None:
+        await runner.stop()
     stop_gmail_scheduler()
 
 
