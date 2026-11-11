@@ -14,7 +14,8 @@ from app.models.account import Account
 from app.models.ledger import Transaction
 from app.models.planning import Budget
 from app.schemas.finance import BudgetCreate
-from app.services import budget_service, stats_service
+from app.services import budget_service
+from app.services import stats as stats_service
 
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
 

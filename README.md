@@ -14,15 +14,16 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
 ## What it does
 
 - **Statement import**: camt.053 XML (ISO 20022), Valiant and Viseca CSV, PostFinance PDF
-  statements, and a generic column mapper with saved import profiles. Imports are deduplicated
-  by bank reference, with a fuzzy fallback.
+  statements, and a generic column mapper with saved import profiles. A file is imported once
+  (same file twice does nothing), overlapping statements add no duplicates, and statements with
+  balances are reconciled against the ledger.
 - **Categorization that learns**: keyword rules, then a merchant table, then transaction
   history, then a per-user scikit-learn classifier (TF-IDF + SGD). An LLM is used only for
   genuinely unknown merchants. It is a per-user setting: Anthropic, any OpenAI-compatible
   endpoint, or a custom gateway, optionally enriched by a SearXNG lookup. User-supplied URLs go
   through an SSRF guard.
-- **Credit card settlement**: detects the monthly card-bill payment on the bank account and
-  zeroes the card balance, idempotently, so re-importing a statement is a no-op.
+- **Credit card settlement**: being rebuilt (the old auto-reset is gone; bill matching comes with
+  the card settlement work).
 - **Portfolio**: positions and trades with live Yahoo Finance quotes, staleness and FX warnings,
   asset-type classification (equity, ETF, index, ...), value timeline and price charts, and an
   optional public read-only share link.

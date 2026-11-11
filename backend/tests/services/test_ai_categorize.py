@@ -1,190 +1,31 @@
-"""Transaction categorization engine: keyword map, merchant-DB fuzzy
-match, income default, history fallback, and the AI batch path's
-hermetic early-return when no AI backend is configured.
+"""Optional AI categorization: config resolution, provider dispatch, prompts, search context.
 
-Follows test_settlement.py / test_mapped_import.py conventions: real ORM
-rows via Account/Transaction/Category, seed_merchants(db, user_id) for
-the category tree + merchant DB, and no network calls anywhere.
+Hermetic: no network, the SSRF guard's DNS lookup is skipped and transports are faked.
 """
 
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
-
 import httpx
 import pytest
-from sqlalchemy import and_, select
 
-# Captured before any test monkeypatches categorize.httpx.AsyncClient (which
-# is the same module-level attribute this test file's `httpx` import sees):
-# the mock-transport factories below need the *real* class, not themselves.
+# Captured before any test monkeypatches ai_categorize.httpx.AsyncClient (the same module-level
+# attribute this file's `httpx` sees): the mock-transport factories need the *real* class.
 _RealAsyncClient = httpx.AsyncClient
 
-from app.models.account import Account
-from app.models.categorization import Category
-from app.models.ledger import Transaction
-from app.services import categorize
-from app.services.categorize import batch_categorize_with_ai, categorize_transaction
-from app.services.seed_merchants import seed_merchants
+from app.services import ai_categorize
+from app.services.ai_categorize import batch_categorize_with_ai
+from app.services.url_guard import assert_public_http_url as _real_guard
 
 
 @pytest.fixture(autouse=True)
 def _no_dns_in_url_guard(monkeypatch):
-    """The SSRF guard resolves hostnames; these tests use fake hosts and a
-    mocked transport, so skip the DNS lookup (guard itself is tested in
-    test_security_hardening.py)."""
+    """The SSRF guard resolves hostnames; these tests use fake hosts and a mocked transport, so skip
+    the DNS lookup (the guard itself is tested in test_security_hardening.py)."""
 
     async def _ok(url, *, field):
         return None
 
-    monkeypatch.setattr(categorize, "assert_public_http_url", _ok)
-
-
-async def _category(db, user_id, name: str) -> Category:
-    result = await db.execute(
-        select(Category).where(and_(Category.user_id == user_id, Category.name == name))
-    )
-    return result.scalar_one()
-
-
-async def test_direct_keyword_match_resolves_rent(db, user_id):
-    await seed_merchants(db, user_id)
-
-    cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db,
-        user_id,
-        "Miete Wohnung Oktober",
-        -1800.0,
-    )
-
-    rent = await _category(db, user_id, "Rent")
-    assert method == "keyword"
-    assert cat_id == rent.id
-    assert confidence == pytest.approx(1.0)
-
-
-async def test_merchant_db_fuzzy_match_resolves_migros(db, user_id):
-    await seed_merchants(db, user_id)
-
-    # Misspelled merchant name (typo: "Migeos"), must not match any
-    # DIRECT_CATEGORY_MAP keyword, only the fuzzy merchant-DB pass.
-    cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db,
-        user_id,
-        "Migeos Zuerich Hauptbahnhof",
-        -15.30,
-    )
-
-    supermarket = await _category(db, user_id, "Supermarket")
-    assert method == "merchant_db"
-    assert cat_id == supermarket.id
-    assert merchant_name == "Migros"  # canonical seeded merchant name, not the raw text
-
-
-async def test_positive_amount_defaults_to_income(db, user_id):
-    """An ordinary positive amount from a business (not a person, not a
-    salary/deposit keyword) still defaults to Income. Four words defeats
-    the is_person_name() heuristic (it only accepts up to 3)."""
-    await seed_merchants(db, user_id)
-
-    cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db,
-        user_id,
-        "Quarterly Freelance Invoice Payment",
-        500.0,
-    )
-
-    income = await _category(db, user_id, "Income")
-    assert method == "keyword"
-    assert cat_id == income.id
-    assert merchant_name == "Quarterly Freelance Invoice Payment"
-
-
-async def test_positive_amount_with_gehalt_resolves_salary(db, user_id):
-    await seed_merchants(db, user_id)
-
-    cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db,
-        user_id,
-        "Gehaltszahlung März 2026",
-        6500.0,
-    )
-
-    salary = await _category(db, user_id, "Salary")
-    assert method == "keyword"
-    assert cat_id == salary.id
-
-
-async def test_positive_amount_to_person_name_resolves_transfer(db, user_id):
-    """A positive amount from a counterparty that looks like a person (e.g.
-    a TWINT reimbursement from a friend that wasn't sent via TWINT itself)
-    must land in Transfer, not Income."""
-    await seed_merchants(db, user_id)
-
-    cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db,
-        user_id,
-        "Zahlung - Anna Suter",
-        50.0,
-    )
-
-    transfer = await _category(db, user_id, "Transfer")
-    assert method == "keyword"
-    assert cat_id == transfer.id
-    assert merchant_name == "Anna Suter"
-
-
-async def test_positive_einzahlung_resolves_transfer(db, user_id):
-    """Own cash deposit ("Einzahlung ...") is money moving into the account
-    from the same person, not real income."""
-    await seed_merchants(db, user_id)
-
-    cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db,
-        user_id,
-        "Einzahlung Postomat 4111",
-        200.0,
-    )
-
-    transfer = await _category(db, user_id, "Transfer")
-    assert method == "keyword"
-    assert cat_id == transfer.id
-
-
-async def test_history_fallback_reuses_prior_categorization(db, user_id):
-    await seed_merchants(db, user_id)
-    bank = Account(user_id=user_id, name="Valiant Bank", kind="bank", currency="CHF")
-    db.add(bank)
-    await db.flush()
-
-    side_income = await _category(db, user_id, "Side Income")
-    prior = Transaction(
-        user_id=user_id,
-        account_id=bank.id,
-        date=date(2026, 2, 1),
-        merchant="Acme Freelance Client",
-        amount=Decimal("750.0"),
-        currency="CHF",
-        category_id=side_income.id,
-    )
-    db.add(prior)
-    await db.flush()
-    await db.commit()
-
-    # Negative amount and a description that doesn't hit the keyword map or
-    # merchant DB: only the exact merchant-name history match should fire.
-    cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db,
-        user_id,
-        "Payment Acme Freelance Client Invoice 2026-04",
-        -200.0,
-        counterparty="Acme Freelance Client",
-    )
-
-    assert method == "history"
-    assert cat_id == side_income.id
-    assert merchant_name == "Acme Freelance Client"
+    monkeypatch.setattr(ai_categorize, "assert_public_http_url", _ok)
 
 
 async def test_batch_categorize_with_ai_short_circuits_without_backend(db, user_id, monkeypatch):
@@ -198,8 +39,8 @@ async def test_batch_categorize_with_ai_short_circuits_without_backend(db, user_
     async def _must_not_be_called(*args, **kwargs):
         raise AssertionError("should not be called")
 
-    monkeypatch.setattr(categorize, "get_setting", _no_setting)
-    monkeypatch.setattr(categorize, "_call_ai", _must_not_be_called)
+    monkeypatch.setattr(ai_categorize, "get_setting", _no_setting)
+    monkeypatch.setattr(ai_categorize, "_call_ai", _must_not_be_called)
 
     results, errors = await batch_categorize_with_ai(
         db,
@@ -221,8 +62,8 @@ async def test_batch_categorize_with_ai_short_circuits_when_disabled(db, user_id
     async def _must_not_be_called(*args, **kwargs):
         raise AssertionError("should not be called")
 
-    monkeypatch.setattr(categorize, "get_setting", _fake_setting)
-    monkeypatch.setattr(categorize, "_call_ai", _must_not_be_called)
+    monkeypatch.setattr(ai_categorize, "get_setting", _fake_setting)
+    monkeypatch.setattr(ai_categorize, "_call_ai", _must_not_be_called)
 
     results, errors = await batch_categorize_with_ai(
         db,
@@ -241,9 +82,9 @@ async def test_load_ai_config_infers_anthropic_when_api_key_set(db, user_id, mon
     async def _fake_setting(db_arg, user_id_arg, key):
         return {"ai_api_key": "sk-test"}.get(key, "")
 
-    monkeypatch.setattr(categorize, "get_setting", _fake_setting)
+    monkeypatch.setattr(ai_categorize, "get_setting", _fake_setting)
 
-    config = await categorize.load_ai_config(db, user_id)
+    config = await ai_categorize.load_ai_config(db, user_id)
     assert config.provider == "anthropic"
     assert config.enabled is True
 
@@ -252,9 +93,9 @@ async def test_load_ai_config_infers_custom_when_endpoint_set(db, user_id, monke
     async def _fake_setting(db_arg, user_id_arg, key):
         return {"ai_endpoint": "https://agent.example.com/categorize"}.get(key, "")
 
-    monkeypatch.setattr(categorize, "get_setting", _fake_setting)
+    monkeypatch.setattr(ai_categorize, "get_setting", _fake_setting)
 
-    config = await categorize.load_ai_config(db, user_id)
+    config = await ai_categorize.load_ai_config(db, user_id)
     assert config.provider == "custom"
     assert config.enabled is True
 
@@ -263,9 +104,9 @@ async def test_load_ai_config_openai_disabled_without_base_url(db, user_id, monk
     async def _fake_setting(db_arg, user_id_arg, key):
         return {"ai_provider": "openai"}.get(key, "")
 
-    monkeypatch.setattr(categorize, "get_setting", _fake_setting)
+    monkeypatch.setattr(ai_categorize, "get_setting", _fake_setting)
 
-    config = await categorize.load_ai_config(db, user_id)
+    config = await ai_categorize.load_ai_config(db, user_id)
     assert config.provider == "openai"
     assert config.enabled is False
 
@@ -306,12 +147,12 @@ async def test_call_ai_openai_provider_parses_chat_completions_response(monkeypa
     captured: list = []
     response_json = {"choices": [{"message": {"content": '[{"m":"Migros","c":"Supermarket","s":0.9}]'}}]}
     monkeypatch.setattr(
-        categorize.httpx,
+        ai_categorize.httpx,
         "AsyncClient",
         lambda *a, **k: _FakeAsyncClient(captured, response_json),
     )
 
-    config = categorize.AiConfig(
+    config = ai_categorize.AiConfig(
         enabled=True,
         provider="openai",
         api_key="sk-openai",
@@ -320,7 +161,7 @@ async def test_call_ai_openai_provider_parses_chat_completions_response(monkeypa
         auth_header="",
         base_url="http://localhost:11434/v1",
     )
-    results, error = await categorize._call_ai(config, "prompt text", [{"id": "x"}])
+    results, error = await ai_categorize._call_ai(config, "prompt text", [{"id": "x"}])
 
     assert error is None
     assert results == [{"m": "Migros", "c": "Supermarket", "s": 0.9}]
@@ -333,12 +174,12 @@ async def test_call_ai_custom_provider_sends_configured_model(monkeypatch):
     captured: list = []
     response_json = [{"m": "Migros", "c": "Supermarket", "s": 0.8}]
     monkeypatch.setattr(
-        categorize.httpx,
+        ai_categorize.httpx,
         "AsyncClient",
         lambda *a, **k: _FakeAsyncClient(captured, response_json),
     )
 
-    config = categorize.AiConfig(
+    config = ai_categorize.AiConfig(
         enabled=True,
         provider="custom",
         api_key="",
@@ -347,7 +188,7 @@ async def test_call_ai_custom_provider_sends_configured_model(monkeypatch):
         auth_header="Bearer secret",
         base_url="",
     )
-    results, error = await categorize._call_ai(config, "prompt text", [{"id": "x"}])
+    results, error = await ai_categorize._call_ai(config, "prompt text", [{"id": "x"}])
 
     assert error is None
     assert results == response_json
@@ -377,9 +218,9 @@ async def test_call_ai_anthropic_provider_uses_async_client(monkeypatch):
             self.api_key = api_key
             self.messages = _FakeMessages()
 
-    monkeypatch.setattr(categorize.anthropic, "AsyncAnthropic", _FakeAsyncAnthropic)
+    monkeypatch.setattr(ai_categorize.anthropic, "AsyncAnthropic", _FakeAsyncAnthropic)
 
-    config = categorize.AiConfig(
+    config = ai_categorize.AiConfig(
         enabled=True,
         provider="anthropic",
         api_key="sk-ant-test",
@@ -388,7 +229,7 @@ async def test_call_ai_anthropic_provider_uses_async_client(monkeypatch):
         auth_header="",
         base_url="",
     )
-    results, error = await categorize._call_ai(config, "prompt text", [{"id": "x"}])
+    results, error = await ai_categorize._call_ai(config, "prompt text", [{"id": "x"}])
 
     assert error is None
     assert results == [{"m": "Migros", "c": "Supermarket", "s": 0.7}]
@@ -402,7 +243,7 @@ def test_parse_ai_results_keeps_legitimate_zero_confidence():
     chunk = [{"id": "x", "merchant": "Unknown Shop"}]
     chunk_results = [{"m": "Unknown Shop", "c": "Other", "s": 0.0}]
 
-    mapped = categorize._parse_ai_results(chunk_results, chunk, {"Other": "cat-other"})
+    mapped = ai_categorize._parse_ai_results(chunk_results, chunk, {"Other": "cat-other"})
 
     assert mapped[0]["confidence"] == 0.0
 
@@ -412,12 +253,12 @@ def test_parse_ai_results_keeps_legitimate_zero_confidence():
 
 def test_build_prompt_includes_custom_rules_with_priority():
     chunk = [{"id": "x", "merchant": "Migros", "amount": -20.0}]
-    prompt = categorize._build_prompt("Groceries (Supermarket)", chunk, "Everything from Migros is Gaming")
+    prompt = ai_categorize._build_prompt("Groceries (Supermarket)", chunk, "Everything from Migros is Gaming")
 
     assert "Everything from Migros is Gaming" in prompt
     assert "priority" in prompt
     # Without custom rules the block is absent entirely
-    assert "User rules" not in categorize._build_prompt("Groceries (Supermarket)", chunk)
+    assert "User rules" not in ai_categorize._build_prompt("Groceries (Supermarket)", chunk)
 
 
 def test_build_prompt_instructs_subcategory_over_parent_unambiguously():
@@ -426,7 +267,7 @@ def test_build_prompt_instructs_subcategory_over_parent_unambiguously():
     to the parent name despite subcategories being listed need this spelled
     out explicitly, not just "prefer subcategory"."""
     chunk = [{"id": "x", "merchant": "Migros", "amount": -20.0}]
-    prompt = categorize._build_prompt("Groceries (Supermarket)", chunk)
+    prompt = ai_categorize._build_prompt("Groceries (Supermarket)", chunk)
 
     assert "SUBCATEGORY name whenever the parent has subcategories" in prompt
     assert "a parent name is only valid when it has no subcategories listed" in prompt
@@ -439,7 +280,7 @@ def test_build_prompt_includes_merchant_context_when_provided():
     chunk = [{"id": "x", "merchant": "Some Cafe", "amount": -12.0}]
     context = {"Some Cafe": "Some Cafe official: a cozy coffee shop in Zurich"}
 
-    prompt = categorize._build_prompt("Groceries (Supermarket)", chunk, merchant_context=context)
+    prompt = ai_categorize._build_prompt("Groceries (Supermarket)", chunk, merchant_context=context)
 
     assert "Merchant context from web search" in prompt
     assert "- Some Cafe: Some Cafe official: a cozy coffee shop in Zurich" in prompt
@@ -448,8 +289,8 @@ def test_build_prompt_includes_merchant_context_when_provided():
 def test_build_prompt_omits_merchant_context_section_when_empty():
     chunk = [{"id": "x", "merchant": "Some Cafe", "amount": -12.0}]
 
-    assert "Merchant context" not in categorize._build_prompt("Groceries (Supermarket)", chunk)
-    assert "Merchant context" not in categorize._build_prompt(
+    assert "Merchant context" not in ai_categorize._build_prompt("Groceries (Supermarket)", chunk)
+    assert "Merchant context" not in ai_categorize._build_prompt(
         "Groceries (Supermarket)", chunk, merchant_context={}
     )
 
@@ -479,9 +320,11 @@ async def test_search_merchant_context_happy_path(monkeypatch):
             },
         )
 
-    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
+    monkeypatch.setattr(
+        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
+    )
 
-    result = await categorize._search_merchant_context(
+    result = await ai_categorize._search_merchant_context(
         "http://searxng.local:8080", ["Starbucks", "Starbucks"]
     )
 
@@ -495,9 +338,11 @@ async def test_search_merchant_context_failure_yields_no_entry(monkeypatch):
     def handler(request):
         return httpx.Response(500)
 
-    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
+    monkeypatch.setattr(
+        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
+    )
 
-    result = await categorize._search_merchant_context("http://searxng.local:8080", ["Unknown Merchant"])
+    result = await ai_categorize._search_merchant_context("http://searxng.local:8080", ["Unknown Merchant"])
 
     assert result == {}
 
@@ -506,9 +351,11 @@ async def test_search_merchant_context_empty_results_yields_no_entry(monkeypatch
     def handler(request):
         return httpx.Response(200, json={"results": []})
 
-    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
+    monkeypatch.setattr(
+        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
+    )
 
-    result = await categorize._search_merchant_context("http://searxng.local:8080", ["Nobody Knows This"])
+    result = await ai_categorize._search_merchant_context("http://searxng.local:8080", ["Nobody Knows This"])
 
     assert result == {}
 
@@ -517,8 +364,115 @@ async def test_search_merchant_context_no_merchants_returns_empty_without_reques
     def handler(request):
         raise AssertionError("should not be called")
 
-    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
+    monkeypatch.setattr(
+        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
+    )
 
-    result = await categorize._search_merchant_context("http://searxng.local:8080", [])
+    result = await ai_categorize._search_merchant_context("http://searxng.local:8080", [])
 
     assert result == {}
+
+
+# ── applying answers: the model is untrusted ────────────────────────────
+
+
+async def test_apply_results_only_touches_own_rows_and_categories(db, user_id):
+    from datetime import date
+    from decimal import Decimal
+
+    from app.models.account import Account
+    from app.models.categorization import Category
+    from app.models.ledger import Transaction
+    from tests.fixtures.users import ensure_user
+
+    other = await ensure_user(db, "00000000-0000-4000-8000-000000000002")
+    mine_account = Account(user_id=user_id, name="Mine", kind="bank", currency="CHF")
+    theirs_account = Account(user_id=other.id, name="Theirs", kind="bank", currency="CHF")
+    db.add_all([mine_account, theirs_account])
+    await db.flush()
+
+    def row(uid, account):
+        return Transaction(
+            user_id=uid,
+            account_id=account.id,
+            date=date(2026, 3, 1),
+            merchant="M",
+            amount=Decimal("-5"),
+            currency="CHF",
+        )
+
+    mine, theirs, unlisted = (
+        row(user_id, mine_account),
+        row(other.id, theirs_account),
+        row(user_id, mine_account),
+    )
+    my_cat = Category(user_id=user_id, name="Mine", type="expense")
+    their_cat = Category(user_id=other.id, name="Theirs", type="expense")
+    db.add_all([mine, theirs, unlisted, my_cat, their_cat])
+    await db.flush()
+
+    answers = [
+        {"id": mine.id, "category_id": my_cat.id, "confidence": 0.9},
+        {"id": theirs.id, "category_id": my_cat.id, "confidence": 0.9},  # another user's row
+        {"id": unlisted.id, "category_id": my_cat.id, "confidence": 0.9},  # not in allowed_ids
+        {"id": mine.id, "category_id": their_cat.id, "confidence": 0.9},  # another user's category
+    ]
+    changed = await ai_categorize.apply_results(db, user_id, answers, allowed_ids=[mine.id, theirs.id])
+    assert changed == [mine.id]
+    assert mine.category_id == my_cat.id and mine.category_source == "ai"
+    assert theirs.category_id is None and unlisted.category_id is None
+
+
+async def test_apply_results_respects_the_confidence_floor_and_parent_rule(db, user_id):
+    from datetime import date
+    from decimal import Decimal
+
+    from app.models.account import Account
+    from app.models.categorization import Category
+    from app.models.ledger import Transaction
+
+    account = Account(user_id=user_id, name="Mine", kind="bank", currency="CHF")
+    parent = Category(user_id=user_id, name="Food", type="expense")
+    db.add_all([account, parent])
+    await db.flush()
+    child = Category(user_id=user_id, name="Supermarket", type="expense", parent_id=parent.id)
+    db.add(child)
+    await db.flush()
+    txn = Transaction(
+        user_id=user_id,
+        account_id=account.id,
+        date=date(2026, 3, 1),
+        merchant="M",
+        amount=Decimal("-5"),
+        currency="CHF",
+        category_id=child.id,
+    )
+    db.add(txn)
+    await db.flush()
+    assert (
+        await ai_categorize.apply_results(
+            db, user_id, [{"id": txn.id, "category_id": parent.id, "confidence": 0.9}]
+        )
+        == []
+    )
+    assert txn.category_id == child.id  # never downgraded to the parent
+    assert (
+        await ai_categorize.apply_results(
+            db, user_id, [{"id": txn.id, "category_id": child.id, "confidence": 0.3}], min_confidence=0.6
+        )
+        == []
+    )
+
+
+async def test_outbound_ai_urls_go_through_the_url_guard(db, user_id, monkeypatch):
+    """No DNS monkeypatch here: a loopback endpoint is refused before any request is made."""
+    monkeypatch.setattr(ai_categorize, "assert_public_http_url", _real_guard)
+
+    class _Boom:
+        def __init__(self, *a, **k):
+            raise AssertionError("no HTTP client may be created for a refused URL")
+
+    monkeypatch.setattr(ai_categorize.httpx, "AsyncClient", _Boom)
+    config = ai_categorize.AiConfig(True, "custom", "", "m", "http://127.0.0.1:9/categorize", "", "")
+    results, error = await ai_categorize._call_ai(config, "prompt", [{"id": "x"}])
+    assert results == [] and error is not None

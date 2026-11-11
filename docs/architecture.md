@@ -24,16 +24,18 @@ dashboard routes and the agent routes call, so the two cannot drift. A backgroun
 
 - `api/endpoints/`: `auth`, `dashboard` (overview, accounts), `transactions`, `finance` (budgets,
   goals, milestones, recurring, cashflow), `portfolio`, `watchlist`, `merchants`, `categorize`,
-  `csv_import`, `stats`, `sync`, `user_settings`, `portfolio_sharing`
+  `csv_import` (the old import routes, same response keys), `imports` (`/api/imports`),
+  `connectors`, `review`, `stats`, `sync`, `user_settings`, `portfolio_sharing`
   (public share), `docs` and the three `agent*` routers.
-- `services/`: import parsers (`csv_import`, `camt053`, `pdf_import`, `mapped_import`),
-  categorization (`categorize`, `classifier`, `merchant_service`, `defaults`), `settlement`,
-  `recurring_detection`, `portfolio_service`, `prices`, `currency`, `classification`,
-  `stats_service`, `budget_service`, `gmail_poller`, `url_guard`, `settings`.
+- `services/`: `imports` (upload entry point and batch history), categorization (`categorization`
+  rule chain, `rules`, `ai_categorize`, `classifier`, `merchant_service`, `defaults`), `review`,
+  `accounts` (balances), `stats`, `recurring_detection`, `portfolio`, `market`, `budget_service`,
+  `gmail_poller`, `url_guard`, `settings`.
+- `ingest/`: the statement pipeline (see below).
 - `connectors/`: pure statement parsers (no database, network or clock) behind one contract in
   `base.py`: `valiant_camt053`, `valiant_csv`, `viseca_csv`, `postfinance_csv`, `postfinance_pdf`,
   `generic_csv`. `registry.py` sniffs the connector from file content and hides the ones listed in
-  `CONNECTORS_DISABLED`. The `services/` import parsers stay until the statement pipeline replaces them.
+  `CONNECTORS_DISABLED`.
 - `cli/`: `python -m app.cli`, the operator commands (create, delete and unlock users, reset
   passwords, TOTP, agent keys, optional `demo-data`). Thin wrappers: the logic is in
   `services/auth/admin.py` and `services/auth/agent_keys.py`, so a UI can reuse it. Passwords come
@@ -68,11 +70,50 @@ constraint and index list is in `docs/revival-plan.md`, section A.
 Schema changes go through Alembic (`backend/alembic/versions`, notes in
 `backend/MIGRATIONS.md`).
 
-## Categorization pipeline
+## Statement pipeline (`app/ingest/`)
 
-Keyword rules, merchant table, past transactions, per-user classifier, and only then the LLM.
-Each result records its source in `transactions.category_source`, and manual corrections feed the
-merchant rules and classifier.
+`ingest_statement_file` turns an uploaded file into ledger rows exactly once.
+
+1. **File identity.** The sha256 of the file (plus the column mapping for a generic CSV) is the
+   idempotency key per user. A file whose statements are all imported answers
+   `duplicate_file = true` and writes nothing; a file with failed parts is processed again and
+   skips the parts already imported.
+2. **One statement, one savepoint.** Each statement of a file (a camt.053 file can hold several)
+   runs in its own savepoint: route to an account (explicit id, IBAN, card number, label, or the
+   single account of that kind; ids are ownership-checked and a new account is only ever created
+   for the caller), check currencies, split off lines already in the ledger, match the rest to
+   pending rows, write, categorize, reconcile, and only then (if the statement balances) void
+   pending rows it does not contain. A failing statement rolls back alone and is recorded as a
+   `failed` batch with the reason; the others stand. One commit ends the request.
+3. **Locks.** Transaction-level advisory locks serialise imports of the same file and of the same
+   account (and the creation of an auto-routed account), so two uploads never race on dedup.
+4. **Identity of a line.** A source reference (camt `AcctSvcrRef`, Viseca `TransactionId`) is its
+   identity. Lines without one get a hash of account, dates, amount and normalised text plus an
+   occurrence number: the n-th identical line of a statement is aligned with the n-th identical key
+   already in the ledger, so overlapping statements add nothing and a genuinely new identical
+   payment becomes the next occurrence. When a statement provably continues the previous one (its
+   opening balance is that closing balance) earlier keys are not reused.
+5. **Merging.** A pending row (created from a live notification) that matches a line is upgraded in
+   place: same id, notes and user or agent categories kept; booking facts, source, reference and
+   batch come from the statement. Ambiguous or amount-changed merges go to the review queue.
+6. **Reconciliation.** Statements with balances are checked internally (opening + lines =
+   closing, else rejected), against the previous statement (`gap`) and against the ledger
+   (`mismatch`). Only a `balanced` statement may void pending rows (never rows a user edited);
+   `accounts.reconciled_through` is the end of the balanced chain from the first statement.
+7. **After the import.** A classifier training request is recorded (a `job_runs` row read by the
+   jobs runner); nothing trains inside the request. The optional AI step runs only on request and
+   when configured, and can only write to the caller's own rows and categories.
+
+Balances are computed, never stored: booked = opening balance + booked rows, available = booked +
+pending rows, card owed = minus the available balance. Statistics count only `regular`, non-`void`
+rows (pending rows count on their event date).
+
+## Categorization
+
+Explicit rules, merchant table, keywords, past transactions, the per-user classifier, and only
+then (optionally) the LLM. Each result records its source in `transactions.category_source`; a
+category set by a user or an agent is never overwritten by an import, and manual corrections feed
+the merchant rules and classifier.
 
 ## Frontend
 

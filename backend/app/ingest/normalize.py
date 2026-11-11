@@ -14,9 +14,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date as Day
 from decimal import Decimal
-from typing import Protocol
 from uuid import UUID
 
+from app.connectors.base import StatementLine
 from app.core.money import to_money
 
 # --------------------------------------------------------------------------- text
@@ -83,7 +83,7 @@ def _date_text(value: Day | None) -> str:
 
 
 def dedup_key(
-    account_id: UUID,
+    account_id: UUID | str,
     booking_date: Day | None,
     value_date: Day | None,
     amount: Decimal,
@@ -127,47 +127,6 @@ def dedup_key(
 # --------------------------------------------------------------------------- lines
 
 
-class StatementLineLike(Protocol):
-    """The connector's statement line, as the plan's C.2 `StatementLine` defines it.
-
-    # TODO(P2-01): replace with `app.connectors.base.StatementLine` once it lands. Read-only
-    properties so a frozen pydantic model satisfies the protocol structurally.
-    """
-
-    @property
-    def external_ref(self) -> str | None: ...
-    @property
-    def date(self) -> Day: ...
-    @property
-    def booking_date(self) -> Day | None: ...
-    @property
-    def value_date(self) -> Day | None: ...
-    @property
-    def amount(self) -> Decimal: ...
-    @property
-    def currency(self) -> str: ...
-    @property
-    def original_amount(self) -> Decimal | None: ...
-    @property
-    def original_currency(self) -> str | None: ...
-    @property
-    def description(self) -> str: ...
-    @property
-    def merchant_raw(self) -> str | None: ...
-    @property
-    def counterparty_name(self) -> str | None: ...
-    @property
-    def counterparty_iban(self) -> str | None: ...
-    @property
-    def card_last4(self) -> str | None: ...
-    @property
-    def bank_tx_code(self) -> str | None: ...
-    @property
-    def hint_kind(self) -> str | None: ...
-    @property
-    def state(self) -> str | None: ...
-
-
 @dataclass(frozen=True, slots=True)
 class NormalizedLine:
     """A booked statement row ready for dedup and matching; mirrors the `transactions` columns.
@@ -195,6 +154,18 @@ class NormalizedLine:
     bank_tx_code: str | None
     hint_kind: str | None
     state: str | None
+    # 0-based count of earlier lines of the same statement with the same identity tuple. The
+    # database layer (`ingest.dedup`) may shift it to align with keys already in the ledger.
+    occurrence: int = 0
+
+    def identity_tuple(self) -> tuple[Day | None, Day | None, str, str]:
+        """The fields a reference-less line's key is built from, without the occurrence."""
+        return (
+            self.booking_date,
+            self.value_date,
+            _amount_text(self.amount),
+            normalize_description(self.description),
+        )
 
 
 def _clean(value: str | None) -> str | None:
@@ -212,7 +183,7 @@ def _clean_ref(value: str | None) -> str | None:
     return ref
 
 
-def normalize_lines(account_id: UUID, lines: Sequence[StatementLineLike]) -> tuple[NormalizedLine, ...]:
+def normalize_lines(account_id: UUID | str, lines: Sequence[StatementLine]) -> tuple[NormalizedLine, ...]:
     """Normalise the lines of ONE statement, in statement order, and assign dedup keys.
 
     Amounts are rounded to the currency's minor unit, currencies upper-cased, blank strings
@@ -220,6 +191,7 @@ def normalize_lines(account_id: UUID, lines: Sequence[StatementLineLike]) -> tup
     counts earlier lines of this statement with the same key fields.
     """
     seen: dict[tuple[Day | None, Day | None, str, str], int] = {}
+    seen_refs: set[str] = set()
     out: list[NormalizedLine] = []
     for index, raw in enumerate(lines):
         currency = raw.currency.strip().upper()
@@ -232,7 +204,15 @@ def normalize_lines(account_id: UUID, lines: Sequence[StatementLineLike]) -> tup
             else None
         )
         external_ref = _clean_ref(raw.external_ref)
+        if external_ref is not None:
+            if external_ref in seen_refs:
+                # A source that repeats a reference inside one statement is ambiguous: the first
+                # line keeps it, later ones fall back to the occurrence key so none is dropped.
+                external_ref = None
+            else:
+                seen_refs.add(external_ref)
         key: str | None = None
+        occurrence = 0
         if external_ref is None:
             tuple_key = (
                 raw.booking_date,
@@ -263,6 +243,7 @@ def normalize_lines(account_id: UUID, lines: Sequence[StatementLineLike]) -> tup
                 bank_tx_code=_clean(raw.bank_tx_code),
                 hint_kind=str(raw.hint_kind) if raw.hint_kind is not None else None,
                 state=_clean(raw.state),
+                occurrence=occurrence,
             )
         )
     return tuple(out)

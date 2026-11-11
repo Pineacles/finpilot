@@ -1,19 +1,21 @@
-"""Shared account balance computation.
+"""Account balances (plan A.2), computed from the ledger and never stored.
 
-`compute_account_balance` is the single source of truth for "what is this
-account's balance right now", used by both the dashboard overview
-(api/endpoints/dashboard.py) and the credit-card settlement auto-reset
-(services/settlement.py) so the two can never diverge on the anchor-aware
-math (anchor balance + sum of transactions dated strictly *after* the
-anchor date; a naive full-history sum only when no anchor has ever been set).
+- booked balance    = `opening_balance` + sum of `booked` transactions
+- available balance = booked balance + sum of `pending` transactions
+- card owed         = minus the available balance of a card account (purchases are negative,
+                      payments positive)
+
+`void` rows count nowhere. `compute_account_balance` is the available balance: the single number
+the dashboard overview and the agent summary show, so the two cannot diverge.
 """
 
+from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.money import quantize_to, to_decimal
+from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.ledger import Transaction
 from app.services.user_time import user_today
@@ -33,35 +35,32 @@ class AccountNotFoundError(Exception):
         super().__init__(f"Account not found: {account_id}")
 
 
-async def compute_account_balance(db: AsyncSession, user_id: str, account: Account) -> Decimal:
-    """Anchor-aware balance for one account.
+async def _sum(db: AsyncSession, user_id: str, account_id: str, statuses: tuple[str, ...]) -> Decimal:
+    result = await db.execute(
+        select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.account_id == account_id,
+                Transaction.status.in_(statuses),
+            )
+        )
+    )
+    return to_decimal(result.scalar())
 
-    - If an anchor balance + date is set: anchor + sum(amount) of
-      transactions dated strictly after the anchor date.
-    - If only an anchor balance is set (no date): just the anchor.
-    - If no anchor at all: naive sum of every transaction on the account.
-    """
-    if account.opening_balance is not None and account.opening_balance_date is not None:
-        anchor_date = account.opening_balance_date
-        delta_result = await db.execute(
-            select(func.coalesce(func.sum(Transaction.amount), 0)).where(
-                and_(
-                    Transaction.user_id == user_id,
-                    Transaction.account_id == account.id,
-                    Transaction.date > anchor_date,
-                )
-            )
-        )
-        return account.opening_balance + to_decimal(delta_result.scalar())
-    elif account.opening_balance is not None:
-        return account.opening_balance
-    else:
-        bal_result = await db.execute(
-            select(func.coalesce(func.sum(Transaction.amount), 0)).where(
-                and_(Transaction.user_id == user_id, Transaction.account_id == account.id)
-            )
-        )
-        return to_decimal(bal_result.scalar())
+
+async def booked_balance(db: AsyncSession, user_id: str, account: Account) -> Decimal:
+    """`opening_balance` (0 when unknown) plus every booked transaction."""
+    return (account.opening_balance or ZERO) + await _sum(db, user_id, account.id, ("booked",))
+
+
+async def available_balance(db: AsyncSession, user_id: str, account: Account) -> Decimal:
+    """The booked balance plus pending transactions (what is really left to spend)."""
+    return (account.opening_balance or ZERO) + await _sum(db, user_id, account.id, ("booked", "pending"))
+
+
+async def compute_account_balance(db: AsyncSession, user_id: str, account: Account) -> Decimal:
+    """The balance shown for an account: available balance (booked plus pending)."""
+    return await available_balance(db, user_id, account)
 
 
 async def get_accounts(db: AsyncSession, user_id: str) -> list[Account]:
@@ -89,7 +88,7 @@ async def update_settlement_patterns(
 ) -> Account:
     """Set (or clear, with None/[]) the issuer-match keywords for a
     credit_card account. Patterns are lower-cased and stripped for
-    case-insensitive matching in services/settlement.py."""
+    case-insensitive matching in the settlement code."""
     account = await get_account(db, user_id, account_id)
     if account.kind != "card":
         raise ValueError("settlement_patterns can only be set on credit_card accounts")
@@ -109,15 +108,25 @@ async def update_settlement_patterns(
 async def set_account_balance(
     db: AsyncSession, user_id: str, account_id: str, balance: Decimal
 ) -> tuple[Decimal | None, Account]:
-    """Set the actual balance anchor for an account (manual correction,
-    e.g. reconciling against the real bank statement). Returns
-    (previous_balance, account) so callers can report the change.
-    Raises AccountNotFoundError if the account doesn't exist / isn't owned
-    by user_id."""
+    """Correct the account so its booked balance equals `balance` (for example after comparing
+    with the bank). Only the opening balance moves: no transactions are invented. Returns
+    (previous booked balance, account); raises AccountNotFoundError for an unknown or foreign id."""
     account = await get_account(db, user_id, account_id)
-    previous = account.opening_balance
-    account.opening_balance = quantize_to(to_decimal(balance), "0.01")
-    account.opening_balance_date = await user_today(db, user_id)
+    previous = await booked_balance(db, user_id, account)
+    booked_sum = await _sum(db, user_id, account.id, ("booked",))
+    account.opening_balance = quantize_to(to_decimal(balance), "0.01") - booked_sum
+    first_booked = (
+        await db.execute(
+            select(func.min(Transaction.booking_date)).where(
+                Transaction.user_id == user_id,
+                Transaction.account_id == account.id,
+                Transaction.status == "booked",
+            )
+        )
+    ).scalar()
+    account.opening_balance_date = (
+        first_booked - timedelta(days=1) if first_booked else await user_today(db, user_id)
+    )
     await db.commit()
     await db.refresh(account)
     return previous, account
@@ -130,7 +139,8 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
     accounts = await get_accounts(db, user_id)
     out = []
     for acct in accounts:
-        balance = await compute_account_balance(db, user_id, acct)
+        booked = await booked_balance(db, user_id, acct)
+        balance = await available_balance(db, user_id, acct)
         out.append(
             {
                 "id": acct.id,
@@ -138,6 +148,12 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
                 "type": api_account_type(acct.kind),
                 "currency": acct.currency,
                 "balance": balance,
+                "booked_balance": booked,
+                "available_balance": balance,
+                "owed": -balance if acct.kind == "card" else None,
+                "reconciled_through": acct.reconciled_through.isoformat()
+                if acct.reconciled_through
+                else None,
                 "balance_date": acct.opening_balance_date.isoformat() if acct.opening_balance_date else None,
                 "settlement_patterns": acct.settlement_patterns,
             }

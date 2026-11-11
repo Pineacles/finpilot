@@ -8,58 +8,38 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import and_, case, extract, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.categorization import Category
+from app.models.enums import CategoryType, TransactionKind, TransactionStatus
 from app.models.ledger import Transaction
 from app.models.planning import Budget, RecurringExpense
 from app.models.portfolio import PortfolioSnapshot
-from app.services.account_service import api_account_type
+from app.services.accounts import api_account_type
 from app.services.user_time import user_today
 
-# Category names that represent internal money movement (not real income/
-# expense) and should be excluded from income/expense/category aggregates.
-#
-# NOTE: "Viseca Bill Payment" used to be listed here too, but it is only ever
-# used as a *merchant* name (see services/csv_import.py), never a category
-# name. Viseca settlement transactions are categorized "Transfer" (see
-# services/seed_merchants.py). Category.name.in_(["Viseca Bill Payment"])
-# never matched anything, so it was silently dead. Transactions carry no
-# persisted payment_type/payment_method column (that's a transient import-time
-# hint only), so category-name exclusion is the only signal available.
-TRANSFER_CATEGORY_NAMES = ["Transfer"]
 
+def counts_in_flow() -> ColumnElement[bool]:
+    """WHERE condition for rows that are income or spending.
 
-def exclude_transfer_category(transfer_cat_ids: set[str]):
-    """WHERE condition that drops Transfer-categorized rows without also
-    dropping *uncategorized* rows.
+    Only `regular` rows count: transfers between own accounts, card bill settlements and
+    adjustments move money without earning or spending it. `void` rows (expired or contradicted
+    pending rows) never count. `pending` rows DO count, on their event `date`: a card purchase is
+    spending the day it was made, not the day the bill is paid. A row in a category of type
+    `transfer` (a payment to a friend, for example) is excluded as before; rows without a category
+    are included.
 
-    SQL's `category_id NOT IN (...)` evaluates to NULL (excluded by WHERE)
-    when category_id IS NULL, so a naive `.notin_(transfer_cat_ids)` used to
-    silently exclude every uncategorized transaction from income/expense
-    totals and the category breakdown once the user had any Transfer
-    category at all. Explicitly allowing NULL through fixes that.
-
-    Shared with agent_finance_router.financial_summary so the AI-agent
-    summary and the dashboard stats never disagree on what counts as
-    income/expense.
+    Shared with the agent summary so both surfaces agree on what counts.
     """
-    return or_(Transaction.category_id.is_(None), Transaction.category_id.notin_(transfer_cat_ids))
-
-
-async def get_transfer_category_ids(db: AsyncSession, user_id: str) -> set[str]:
-    transfer_cats = await db.execute(
-        select(Category.id).where(
-            and_(
-                Category.user_id == user_id,
-                Category.name.in_(TRANSFER_CATEGORY_NAMES),
-            )
-        )
+    transfer_categories = select(Category.id).where(Category.type == CategoryType.TRANSFER.value)
+    return and_(
+        Transaction.kind == TransactionKind.REGULAR.value,
+        Transaction.status != TransactionStatus.VOID.value,
+        or_(Transaction.category_id.is_(None), Transaction.category_id.not_in(transfer_categories)),
     )
-    return {r[0] for r in transfer_cats.all()}
 
 
 def _pct(part: Decimal, whole: Decimal) -> Decimal:
@@ -81,17 +61,14 @@ async def monthly_stats(
     prev_start = month_start - relativedelta(months=1)
     prev_end = month_start - timedelta(days=1)
 
-    transfer_cat_ids = await get_transfer_category_ids(db, user_id)
-
     async def _period_totals(start: date, end: date):
         # Exclude transfers from income/expense totals
         conditions = [
             Transaction.user_id == user_id,
+            counts_in_flow(),
             Transaction.date >= start,
             Transaction.date <= end,
         ]
-        if transfer_cat_ids:
-            conditions.append(exclude_transfer_category(transfer_cat_ids))
 
         result = await db.execute(
             select(
@@ -146,10 +123,10 @@ async def monthly_stats(
         .where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 Transaction.amount < 0,
-                exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
             )
         )
         .group_by(Category.id, Category.name, Category.color)
@@ -176,6 +153,7 @@ async def monthly_stats(
         .where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 Transaction.amount < 0,
@@ -199,6 +177,7 @@ async def monthly_stats(
         .where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 Transaction.amount < 0,
@@ -227,6 +206,7 @@ async def monthly_stats(
         spent_q = select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 Transaction.amount < 0,
@@ -266,10 +246,10 @@ async def monthly_stats(
         .where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 Transaction.amount < 0,
-                exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
             )
         )
         .group_by(Account.name, Account.kind)
@@ -309,16 +289,13 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
     prev_year_start = date(y - 1, 1, 1)
     prev_year_end = date(y - 1, 12, 31)
 
-    transfer_cat_ids = await get_transfer_category_ids(db, user_id)
-
     async def _year_totals(start: date, end: date):
         conditions = [
             Transaction.user_id == user_id,
+            counts_in_flow(),
             Transaction.date >= start,
             Transaction.date <= end,
         ]
-        if transfer_cat_ids:
-            conditions.append(exclude_transfer_category(transfer_cat_ids))
 
         result = await db.execute(
             select(
@@ -378,7 +355,12 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             ).label("expenses"),
         )
         .where(
-            and_(Transaction.user_id == user_id, Transaction.date >= year_start, Transaction.date <= year_end)
+            and_(
+                Transaction.user_id == user_id,
+                counts_in_flow(),
+                Transaction.date >= year_start,
+                Transaction.date <= year_end,
+            )
         )
         .group_by("month")
         .order_by("month")
@@ -406,6 +388,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
         .where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= year_start,
                 Transaction.date <= year_end,
                 Transaction.amount < 0,
@@ -439,6 +422,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             .where(
                 and_(
                     Transaction.user_id == user_id,
+                    counts_in_flow(),
                     Transaction.date >= year_start,
                     Transaction.date <= year_end,
                     Transaction.amount < 0,
@@ -472,6 +456,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
         .where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= year_start,
                 Transaction.date <= year_end,
                 Transaction.amount < 0,

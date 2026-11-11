@@ -1,0 +1,329 @@
+"""The categorization rule chain (everything except the optional AI step).
+
+Layers, in priority order:
+
+0. Explicit rules (`categorization_rules` without a merchant): first match by priority wins and
+   can set a category and/or a transaction kind.
+1. Merchant database: exact pattern, then fuzzy match against merchant names and patterns.
+2. Keywords: person-to-person TWINT, incoming money, "Verguetung", Swiss transaction types.
+3. History: the same merchant name was categorized before.
+4. The user's own classifier model (trained by a job, never inline).
+5. Nothing: the row stays uncategorized for the optional AI step or manual review.
+
+`Categorizer` loads the user's merchants, patterns, rules and category names once, so a file with
+thousands of lines does not repeat those queries per line.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from thefuzz import fuzz
+
+from app.models.categorization import CategorizationRule, Category, Merchant
+from app.models.enums import CategorySource
+from app.models.ledger import Transaction
+from app.services import classifier, rules
+from app.services.merchant_patterns import load_patterns
+
+# Swiss transaction normalization
+PREFIXES = [
+    (r"^TWINT\s+(Belastung|Gutschrift)\s*[-:]?\s*", "twint"),
+    (r"^Zahlung\s*-\s*PAYPAL\s*\*", "paypal"),
+    (r"^Zahlung\s*-\s*", "card"),
+    (r"^E-Banking\s+Auftrag\s*", "e-banking"),
+    (r"^Lastschrift\s*", "direct_debit"),
+    (r"^Dauerauftrag\s*", "standing_order"),
+    (r"^Belastung\s+eBill\s*", "ebill"),
+    (r"^Einzahlung\s*-\s*", "deposit"),
+    (r"^Tankomat\s*-\s*", "fuel"),
+    (r"^Kartenzahlung\s*", "card"),
+]
+
+# Known Swiss transaction types that map directly to categories
+DIRECT_CATEGORY_MAP = {
+    "gehaltszahlung": "Salary",
+    "lohnzahlung": "Salary",
+    "miete": "Rent",
+    "mietzins": "Rent",
+    "bargeldbezug": "Cash",
+    "bancomat": "Cash",
+    "einzahlung": "Cash",
+    "setgebühr": "Bank Fees",
+    "setgebuhr": "Bank Fees",
+    "kontoführung": "Bank Fees",
+    "kontofuhrung": "Bank Fees",
+    "viseca payment services": "Transfer",
+    "viseca card services": "Transfer",
+    "cembra": "Transfer",
+    "cumulus": "Transfer",
+    "migros bank cumulus": "Transfer",
+    "steuern": "Taxes",
+    "steueramt": "Taxes",
+    "serafe": "Utilities",
+    "billag": "Utilities",
+}
+
+FUZZY_THRESHOLD = 80  # Minimum fuzz ratio for a merchant match
+CLASSIFIER_MIN_CONFIDENCE = 0.6
+
+# Legacy method names (kept for callers and tests) and the `category_source` each one stores.
+SOURCE_BY_METHOD = {
+    "rule": CategorySource.RULE.value,
+    "merchant_db": CategorySource.MERCHANT.value,
+    "keyword": CategorySource.RULE.value,
+    "history": CategorySource.HISTORY.value,
+    "classifier": CategorySource.CLASSIFIER.value,
+}
+
+
+def normalize_description(raw: str) -> dict[str, str | None]:
+    """Clean a Swiss bank transaction description into a merchant name."""
+    text = raw.strip()
+    payment_method = None
+
+    for pattern, method in PREFIXES:
+        if re.match(pattern, text, re.IGNORECASE):
+            text = re.sub(pattern, "", text, flags=re.IGNORECASE)
+            payment_method = method
+            break
+
+    # Strip reference numbers, dates, card numbers, phone numbers
+    text = re.sub(r"\d{2}\.\d{2}\.\d{2,4}\s*\d{2}:\d{2}", "", text)  # datetime
+    text = re.sub(r"\d{2}\.\d{2}\.\d{2,4}", "", text)  # date
+    text = re.sub(r"Karten?-?Nr\.?\s*\d+\*+\d+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\+\d{10,}", "", text)  # phone numbers
+    text = re.sub(r"\b\d{10,}\b", "", text)  # long reference numbers
+    text = re.sub(r"\s*-\s*$", "", text)  # trailing dash
+    text = re.sub(r"\s+", " ", text).strip()
+
+    return {"merchant": text, "payment_method": payment_method, "normalized": text.lower()}
+
+
+def is_person_name(text: str) -> bool:
+    """Check if the cleaned merchant looks like a person name (not a business)."""
+    cleaned = re.sub(r"\+\d+", "", text).strip()
+    cleaned = re.sub(r"\d{10,}", "", cleaned).strip()
+    if not cleaned:
+        return False
+    words = cleaned.split()
+    if len(words) > 3:
+        return False
+    if any(c in cleaned for c in [".", "&", "GmbH", "AG", "SA", "Sàrl", "@"]):
+        return False
+    return all(w[0].isupper() and w[1:].islower() if len(w) > 1 else True for w in words)
+
+
+def _fuzzy_match_merchant(
+    merchants: list[Merchant], patterns_by_merchant: dict[str, list[str]], search_text: str
+) -> Merchant | None:
+    """Match against the merchant DB using exact substring first, then fuzzy."""
+    search_lower = search_text.lower()
+
+    for m in merchants:
+        for p in patterns_by_merchant.get(m.id, []):
+            if p and p.lower() in search_lower:
+                return m
+
+    best_match: Merchant | None = None
+    best_score = 0
+    for m in merchants:
+        score = fuzz.partial_ratio(m.name.lower(), search_lower)
+        if score > best_score:
+            best_score = score
+            best_match = m
+        for p in patterns_by_merchant.get(m.id, []):
+            if not p:
+                continue
+            score = fuzz.partial_ratio(p.lower(), search_lower)
+            if score > best_score:
+                best_score = score
+                best_match = m
+
+    if best_score >= FUZZY_THRESHOLD and best_match:
+        return best_match
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Categorization:
+    """The outcome of the chain for one line."""
+
+    category_id: str | None
+    merchant: str
+    method: str  # merchant_db | keyword | rule | history | classifier | unmatched
+    confidence: float
+    kind: str | None = None  # set by a rule, else None (the caller keeps the line's own kind)
+    merchant_id: str | None = None
+
+    @property
+    def source(self) -> str | None:
+        return SOURCE_BY_METHOD.get(self.method)
+
+
+class Categorizer:
+    """The rule chain for one user, with the user's reference data loaded once."""
+
+    def __init__(
+        self,
+        user_id: str,
+        merchants: list[Merchant],
+        patterns: dict[str, list[str]],
+        explicit_rules: list[CategorizationRule],
+        categories: dict[str, str],
+    ) -> None:
+        self.user_id = user_id
+        self._merchants = merchants
+        self._patterns = patterns
+        self._rules = explicit_rules
+        self._categories = categories  # name -> id
+        self.hits: list[CategorizationRule] = []
+
+    @classmethod
+    async def load(cls, db: AsyncSession, user_id: str) -> Categorizer:
+        merchants = list(
+            (await db.execute(select(Merchant).where(Merchant.user_id == user_id))).scalars().all()
+        )
+        patterns = await load_patterns(db, user_id, [m.id for m in merchants])
+        explicit = await rules.list_rules(db, user_id, standalone_only=True)
+        categories = {
+            name: cid
+            for cid, name in (
+                await db.execute(select(Category.id, Category.name).where(Category.user_id == user_id))
+            ).all()
+        }
+        return cls(user_id, merchants, patterns, explicit, categories)
+
+    def _category(self, name: str) -> str | None:
+        return self._categories.get(name)
+
+    async def categorize(
+        self,
+        db: AsyncSession,
+        *,
+        description: str,
+        amount: Decimal,
+        counterparty: str = "",
+        payment_method: str = "",
+        merchant_raw: str | None = None,
+        counterparty_iban: str | None = None,
+        account_id: str | None = None,
+    ) -> Categorization:
+        parsed = normalize_description(description)
+        merchant_name = counterparty or str(parsed["merchant"])
+        normalized = str(parsed["normalized"])
+        pm = payment_method or parsed["payment_method"] or ""
+
+        # 0. Explicit rules: the user's own instructions come first.
+        hit = rules.first_match(
+            self._rules,
+            rules.RuleInput(
+                description=description,
+                merchant_raw=merchant_raw,
+                counterparty_name=counterparty or None,
+                counterparty_iban=counterparty_iban,
+                amount=amount,
+                account_id=account_id,
+            ),
+        )
+        if hit is not None and (hit.category_id is not None or hit.set_kind is not None):
+            self.hits.append(hit)
+            return Categorization(hit.category_id, merchant_name, "rule", 1.0, kind=hit.set_kind)
+
+        # 1. Merchant DB
+        search_text = f"{normalized} {counterparty.lower()}"
+        matched = _fuzzy_match_merchant(self._merchants, self._patterns, search_text)
+        if matched:
+            return Categorization(
+                matched.default_category_id, matched.name, "merchant_db", 0.95, merchant_id=matched.id
+            )
+
+        # 2a. TWINT with a person name is a transfer to a friend.
+        if pm == "twint" and is_person_name(str(parsed["merchant"])):
+            cat = self._category("Transfer")
+            if cat:
+                return Categorization(cat, merchant_name, "keyword", 0.95)
+
+        # 2b. Incoming money: Salary first, then person-to-person and own deposits (which are not
+        # income), then the Income default.
+        if amount > 0:
+            if "gehalt" in normalized or "lohn" in normalized:
+                cat = self._category("Salary")
+                if cat:
+                    return Categorization(cat, merchant_name, "keyword", 0.9)
+            elif is_person_name(merchant_name) or "einzahlung" in normalized:
+                cat = self._category("Transfer")
+                if cat:
+                    return Categorization(cat, merchant_name, "keyword", 0.9)
+            else:
+                cat = self._category("Income")
+                if cat:
+                    return Categorization(cat, merchant_name, "keyword", 0.9)
+
+        # 2c. "Verguetung" is an e-banking payment; without a counterparty it is just "Other".
+        if "vergütung" in normalized or "vergutung" in normalized:
+            if counterparty:
+                merchant_name = counterparty
+            else:
+                cat = self._category("Other")
+                if cat:
+                    return Categorization(cat, "E-Banking Payment", "keyword", 0.5)
+
+        # 2d. Direct keyword match for Swiss transaction types
+        for keyword, cat_name in DIRECT_CATEGORY_MAP.items():
+            if keyword in normalized:
+                cat = self._category(cat_name)
+                if cat:
+                    return Categorization(cat, merchant_name, "keyword", 1.0)
+
+        # 3. History: the same merchant was categorized before
+        history = (
+            await db.execute(
+                select(Transaction.category_id, func.count().label("cnt"))
+                .where(
+                    and_(
+                        Transaction.user_id == self.user_id,
+                        Transaction.merchant == merchant_name,
+                        Transaction.category_id.is_not(None),
+                        Transaction.status != "void",
+                    )
+                )
+                .group_by(Transaction.category_id)
+                .order_by(func.count().desc())
+                .limit(1)
+            )
+        ).first()
+        if history is not None and history.cnt >= 1:
+            return Categorization(history.category_id, merchant_name, "history", 0.85)
+
+        # 4. The user's classifier model
+        cat_id, _cat_name, confidence = classifier.predict(self.user_id, merchant_name, description, amount)
+        if cat_id and confidence >= CLASSIFIER_MIN_CONFIDENCE:
+            return Categorization(cat_id, merchant_name, "classifier", float(confidence))
+
+        # 5. Uncategorized: the optional AI step or manual review follows
+        return Categorization(None, merchant_name, "unmatched", 0.0)
+
+
+async def categorize_transaction(
+    db: AsyncSession,
+    user_id: str,
+    description: str,
+    amount: Decimal | float,
+    counterparty: str = "",
+    payment_method: str = "",
+) -> tuple[str | None, str, str, float]:
+    """One-off categorization: `(category_id, merchant_name, method, confidence)`."""
+    categorizer = await Categorizer.load(db, user_id)
+    result = await categorizer.categorize(
+        db,
+        description=description,
+        amount=Decimal(str(amount)),
+        counterparty=counterparty,
+        payment_method=payment_method,
+    )
+    return result.category_id, result.merchant, result.method, result.confidence

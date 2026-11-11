@@ -31,8 +31,8 @@ async def _make_account(db, user_id: str) -> Account:
     return acct
 
 
-async def _make_category(db, user_id: str, name: str) -> Category:
-    cat = Category(user_id=user_id, name=name, type="expense")
+async def _make_category(db, user_id: str, name: str, type_: str = "expense") -> Category:
+    cat = Category(user_id=user_id, name=name, type=type_)
     db.add(cat)
     await db.flush()
     return cat
@@ -40,7 +40,7 @@ async def _make_category(db, user_id: str, name: str) -> Category:
 
 async def test_transfer_excluded_from_income_expenses_and_txn_count(db, user_id):
     acct = await _make_account(db, user_id)
-    transfer_cat = await _make_category(db, user_id, "Transfer")
+    transfer_cat = await _make_category(db, user_id, "Transfer", "transfer")
     groceries_cat = await _make_category(db, user_id, "Groceries")
     await db.commit()
 
@@ -105,7 +105,7 @@ async def test_transfer_excluded_from_budget_spent_all_categories(db, user_id):
     """A budget with category_id=None ("all spending") must still drop
     Transfer rows from its spent total."""
     acct = await _make_account(db, user_id)
-    transfer_cat = await _make_category(db, user_id, "Transfer")
+    transfer_cat = await _make_category(db, user_id, "Transfer", "transfer")
     await db.commit()
 
     today_ = clock_today()
@@ -153,7 +153,7 @@ async def test_account_balance_still_includes_transfers(db, user_id):
     """Balances are a raw sum of every transaction on the account: a
     transfer really does move money, unlike income/expense aggregates."""
     acct = await _make_account(db, user_id)
-    transfer_cat = await _make_category(db, user_id, "Transfer")
+    transfer_cat = await _make_category(db, user_id, "Transfer", "transfer")
     await db.commit()
 
     today_ = clock_today()

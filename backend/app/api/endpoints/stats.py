@@ -1,6 +1,6 @@
 """Statistics endpoints: monthly and yearly aggregated data.
 
-Business logic lives in app.services.stats_service; this router just calls
+Business logic lives in app.services.stats; this router just calls
 into it and shapes the HTTP response.
 """
 
@@ -11,7 +11,7 @@ from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.stats import MonthlyStatsResponse, YearlyStatsResponse
-from app.services import stats_service
+from app.services import stats as stats_service
 
 router = APIRouter(prefix="/api/dashboard/stats", tags=["stats"])
 

@@ -2,9 +2,9 @@
 
 Everything here is invented: no real person, employer, account number or figure. The data
 is deterministic (fixed RNG seed and a fixed calendar window), so two runs on fresh users
-give identical results. Rows are written through the same services a real import uses
-(`import_transactions`, which also triggers card settlement); P2-04 switches this to
-`ingest_statement_file`.
+give identical results. Each month is written as a synthetic CSV file and goes through
+`ingest_statement_file`, the same pipeline a real import uses. The card bill on the bank side is
+marked as a settlement by a rule until the card settlement package links bills to cards.
 """
 
 import argparse
@@ -17,14 +17,18 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli.context import CliError, Context
+from app.connectors.base import ColumnMapping
+from app.ingest.pipeline import ingest_statement_file
 from app.models.account import Account
 from app.models.categorization import Category
+from app.models.enums import ActorKind, MatchField, MatchType, TransactionKind
 from app.models.ledger import Transaction
 from app.models.planning import Budget, RecurringExpense, SavingsGoal
 from app.models.portfolio import Quote, StockPosition, StockTransaction, SymbolClassification
 from app.models.user import User
 from app.models.watchlist import WatchlistItem
-from app.services.csv_import import import_transactions
+from app.services import rules
+from app.services.actor import Actor
 from app.services.defaults import seed_defaults
 
 # Fixed fake calendar window: the data is synthetic, so it must not depend on today's date.
@@ -35,6 +39,7 @@ CARD_NAME = "Demo Card"
 BANK_NAME = "Demo Bank"
 BROKER_NAME = "Demo Broker"
 CENT = Decimal("0.01")
+SETTLEMENT_TEXT = "Credit card statement"
 
 GROCERY_STORES = ["Migros", "Coop"]
 DINING_SPOTS = ["Starbucks", "McDonald's", "JustEat"]
@@ -152,8 +157,8 @@ def bank_month(rng: random.Random, year: int, month: int, card_total: Decimal) -
         ),
         row(3, "Standing order travelcard", "Example Rail", Decimal("-79.00"), "ICDT", "rail"),
         row(15, "Mobile payment to a friend", "Friend A", -_money(rng.uniform(10, 60)), "", "friend"),
-        # The merchant matches the default settlement patterns, so importing this row zeroes the card.
-        row(28, "Credit card statement", "Cembra Money Bank AG", -card_total, "ICDT", "card"),
+        # A rule marks this row as a settlement, so it never counts as spending.
+        row(28, SETTLEMENT_TEXT, "Example Card Issuer", -card_total, "ICDT", "card"),
     ]
 
 
@@ -273,6 +278,38 @@ async def _planning(db: AsyncSession, user_id: str) -> None:
             )
 
 
+DEMO_MAPPING = ColumnMapping(
+    date_col="Date",
+    amount_col="Amount",
+    description_col="Description",
+    date_format="%Y-%m-%d",
+    decimal_separator=".",
+    currency=DEMO_CURRENCY,
+)
+
+
+def demo_csv(rows: list[dict[str, Any]]) -> bytes:
+    """The synthetic rows of one month as a CSV file the generic connector reads."""
+    lines = ["Date;Description;Amount"]
+    for row in rows:
+        lines.append(f"{row['date'].isoformat()};{row['description']};{row['amount']:.2f}")
+    return ("\n".join(lines) + "\n").encode()
+
+
+async def _import_month(
+    db: AsyncSession, user: User, account: Account, name: str, rows: list[dict[str, Any]]
+) -> None:
+    await ingest_statement_file(
+        db,
+        Actor(kind=ActorKind.CLI, user_id=user.id),
+        data=demo_csv(rows),
+        filename=name,
+        account_id=account.id,
+        connector_code="generic_csv",
+        mapping=DEMO_MAPPING,
+    )
+
+
 async def build_demo_data(db: AsyncSession, user: User) -> None:
     """Six fake months of card and bank activity, a settlement cycle, a small portfolio, budgets,
     a savings goal, recurring expenses and a watchlist."""
@@ -281,16 +318,24 @@ async def build_demo_data(db: AsyncSession, user: User) -> None:
     bank = await _account(db, user.id, BANK_NAME, "bank")
     card = await _account(db, user.id, CARD_NAME, "card")
     broker = await _account(db, user.id, BROKER_NAME, "broker")
+    existing_rules = await rules.list_rules(db, user.id)
+    if not any(r.pattern == SETTLEMENT_TEXT for r in existing_rules):
+        await rules.create_rule(
+            db,
+            user.id,
+            match_field=MatchField.DESCRIPTION.value,
+            match_type=MatchType.CONTAINS.value,
+            pattern=SETTLEMENT_TEXT,
+            set_kind=TransactionKind.SETTLEMENT.value,
+            account_id=bank.id,
+            created_by="system",
+        )
     for year, month in DEMO_MONTHS:
         card_rows = card_month(rng, year, month)
-        await import_transactions(
-            db, user.id, card.id, "", use_ai=False, pre_parsed=card_rows, source_format="demo"
-        )
+        await _import_month(db, user, card, f"demo-card-{year}{month:02d}.csv", card_rows)
         total = sum((-r["amount"] for r in card_rows), Decimal(0))
         bank_rows = bank_month(rng, year, month, total)
-        await import_transactions(
-            db, user.id, bank.id, "", use_ai=False, pre_parsed=bank_rows, source_format="demo"
-        )
+        await _import_month(db, user, bank, f"demo-bank-{year}{month:02d}.csv", bank_rows)
     await _portfolio(db, user.id, broker)
     await _planning(db, user.id)
     await db.flush()

@@ -10,12 +10,13 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
 
+from app.connectors.base import ParseOptions
+from app.connectors.valiant_camt053 import parse_camt053
 from app.core import crypto
 from app.core.config import settings
 from app.core.uploads import read_upload
 from app.models.settings import UserSetting
 from app.services import settings as settings_svc
-from app.services.camt053 import parse_camt053
 from app.services.gmail_poller import has_passing_dkim, sender_filter_is_safe, sender_matches
 from app.services.market.prices import get_history, get_quote, is_valid_ticker
 
@@ -226,7 +227,7 @@ def test_camt053_rejects_entity_bomb():
         "<Document><BkToCstmrStmt><Stmt>&b;</Stmt></BkToCstmrStmt></Document>"
     )
     with pytest.raises(ValueError):
-        parse_camt053(bomb)
+        parse_camt053(bomb.encode(), ParseOptions())
 
 
 def test_camt053_rejects_external_entity():
@@ -234,7 +235,7 @@ def test_camt053_rejects_external_entity():
         '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]><Document>&x;</Document>'
     )
     with pytest.raises(ValueError):
-        parse_camt053(xxe)
+        parse_camt053(xxe.encode(), ParseOptions())
 
 
 # ---- Tickers --------------------------------------------------------------------

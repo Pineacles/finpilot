@@ -8,14 +8,17 @@ from app.api.endpoints import (
     agent_keys,
     auth,
     categorize,
+    connectors,
     csv_import,
     dashboard,
     docs,
     finance,
     health,
+    imports,
     merchants,
     portfolio,
     portfolio_sharing,
+    review,
     stats,
     sync,
     transactions,
@@ -79,6 +82,9 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(user_settings.router)
     app.include_router(stats.router)
     app.include_router(csv_import.router)
+    app.include_router(imports.router)
+    app.include_router(connectors.router)
+    app.include_router(review.router)
     app.include_router(categorize.router)
     app.include_router(merchants.router)
     app.include_router(docs.router)

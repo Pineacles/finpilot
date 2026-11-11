@@ -41,15 +41,19 @@ class OverviewResponse(BaseModel):
 
 
 class AccountOut(BaseModel):
-    """One account with its computed (anchor-aware) balance, used by both
+    """One account with its computed balance, used by both
     the dashboard account list and the agent's read-only account view."""
 
     id: str
     name: str
     type: str
     currency: str
-    balance: MoneyOut
-    balance_date: str | None = None
+    balance: MoneyOut  # available balance: booked plus pending
+    balance_date: str | None = None  # date of the opening balance
+    booked_balance: MoneyOut | None = None
+    available_balance: MoneyOut | None = None
+    owed: MoneyOut | None = None  # cards: what is owed (minus the available balance)
+    reconciled_through: str | None = None  # last day proven complete by balanced statements
     settlement_patterns: list[str] | None = None
 
 

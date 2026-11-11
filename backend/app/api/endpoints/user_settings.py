@@ -14,7 +14,7 @@ from app.schemas.user_settings import (
     SettingsUpdate,
     SettingsUpdateResponse,
 )
-from app.services.categorize import (
+from app.services.ai_categorize import (
     _build_category_tree_prompt,
     _build_prompt,
     _call_ai,

@@ -1,4 +1,4 @@
-"""Response schemas for monthly/yearly statistics (app.services.stats_service)."""
+"""Response schemas for monthly/yearly statistics (app.services.stats)."""
 
 from pydantic import BaseModel
 

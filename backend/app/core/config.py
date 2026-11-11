@@ -128,6 +128,10 @@ class Settings(BaseSettings):
     # Disabled connectors are not offered by the API and are never picked when sniffing files.
     CONNECTORS_DISABLED: str = ""
 
+    # Keep the encrypted original of every imported file (needs TOKEN_ENCRYPTION_KEY), so a statement
+    # can be parsed again after a parser fix. Set false to store no raw files.
+    IMPORT_KEEP_RAW: bool = True
+
     # AI Analysis
     ANTHROPIC_API_KEY: str = ""
     ANALYSIS_MODEL: str = "claude-haiku-4-5-20251001"

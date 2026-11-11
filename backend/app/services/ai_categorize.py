@@ -1,253 +1,33 @@
-"""Transaction categorization engine.
+"""Optional bring-your-own-AI categorization of rows the rule chain could not place.
 
-Layered approach (priority order):
-1. Keywords: direct Swiss-German keyword match
-2. Merchant DB: fuzzy pattern match against known merchants
-3. History: same merchant was categorized before
-4. ML Classifier: scikit-learn model trained on user's own data
-5. AI/LLM: fallback for unknowns (chunked, deduplicated)
-6. Uncategorized: flagged for manual review
+Off unless the user configured a backend in Settings (`load_ai_config`). The model's answer is
+untrusted: results are only ever applied to rows of the calling user that the caller listed, and
+only to categories that belong to that user (`apply_results`). Outbound URLs of the OpenAI-style,
+custom and search backends go through `url_guard`.
 """
+
+from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-
-logger = logging.getLogger(__name__)
+from typing import Any
 
 import anthropic
 import httpx
-from sqlalchemy import and_, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from thefuzz import fuzz
 
 from app.core.money import default_currency
-from app.models.categorization import Category, Merchant
+from app.models.categorization import Category
 from app.models.ledger import Transaction
-from app.services import classifier
-from app.services.merchant_patterns import load_patterns
 from app.services.settings import get_setting
 from app.services.url_guard import UnsafeURLError, assert_public_http_url
 
-# Swiss transaction normalization
-PREFIXES = [
-    (r"^TWINT\s+(Belastung|Gutschrift)\s*[-:]?\s*", "twint"),
-    (r"^Zahlung\s*-\s*PAYPAL\s*\*", "paypal"),
-    (r"^Zahlung\s*-\s*", "card"),
-    (r"^E-Banking\s+Auftrag\s*", "e-banking"),
-    (r"^Lastschrift\s*", "direct_debit"),
-    (r"^Dauerauftrag\s*", "standing_order"),
-    (r"^Belastung\s+eBill\s*", "ebill"),
-    (r"^Einzahlung\s*-\s*", "deposit"),
-    (r"^Tankomat\s*-\s*", "fuel"),
-    (r"^Kartenzahlung\s*", "card"),
-]
-
-
-def normalize_description(raw: str) -> dict:
-    """Clean Swiss bank transaction description into merchant name."""
-    text = raw.strip()
-    payment_method = None
-
-    for pattern, method in PREFIXES:
-        if re.match(pattern, text, re.IGNORECASE):
-            text = re.sub(pattern, "", text, flags=re.IGNORECASE)
-            payment_method = method
-            break
-
-    # Strip reference numbers, dates, card numbers, phone numbers
-    text = re.sub(r"\d{2}\.\d{2}\.\d{2,4}\s*\d{2}:\d{2}", "", text)  # datetime
-    text = re.sub(r"\d{2}\.\d{2}\.\d{2,4}", "", text)  # date
-    text = re.sub(r"Karten?-?Nr\.?\s*\d+\*+\d+", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\+\d{10,}", "", text)  # phone numbers
-    text = re.sub(r"\b\d{10,}\b", "", text)  # long reference numbers
-    text = re.sub(r"\s*-\s*$", "", text)  # trailing dash
-    text = re.sub(r"\s+", " ", text).strip()
-
-    return {
-        "merchant": text,
-        "payment_method": payment_method,
-        "normalized": text.lower(),
-    }
-
-
-# Known Swiss transaction types that map directly to categories
-DIRECT_CATEGORY_MAP = {
-    "gehaltszahlung": "Salary",
-    "lohnzahlung": "Salary",
-    "miete": "Rent",
-    "mietzins": "Rent",
-    "bargeldbezug": "Cash",
-    "bancomat": "Cash",
-    "einzahlung": "Cash",
-    "setgebühr": "Bank Fees",
-    "setgebuhr": "Bank Fees",
-    "kontoführung": "Bank Fees",
-    "kontofuhrung": "Bank Fees",
-    "viseca payment services": "Transfer",
-    "viseca card services": "Transfer",
-    "cembra": "Transfer",
-    "cumulus": "Transfer",
-    "migros bank cumulus": "Transfer",
-    "steuern": "Taxes",
-    "steueramt": "Taxes",
-    "serafe": "Utilities",
-    "billag": "Utilities",
-}
-
-
-def is_person_name(text: str) -> bool:
-    """Check if the cleaned merchant looks like a person name (not a business)."""
-    cleaned = re.sub(r"\+\d+", "", text).strip()
-    cleaned = re.sub(r"\d{10,}", "", cleaned).strip()
-    if not cleaned:
-        return False
-    words = cleaned.split()
-    if len(words) > 3:
-        return False
-    if any(c in cleaned for c in [".", "&", "GmbH", "AG", "SA", "Sàrl", "@"]):
-        return False
-    return all(w[0].isupper() and w[1:].islower() if len(w) > 1 else True for w in words)
-
-
-# ── Fuzzy merchant matching ─────────────────────────────────────────
-FUZZY_THRESHOLD = 80  # Minimum fuzz ratio for a match
-
-
-def _fuzzy_match_merchant(
-    merchants: list[Merchant], patterns_by_merchant: dict[str, list[str]], search_text: str
-) -> Merchant | None:
-    """Match against merchant DB using exact substring first, then fuzzy."""
-    search_lower = search_text.lower()
-
-    # Pass 1: exact substring (fast, existing behavior)
-    for m in merchants:
-        for p in patterns_by_merchant.get(m.id, []):
-            if p and p.lower() in search_lower:
-                return m
-
-    # Pass 2: fuzzy match on merchant name and patterns
-    best_match = None
-    best_score = 0
-    for m in merchants:
-        # Check merchant name
-        score = fuzz.partial_ratio(m.name.lower(), search_lower)
-        if score > best_score:
-            best_score = score
-            best_match = m
-
-        # Check each pattern
-        for p in patterns_by_merchant.get(m.id, []):
-            if not p:
-                continue
-            score = fuzz.partial_ratio(p.lower(), search_lower)
-            if score > best_score:
-                best_score = score
-                best_match = m
-
-    if best_score >= FUZZY_THRESHOLD and best_match:
-        return best_match
-    return None
-
-
-# ── Main categorization function ─────────────────────────────────────
-
-
-async def categorize_transaction(
-    db: AsyncSession,
-    user_id: str,
-    description: str,
-    amount: Decimal,
-    counterparty: str = "",
-    payment_method: str = "",
-) -> tuple[str | None, str, str, float]:
-    """Categorize a transaction. Returns (category_id, merchant_name, method, confidence)."""
-    parsed = normalize_description(description)
-    merchant_name = counterparty or parsed["merchant"]
-    normalized = parsed["normalized"]
-    pm = payment_method or parsed["payment_method"] or ""
-
-    # 0. Merchant DB lookup FIRST: user-created rules take priority over keywords
-    result = await db.execute(select(Merchant).where(Merchant.user_id == user_id))
-    merchants = result.scalars().all()
-    search_text = f"{normalized} {counterparty.lower()}"
-    patterns_by_merchant = await load_patterns(db, user_id, [m.id for m in merchants])
-    matched = _fuzzy_match_merchant(merchants, patterns_by_merchant, search_text)
-    if matched:
-        return matched.default_category_id, matched.name, "merchant_db", 0.95
-
-    # 1a. TWINT with person name = Transfer (friends)
-    if pm == "twint" and is_person_name(parsed["merchant"]):
-        cat = await _find_category(db, user_id, "Transfer")
-        if cat:
-            return cat.id, merchant_name, "keyword", 0.95
-
-    # 1b. Incoming money (positive amount): Salary first, then two
-    # person-to-person / self-deposit signals that must NOT fall into
-    # Income (TWINT reimbursements from friends, ATM/branch cash deposits,
-    # Revolut top-ups), and only then the Income default.
-    if amount > 0:
-        if "gehalt" in normalized or "lohn" in normalized:
-            cat = await _find_category(db, user_id, "Salary")
-            if cat:
-                return cat.id, merchant_name, "keyword", 0.9
-        elif is_person_name(merchant_name) or "einzahlung" in normalized:
-            cat = await _find_category(db, user_id, "Transfer")
-            if cat:
-                return cat.id, merchant_name, "keyword", 0.9
-        else:
-            cat = await _find_category(db, user_id, "Income")
-            if cat:
-                return cat.id, merchant_name, "keyword", 0.9
-
-    # 1c. "Vergütung" = e-banking payment
-    if "vergütung" in normalized or "vergutung" in normalized:
-        if counterparty:
-            merchant_name = counterparty
-            # Fall through to history/classifier
-        else:
-            cat = await _find_category(db, user_id, "Other")
-            if cat:
-                return cat.id, "E-Banking Payment", "keyword", 0.5
-
-    # 1d. Direct keyword match for Swiss transaction types
-    for keyword, cat_name in DIRECT_CATEGORY_MAP.items():
-        if keyword in normalized:
-            cat = await _find_category(db, user_id, cat_name)
-            if cat:
-                return cat.id, merchant_name, "keyword", 1.0
-
-    # 2. History: same merchant was categorized before
-    result = await db.execute(
-        select(Transaction.category_id, func.count().label("cnt"))
-        .where(
-            and_(
-                Transaction.user_id == user_id,
-                Transaction.merchant == merchant_name,
-                Transaction.category_id.isnot(None),
-            )
-        )
-        .group_by(Transaction.category_id)
-        .order_by(func.count().desc())
-        .limit(1)
-    )
-    history = result.first()
-    if history and history.cnt >= 1:
-        return history.category_id, merchant_name, "history", 0.85
-
-    # 3. ML classifier (trained on user's own data)
-    cat_id, cat_name, confidence = classifier.predict(user_id, merchant_name, description, amount)
-    if cat_id and confidence >= 0.6:
-        return cat_id, merchant_name, "classifier", confidence
-
-    # 4. Return uncategorized: AI will be run in batch
-    return None, merchant_name, "unmatched", 0.0
-
-
-# ── AI batch categorization ──────────────────────────────────────────
+logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 20  # Max merchants per AI call
 DEFAULT_AI_MODEL = "claude-haiku-4-5-20251001"
@@ -321,7 +101,7 @@ async def _build_category_tree_prompt(db: AsyncSession, user_id: str) -> tuple[s
 
     # Build tree structure
     parents = [c for c in all_cats if c.parent_id is None]
-    children = {}
+    children: dict[str, list[Category]] = {}
     for c in all_cats:
         if c.parent_id:
             children.setdefault(c.parent_id, []).append(c)
@@ -544,22 +324,22 @@ async def _call_ai(
     """
     try:
         if config.provider == "anthropic":
-            client = anthropic.AsyncAnthropic(api_key=config.api_key)
-            response = await client.messages.create(
+            ai_client = anthropic.AsyncAnthropic(api_key=config.api_key)
+            response = await ai_client.messages.create(
                 model=config.model,
                 max_tokens=2048,
                 messages=[{"role": "user", "content": prompt}],
             )
-            text = response.content[0].text.strip()
+            text = str(getattr(response.content[0], "text", "")).strip()
             return _parse_json_text(text), None
 
         if config.provider == "openai":
             await assert_public_http_url(config.base_url, field="ai_base_url")
-            headers = {}
+            headers: dict[str, str] = {}
             if config.api_key:
                 headers["Authorization"] = f"Bearer {config.api_key}"
-            async with httpx.AsyncClient(timeout=60) as client:
-                resp = await client.post(
+            async with httpx.AsyncClient(timeout=60) as http:
+                resp = await http.post(
                     f"{config.base_url.rstrip('/')}/chat/completions",
                     headers=headers,
                     json={
@@ -578,8 +358,8 @@ async def _call_ai(
         headers = {"Content-Type": "application/json"}
         if config.auth_header:
             headers["Authorization"] = config.auth_header
-        async with httpx.AsyncClient(timeout=60) as client:
-            resp = await client.post(
+        async with httpx.AsyncClient(timeout=60) as http:
+            resp = await http.post(
                 config.endpoint,
                 headers=headers,
                 json={
@@ -640,8 +420,48 @@ def _parse_json_text(text: str) -> list[dict]:
         return []
 
 
-async def _find_category(db: AsyncSession, user_id: str, name: str) -> Category | None:
-    result = await db.execute(
-        select(Category).where(and_(Category.user_id == user_id, Category.name == name))
-    )
-    return result.scalar_one_or_none()
+MIN_IMPORT_CONFIDENCE = 0.6
+
+
+async def apply_results(
+    db: AsyncSession,
+    user_id: str,
+    results: Iterable[Mapping[str, Any]],
+    *,
+    allowed_ids: Iterable[str] | None = None,
+    min_confidence: float = 0.0,
+) -> list[str]:
+    """Write AI category answers onto transactions; returns the ids that changed.
+
+    The answer is untrusted: a row is only touched when it belongs to `user_id` (and is in
+    `allowed_ids` when given), and a category only when it belongs to `user_id`. An existing
+    subcategory is never replaced by its own parent, which models sometimes answer with.
+    """
+    allowed = set(allowed_ids) if allowed_ids is not None else None
+    cats = (
+        await db.execute(select(Category.id, Category.parent_id).where(Category.user_id == user_id))
+    ).all()
+    parent_of = {cid: parent for cid, parent in cats}
+    changed: list[str] = []
+    for result in results:
+        txn_id = result.get("id")
+        cat_id = result.get("category_id")
+        confidence = float(result.get("confidence") or 0.0)
+        if not isinstance(txn_id, str) or cat_id not in parent_of or confidence < min_confidence:
+            continue
+        if allowed is not None and txn_id not in allowed:
+            continue
+        row = (
+            await db.execute(
+                select(Transaction).where(Transaction.id == txn_id, Transaction.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            continue
+        if row.category_id and parent_of.get(row.category_id) == cat_id:
+            continue
+        row.category_id = cat_id
+        row.category_source = "ai"
+        row.category_confidence = Decimal(str(round(min(max(confidence, 0.0), 1.0), 3)))
+        changed.append(row.id)
+    return changed

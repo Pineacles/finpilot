@@ -12,7 +12,7 @@ from app.models.ledger import Transaction
 from app.models.user import User
 from app.schemas.categorize import AICategorizeResponse, BulkCategorizeResponse, ManualCategorizeResponse
 from app.services import classifier, transaction_service
-from app.services.categorize import batch_categorize_with_ai
+from app.services.ai_categorize import apply_results, batch_categorize_with_ai
 from app.services.ownership import get_owned, get_owned_many
 from app.services.transaction_service import upsert_merchant_rule
 
@@ -45,6 +45,8 @@ async def manual_categorize(
     renamed = 0
 
     txn.category_id = body.category_id
+    txn.category_source = "user"
+    txn.category_confidence = None
     if body.new_merchant:
         txn.merchant = body.new_merchant
         renamed += 1
@@ -63,6 +65,8 @@ async def manual_categorize(
         )
         for other in others.scalars().all():
             other.category_id = body.category_id
+            other.category_source = "user"
+            other.category_confidence = None
             updated += 1
             if body.new_merchant:
                 other.merchant = body.new_merchant
@@ -133,24 +137,9 @@ async def ai_categorize(
         custom_rules=body.custom_prompt,
     )
 
-    # Apply results. Never replace an existing subcategory with its own
-    # parent: models sometimes answer with the parent name, and that would
-    # silently degrade an already-more-specific categorization.
-    cat_result = await db.execute(select(Category).where(Category.user_id == user.id))
-    parent_of = {c.id: c.parent_id for c in cat_result.scalars().all()}
-    applied = 0
-    for r in results:
-        # The model's answer is untrusted: only touch the caller's own rows and categories.
-        if r.get("category_id") and r["category_id"] in parent_of:
-            res = await db.execute(
-                select(Transaction).where(Transaction.id == r["id"], Transaction.user_id == user.id)
-            )
-            txn = res.scalar_one_or_none()
-            if txn:
-                if txn.category_id and parent_of.get(txn.category_id) == r["category_id"]:
-                    continue
-                txn.category_id = r["category_id"]
-                applied += 1
+    # The model's answer is untrusted: only the caller's own rows and categories are written, and
+    # a subcategory is never replaced by its own parent.
+    applied = len(await apply_results(db, user.id, results, allowed_ids=[str(t["id"]) for t in txns]))
 
     await db.commit()
 
