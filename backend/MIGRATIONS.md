@@ -50,6 +50,11 @@ schema must match the models (`compare_metadata` with type comparison), and
 - `transactions` and `card_statements` reference each other. The baseline
   creates `transactions` first and adds the `transactions.card_statement_id`
   foreign key after `card_statements` exists; the downgrade drops it first.
+- Ownership is enforced by the database: `accounts`, `categories`, `merchants`, `transactions`,
+  `import_batches`, `notifications` and `card_statements` have `UNIQUE (id, user_id)`, and every
+  reference to them is a composite FK `(x_id, user_id)`. Nullable references that use SET NULL are
+  declared `ON DELETE SET NULL (x_id)` (Postgres 15+) so `user_id` is never cleared.
+- `audit_log.user_id` is nullable with `ON DELETE SET NULL`; `actor_email` keeps who a row was about.
 - Every user-owned table cascades from `users`, so deleting a user is one
   `DELETE FROM users` (see `tests/models/test_constraints.py`).
 - The test harness runs `alembic upgrade head` once per session on a freshly

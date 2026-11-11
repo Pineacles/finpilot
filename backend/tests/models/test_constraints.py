@@ -302,6 +302,7 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
         ),
         "mail_cursors": MailCursor(user_id=uid, mailbox="u@h/INBOX", uidvalidity=1, last_uid=1),
         "categories": Category(id=ids["category"], user_id=uid, name="Food", type="expense"),
+        "child_category": Category(user_id=uid, name="Groceries", type="expense", parent_id=ids["category"]),
         "merchants": Merchant(id=ids["merchant"], user_id=uid, name="Shop"),
         "categorization_rules": CategorizationRule(
             user_id=uid,
@@ -376,8 +377,48 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
     }
 
 
+# Tables that legitimately keep rows when a user is deleted, with the reason.
+GLOBAL_TABLES = {
+    "quotes": "market data shared by all users, not user-owned",
+    "job_runs": "global jobs (quote refresh) have no user; user runs cascade but the global row stays",
+    "audit_log": "the audit trail survives the user (user_id becomes NULL, actor_email keeps who)",
+}
+
+
+async def _count(db: AsyncSession, table: Any) -> int:
+    return (await db.execute(select(func.count()).select_from(table))).scalar_one()
+
+
+async def _second_user_rows(db: AsyncSession, other: User) -> None:
+    acct = await _account(db, other, "Other main")
+    cat = Category(user_id=other.id, name="Other food", type="expense")
+    db.add(cat)
+    await db.flush()
+    db.add_all(
+        [
+            _txn(other, acct, category_id=cat.id),
+            UserSetting(user_id=other.id, key="ai_model", value="x", is_secret=False),
+            WatchlistItem(user_id=other.id, symbol="NVDA"),
+            JobRun(user_id=other.id, job="mail_poll", started_at=NOW, status="ok"),
+        ]
+    )
+    await db.flush()
+
+
+# What the second user owns after `_second_user_rows` (job_runs includes the global run).
+OTHER_USER_ROWS = {
+    "accounts": 1,
+    "transactions": 1,
+    "categories": 1,
+    "user_settings": 1,
+    "watchlist_items": 1,
+    "job_runs": 2,
+}
+
+
 async def test_delete_user_cascades_everything(db: AsyncSession, user: UserFactory) -> None:
-    owner = await user()  # also owns one agent key (the `user` fixture) and no other rows
+    owner = await user()  # the `user` fixture also gives them one agent key
+    other = await user()
     account = await _account(db, owner, "Main")
     ids = {
         "account": account.id,
@@ -390,48 +431,107 @@ async def test_delete_user_cascades_everything(db: AsyncSession, user: UserFacto
     }
     rows = _owned_rows(owner, ids)
 
-    # Every user-owned table found in the metadata needs a row here: adding a
+    # Every table with a user_id in the metadata needs a row here: adding a
     # table without extending this test fails it.
-    owned = {t.name: t for t in Base.metadata.sorted_tables if "user_id" in t.c}
-    owned["accounts"] = Base.metadata.tables["accounts"]
-    missing = sorted(set(owned) - set(rows) - {"accounts"})
+    owned = {t.name for t in Base.metadata.sorted_tables if "user_id" in t.c}
+    covered = {"accounts", "child_category"} | set(rows)
+    missing = sorted(owned - covered - {"categories"} - set(GLOBAL_TABLES))
     assert not missing, f"user-owned tables without a row in this test: {missing}"
 
-    # The `user` fixture already created an agent key; replace it with ours.
     await db.execute(delete(AgentKey).where(AgentKey.user_id == owner.id))
-    # A global job run (no user) and a quote must survive the user's deletion.
-    db.add_all([JobRun(user_id=None, job="quotes", started_at=NOW, status="ok")])
+    db.add(JobRun(user_id=None, job="quotes", started_at=NOW, status="ok"))
     db.add(Quote(symbol="AAPL", price=1, currency="USD", as_of=NOW, fetched_at=NOW))
-    ordered = [
-        "agent_keys",
-        "categories",
-        "merchants",
-        "import_batches",
-        "transactions",
-        *[
-            name
-            for name in rows
-            if name not in {"agent_keys", "categories", "merchants", "import_batches", "transactions"}
-        ],
-    ]
-    for name in ordered:
+    first = ["agent_keys", "categories", "child_category", "merchants", "import_batches", "transactions"]
+    for name in [*first, *(n for n in rows if n not in first)]:
         db.add(rows[name])
         await db.flush()
+    await _second_user_rows(db, other)
 
-    for name, table in owned.items():
-        count = (
-            await db.execute(select(func.count()).select_from(table).where(table.c.user_id == owner.id))
-        ).scalar_one()
-        assert count >= 1, f"{name} has no row before the delete"
+    for table in Base.metadata.sorted_tables:
+        if table.name in {"users", "alembic_version"} or table.name in GLOBAL_TABLES:
+            continue
+        assert await _count(db, table) >= 1, f"{table.name} has no row before the delete"
+    assert (
+        await db.execute(select(func.count()).select_from(AuditLog).where(AuditLog.user_id == owner.id))
+    ).scalar_one() == 1
 
-    await db.execute(delete(User).where(User.id == owner.id))
+    owner_id = owner.id
+    await db.execute(delete(User).where(User.id == owner_id))
     db.expire_all()
 
-    for name, table in owned.items():
-        count = (
-            await db.execute(select(func.count()).select_from(table).where(table.c.user_id == owner.id))
-        ).scalar_one()
-        assert count == 0, f"{name} still has rows after deleting the user"
-    assert (await db.execute(select(func.count()).select_from(Account))).scalar_one() == 0
-    assert (await db.execute(select(func.count()).select_from(Quote))).scalar_one() == 1
-    assert (await db.execute(select(func.count()).select_from(JobRun))).scalar_one() == 1
+    # The other user's rows are all that is left in the user-owned tables.
+    other_counts = {name: await _count(db, Base.metadata.tables[name]) for name in OTHER_USER_ROWS}
+    assert other_counts == OTHER_USER_ROWS
+    for table in Base.metadata.sorted_tables:
+        name = table.name
+        if name in GLOBAL_TABLES or name in OTHER_USER_ROWS:
+            continue
+        expected = 1 if name == "users" else 0  # the second user's own row
+        extra = 1 if name == "agent_keys" else 0  # the second user's key from the fixture
+        assert await _count(db, table) == expected + extra, f"{name} still has the deleted user's rows"
+    # Categories: only the second user's remain, so the parent/child pair went with the user.
+    assert other_counts["categories"] == 1
+    # Global tables: quotes untouched, the audit row stays and no longer points at a user.
+    assert await _count(db, Quote.__table__) == 1
+    assert (await db.execute(select(AuditLog.user_id))).scalar_one() is None
+    global_runs = (
+        await db.execute(select(func.count()).select_from(JobRun).where(JobRun.user_id.is_(None)))
+    ).scalar_one()
+    assert global_runs == 1
+
+
+async def test_ownership_is_enforced_by_composite_foreign_keys(db: AsyncSession, user: UserFactory) -> None:
+    owner, intruder = await user(), await user()
+    acct = await _account(db, owner)
+    cat = Category(user_id=owner.id, name="Food", type="expense")
+    merchant = Merchant(user_id=owner.id, name="Shop")
+    db.add_all([cat, merchant])
+    await db.flush()
+    txn = _txn(owner, acct)
+    db.add(txn)
+    await db.flush()
+
+    # A transaction whose user differs from its account's owner is refused.
+    await _rejected(db, _txn(intruder, acct))
+    # So are other cross-user references.
+    await _rejected(db, _txn(intruder, await _account(db, intruder, "Own"), category_id=cat.id))
+    await _rejected(db, _txn(intruder, await _account(db, intruder, "Own 2"), merchant_id=merchant.id))
+    await _rejected(
+        db,
+        Budget(
+            user_id=intruder.id, category_id=cat.id, name="b", amount=1, period="monthly", start_date=TODAY
+        ),
+    )
+    await _rejected(
+        db,
+        StockPosition(
+            user_id=intruder.id,
+            account_id=acct.id,
+            symbol="AAPL",
+            name="A",
+            quantity=1,
+            avg_cost_price=1,
+            currency="USD",
+        ),
+    )
+    await _rejected(
+        db,
+        Notification(
+            user_id=intruder.id,
+            account_id=acct.id,
+            source="valiant_mail",
+            external_id="x",
+            event_at=NOW,
+            received_at=NOW,
+            status="matched",
+            parser_version=1,
+        ),
+    )
+    await _rejected(
+        db,
+        Account(user_id=intruder.id, name="Card", kind="card", currency="CHF", settlement_account_id=acct.id),
+    )
+    # The owner's own references are accepted, and a NULL reference is not checked.
+    db.add(_txn(owner, acct, category_id=cat.id, merchant_id=merchant.id, amount=-2))
+    db.add(_txn(owner, acct, amount=-3))
+    await db.flush()

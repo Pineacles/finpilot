@@ -132,6 +132,7 @@ class FxRateUnavailableError(Exception):
 
 # The API says "withdraw"; the stored trade type is "withdrawal".
 _STORED_TRADE_TYPE = {"withdraw": "withdrawal"}
+_STORED_TRADE_TYPES = {"buy", "sell", "dividend", "fee", "deposit", "withdrawal"}
 
 
 async def load_quotes(db: AsyncSession, symbols: set[str]) -> dict[str, Quote]:
@@ -833,7 +834,10 @@ async def update_trade(db: AsyncSession, user_id: str, trade_id: str, updates: d
     if updates.get("symbol") is not None:
         txn.symbol = updates["symbol"].upper().strip()
     if updates.get("type") is not None:
-        txn.type = _STORED_TRADE_TYPE.get(updates["type"], updates["type"])
+        stored_type = _STORED_TRADE_TYPE.get(updates["type"], updates["type"])
+        if stored_type not in _STORED_TRADE_TYPES:
+            raise ValueError(f"Invalid trade type: {updates['type']}")
+        txn.type = stored_type
     if updates.get("quantity") is not None:
         txn.quantity = updates["quantity"]
     if updates.get("price") is not None:

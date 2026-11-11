@@ -11,10 +11,10 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
-    Numeric,
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
     false,
     text,
 )
@@ -33,7 +33,7 @@ from app.models.enums import (
     TransactionStatus,
     in_list,
 )
-from app.models.types import CURRENCY, MONEY, NOW, RATE, UUID, new_id, now_utc
+from app.models.types import CONFIDENCE, CURRENCY, MONEY, NOW, RATE, UUID, new_id, now_utc, owned_fk
 
 
 def _default_booking_date(context: DefaultExecutionContext) -> dt.date | None:
@@ -45,6 +45,13 @@ def _default_booking_date(context: DefaultExecutionContext) -> dt.date | None:
 class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (
+        UniqueConstraint("id", "user_id", name="uq_transactions_id_user_id"),
+        owned_fk("account_id", "accounts", ondelete="CASCADE"),
+        owned_fk("merchant_id", "merchants", ondelete="SET NULL"),
+        owned_fk("category_id", "categories", ondelete="SET NULL"),
+        owned_fk("import_batch_id", "import_batches", ondelete="SET NULL"),
+        owned_fk("card_statement_id", "card_statements", ondelete="SET NULL", use_alter=True),
+        owned_fk("transfer_peer_id", "transactions", ondelete="SET NULL"),
         CheckConstraint(in_list("status", TransactionStatus), name="status"),
         CheckConstraint(in_list("kind", TransactionKind), name="kind"),
         CheckConstraint(
@@ -90,9 +97,7 @@ class Transaction(Base):
 
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    account_id: Mapped[str] = mapped_column(
-        UUID, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
-    )
+    account_id: Mapped[str] = mapped_column(UUID, nullable=False)
     status: Mapped[str] = mapped_column(String(8), nullable=False, default="booked")
     kind: Mapped[str] = mapped_column(String(12), nullable=False, default="regular", server_default="regular")
     date: Mapped[dt.date] = mapped_column(Date, nullable=False)
@@ -106,33 +111,21 @@ class Transaction(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     merchant_raw: Mapped[str | None] = mapped_column(String(255), nullable=True)
     merchant: Mapped[str] = mapped_column(String(255), nullable=False)
-    merchant_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("merchants.id", ondelete="SET NULL"), nullable=True
-    )
+    merchant_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     counterparty_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     counterparty_iban: Mapped[str | None] = mapped_column(String(34), nullable=True)
     card_last4: Mapped[str | None] = mapped_column(CHAR(4), nullable=True)
-    category_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
-    )
+    category_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     category_source: Mapped[str | None] = mapped_column(String(12), nullable=True)
-    category_confidence: Mapped[float | None] = mapped_column(Numeric(4, 3, asdecimal=False), nullable=True)
+    category_confidence: Mapped[float | None] = mapped_column(CONFIDENCE, nullable=True)
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
     external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
     dedup_key: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
-    import_batch_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("import_batches.id", ondelete="SET NULL"), nullable=True
-    )
-    card_statement_id: Mapped[str | None] = mapped_column(
-        UUID,
-        ForeignKey("card_statements.id", ondelete="SET NULL", use_alter=True),
-        nullable=True,
-    )
-    transfer_peer_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True
-    )
-    match_confidence: Mapped[float | None] = mapped_column(Numeric(4, 3, asdecimal=False), nullable=True)
+    import_batch_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
+    card_statement_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
+    transfer_peer_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
+    match_confidence: Mapped[float | None] = mapped_column(CONFIDENCE, nullable=True)
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     review_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     pending_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -150,6 +143,8 @@ class ImportBatch(Base):
 
     __tablename__ = "import_batches"
     __table_args__ = (
+        UniqueConstraint("id", "user_id", name="uq_import_batches_id_user_id"),
+        owned_fk("account_id", "accounts", ondelete="CASCADE"),
         CheckConstraint(in_list("status", BatchStatus), name="status"),
         CheckConstraint(in_list("reconciliation", Reconciliation), name="reconciliation"),
         Index("uq_import_batches_file", "user_id", "file_sha256", "part_index", unique=True),
@@ -158,9 +153,7 @@ class ImportBatch(Base):
 
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    account_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=True
-    )
+    account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     connector: Mapped[str] = mapped_column(String(32), nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
@@ -198,6 +191,9 @@ class Notification(Base):
 
     __tablename__ = "notifications"
     __table_args__ = (
+        UniqueConstraint("id", "user_id", name="uq_notifications_id_user_id"),
+        owned_fk("account_id", "accounts", ondelete="CASCADE"),
+        owned_fk("transaction_id", "transactions", ondelete="SET NULL"),
         CheckConstraint(in_list("status", NotificationStatus), name="status"),
         Index("uq_notifications_source_id", "user_id", "source", "external_id", unique=True),
         Index("ix_notifications_user_status", "user_id", "status"),
@@ -206,9 +202,7 @@ class Notification(Base):
 
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    account_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=True
-    )
+    account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     source: Mapped[str] = mapped_column(String(32), nullable=False)
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
     event_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -220,9 +214,7 @@ class Notification(Base):
     account_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
     balance_after: Mapped[float | None] = mapped_column(MONEY, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
-    transaction_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True
-    )
+    transaction_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     parser_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     raw_text_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
@@ -235,6 +227,15 @@ class CardStatement(Base):
 
     __tablename__ = "card_statements"
     __table_args__ = (
+        UniqueConstraint("id", "user_id", name="uq_card_statements_id_user_id"),
+        owned_fk("card_account_id", "accounts", ondelete="CASCADE"),
+        owned_fk("bank_transaction_id", "transactions", ondelete="SET NULL"),
+        owned_fk(
+            "card_payment_transaction_id",
+            "transactions",
+            ondelete="SET NULL",
+            name="fk_card_statements_card_payment_txn_id_user_id_transactions",
+        ),
         CheckConstraint(in_list("status", CardStatementStatus), name="status"),
         Index("ix_card_statements_card_date", "card_account_id", text("bill_date DESC")),
         Index(
@@ -247,15 +248,9 @@ class CardStatement(Base):
 
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    card_account_id: Mapped[str] = mapped_column(
-        UUID, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
-    )
-    bank_transaction_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True
-    )
-    card_payment_transaction_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True
-    )
+    card_account_id: Mapped[str] = mapped_column(UUID, nullable=False)
+    bank_transaction_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
+    card_payment_transaction_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     bill_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     amount_due: Mapped[float] = mapped_column(MONEY, nullable=False)
     items_total: Mapped[float | None] = mapped_column(MONEY, nullable=True)

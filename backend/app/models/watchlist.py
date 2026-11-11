@@ -20,7 +20,7 @@ class WatchlistItem(Base):
 
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    symbol: Mapped[str] = mapped_column(String(20), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
     added_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )

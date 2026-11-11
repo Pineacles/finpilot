@@ -1,7 +1,7 @@
 """Merchant match patterns, stored as `categorization_rules` rows.
 
 A merchant's patterns used to be a pipe-separated text column. They are now one
-rule per pattern (`merchant_id` set, `contains` on `merchant_raw`). This module
+rule per pattern (`merchant_id` set, `contains` on `description`). This module
 keeps the old "list of patterns per merchant" view for the code that has not
 moved to the rule engine yet.
 """
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.categorization import CategorizationRule
 
-PATTERN_FIELD = "merchant_raw"
+PATTERN_FIELD = "description"
 PATTERN_TYPE = "contains"
 PATTERN_MAX_LEN = 255
 

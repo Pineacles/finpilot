@@ -78,15 +78,16 @@ def upgrade() -> None:
             "settlement_account_id IS NULL OR kind = 'card'", name=op.f("ck_accounts_settlement_card_only")
         ),
         sa.ForeignKeyConstraint(
-            ["settlement_account_id"],
-            ["accounts.id"],
-            name=op.f("fk_accounts_settlement_account_id_accounts"),
-            ondelete="SET NULL",
+            ["settlement_account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_accounts_settlement_account_id_user_id_accounts"),
+            ondelete="SET NULL (settlement_account_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_accounts_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_accounts")),
+        sa.UniqueConstraint("id", "user_id", name="uq_accounts_id_user_id"),
     )
     op.create_index("ix_accounts_settlement_account_id", "accounts", ["settlement_account_id"], unique=False)
     op.create_index("ix_accounts_user_id", "accounts", ["user_id"], unique=False)
@@ -143,15 +144,16 @@ def upgrade() -> None:
         sa.Column("sort_order", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.CheckConstraint("type IN ('income', 'expense', 'transfer')", name=op.f("ck_categories_type")),
         sa.ForeignKeyConstraint(
-            ["parent_id"],
-            ["categories.id"],
-            name=op.f("fk_categories_parent_id_categories"),
-            ondelete="SET NULL",
+            ["parent_id", "user_id"],
+            ["categories.id", "categories.user_id"],
+            name=op.f("fk_categories_parent_id_user_id_categories"),
+            ondelete="SET NULL (parent_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_categories_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_categories")),
+        sa.UniqueConstraint("id", "user_id", name="uq_categories_id_user_id"),
     )
     op.create_index("ix_categories_parent_id", "categories", ["parent_id"], unique=False)
     op.create_index(
@@ -255,7 +257,7 @@ def upgrade() -> None:
         "symbol_classifications",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("symbol", sa.String(length=20), nullable=False),
+        sa.Column("symbol", sa.String(length=32), nullable=False),
         sa.Column("asset_type", sa.String(length=20), nullable=False),
         sa.Column("source", sa.String(length=10), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -289,7 +291,7 @@ def upgrade() -> None:
         "watchlist_items",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("symbol", sa.String(length=20), nullable=False),
+        sa.Column("symbol", sa.String(length=32), nullable=False),
         sa.Column("added_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_watchlist_items_user_id_users"), ondelete="CASCADE"
@@ -301,7 +303,8 @@ def upgrade() -> None:
     op.create_table(
         "audit_log",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=False), nullable=False),
-        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=True),
+        sa.Column("actor_email", sa.String(length=320), nullable=True),
         sa.Column("actor_kind", sa.String(length=8), nullable=False),
         sa.Column("agent_key_id", sa.Uuid(), nullable=True),
         sa.Column("action", sa.String(length=64), nullable=False),
@@ -321,7 +324,7 @@ def upgrade() -> None:
             ondelete="SET NULL",
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name=op.f("fk_audit_log_user_id_users"), ondelete="CASCADE"
+            ["user_id"], ["users.id"], name=op.f("fk_audit_log_user_id_users"), ondelete="SET NULL"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_audit_log")),
     )
@@ -346,9 +349,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.CheckConstraint("period IN ('weekly', 'monthly', 'yearly')", name=op.f("ck_budgets_period")),
         sa.ForeignKeyConstraint(
-            ["category_id"],
-            ["categories.id"],
-            name=op.f("fk_budgets_category_id_categories"),
+            ["category_id", "user_id"],
+            ["categories.id", "categories.user_id"],
+            name=op.f("fk_budgets_category_id_user_id_categories"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
@@ -399,15 +402,16 @@ def upgrade() -> None:
             "status IN ('received', 'committed', 'failed')", name=op.f("ck_import_batches_status")
         ),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_import_batches_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_import_batches_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_import_batches_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_import_batches")),
+        sa.UniqueConstraint("id", "user_id", name="uq_import_batches_id_user_id"),
     )
     op.create_index(
         "ix_import_batches_account_period",
@@ -427,9 +431,9 @@ def upgrade() -> None:
         sa.Column("mapping", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_import_profiles_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_import_profiles_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
@@ -447,15 +451,16 @@ def upgrade() -> None:
         sa.Column("is_system", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
-            ["default_category_id"],
-            ["categories.id"],
-            name=op.f("fk_merchants_default_category_id_categories"),
-            ondelete="SET NULL",
+            ["default_category_id", "user_id"],
+            ["categories.id", "categories.user_id"],
+            name=op.f("fk_merchants_default_category_id_user_id_categories"),
+            ondelete="SET NULL (default_category_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_merchants_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_merchants")),
+        sa.UniqueConstraint("id", "user_id", name="uq_merchants_id_user_id"),
     )
     op.create_index("uq_merchants_user_name", "merchants", ["user_id", "name"], unique=True)
     op.create_table(
@@ -471,9 +476,9 @@ def upgrade() -> None:
         sa.Column("written_by", sa.String(length=8), nullable=False),
         sa.CheckConstraint("written_by IN ('job', 'manual')", name=op.f("ck_portfolio_snapshots_written_by")),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_portfolio_snapshots_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_portfolio_snapshots_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
@@ -502,10 +507,10 @@ def upgrade() -> None:
         sa.Column("linked_account_id", sa.Uuid(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
-            ["linked_account_id"],
-            ["accounts.id"],
-            name=op.f("fk_savings_goals_linked_account_id_accounts"),
-            ondelete="SET NULL",
+            ["linked_account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_savings_goals_linked_account_id_user_id_accounts"),
+            ondelete="SET NULL (linked_account_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_savings_goals_user_id_users"), ondelete="CASCADE"
@@ -530,9 +535,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_stock_positions_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_stock_positions_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
@@ -566,9 +571,9 @@ def upgrade() -> None:
             name=op.f("ck_stock_transactions_type"),
         ),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_stock_transactions_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_stock_transactions_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
@@ -620,21 +625,21 @@ def upgrade() -> None:
             name=op.f("ck_categorization_rules_set_kind"),
         ),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_categorization_rules_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_categorization_rules_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["category_id"],
-            ["categories.id"],
-            name=op.f("fk_categorization_rules_category_id_categories"),
-            ondelete="SET NULL",
+            ["category_id", "user_id"],
+            ["categories.id", "categories.user_id"],
+            name=op.f("fk_categorization_rules_category_id_user_id_categories"),
+            ondelete="SET NULL (category_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["merchant_id"],
-            ["merchants.id"],
-            name=op.f("fk_categorization_rules_merchant_id_merchants"),
+            ["merchant_id", "user_id"],
+            ["merchants.id", "merchants.user_id"],
+            name=op.f("fk_categorization_rules_merchant_id_user_id_merchants"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
@@ -662,22 +667,22 @@ def upgrade() -> None:
             name=op.f("ck_recurring_expenses_frequency"),
         ),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_recurring_expenses_account_id_accounts"),
-            ondelete="SET NULL",
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_recurring_expenses_account_id_user_id_accounts"),
+            ondelete="SET NULL (account_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["category_id"],
-            ["categories.id"],
-            name=op.f("fk_recurring_expenses_category_id_categories"),
-            ondelete="SET NULL",
+            ["category_id", "user_id"],
+            ["categories.id", "categories.user_id"],
+            name=op.f("fk_recurring_expenses_category_id_user_id_categories"),
+            ondelete="SET NULL (category_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["merchant_id"],
-            ["merchants.id"],
-            name=op.f("fk_recurring_expenses_merchant_id_merchants"),
-            ondelete="SET NULL",
+            ["merchant_id", "user_id"],
+            ["merchants.id", "merchants.user_id"],
+            name=op.f("fk_recurring_expenses_merchant_id_user_id_merchants"),
+            ondelete="SET NULL (merchant_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_recurring_expenses_user_id_users"), ondelete="CASCADE"
@@ -741,39 +746,40 @@ def upgrade() -> None:
             name=op.f("ck_transactions_original_currency_amount"),
         ),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_transactions_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_transactions_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["category_id"],
-            ["categories.id"],
-            name=op.f("fk_transactions_category_id_categories"),
-            ondelete="SET NULL",
+            ["category_id", "user_id"],
+            ["categories.id", "categories.user_id"],
+            name=op.f("fk_transactions_category_id_user_id_categories"),
+            ondelete="SET NULL (category_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["import_batch_id"],
-            ["import_batches.id"],
-            name=op.f("fk_transactions_import_batch_id_import_batches"),
-            ondelete="SET NULL",
+            ["import_batch_id", "user_id"],
+            ["import_batches.id", "import_batches.user_id"],
+            name=op.f("fk_transactions_import_batch_id_user_id_import_batches"),
+            ondelete="SET NULL (import_batch_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["merchant_id"],
-            ["merchants.id"],
-            name=op.f("fk_transactions_merchant_id_merchants"),
-            ondelete="SET NULL",
+            ["merchant_id", "user_id"],
+            ["merchants.id", "merchants.user_id"],
+            name=op.f("fk_transactions_merchant_id_user_id_merchants"),
+            ondelete="SET NULL (merchant_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["transfer_peer_id"],
-            ["transactions.id"],
-            name=op.f("fk_transactions_transfer_peer_id_transactions"),
-            ondelete="SET NULL",
+            ["transfer_peer_id", "user_id"],
+            ["transactions.id", "transactions.user_id"],
+            name=op.f("fk_transactions_transfer_peer_id_user_id_transactions"),
+            ondelete="SET NULL (transfer_peer_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_transactions_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_transactions")),
+        sa.UniqueConstraint("id", "user_id", name="uq_transactions_id_user_id"),
     )
     op.create_index("ix_txn_account_date", "transactions", ["account_id", "date"], unique=False)
     op.create_index("ix_txn_card_statement_id", "transactions", ["card_statement_id"], unique=False)
@@ -827,27 +833,28 @@ def upgrade() -> None:
             "status IN ('matched', 'mismatch', 'manual')", name=op.f("ck_card_statements_status")
         ),
         sa.ForeignKeyConstraint(
-            ["bank_transaction_id"],
-            ["transactions.id"],
-            name=op.f("fk_card_statements_bank_transaction_id_transactions"),
-            ondelete="SET NULL",
+            ["bank_transaction_id", "user_id"],
+            ["transactions.id", "transactions.user_id"],
+            name=op.f("fk_card_statements_bank_transaction_id_user_id_transactions"),
+            ondelete="SET NULL (bank_transaction_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["card_account_id"],
-            ["accounts.id"],
-            name=op.f("fk_card_statements_card_account_id_accounts"),
+            ["card_account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_card_statements_card_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["card_payment_transaction_id"],
-            ["transactions.id"],
-            name=op.f("fk_card_statements_card_payment_transaction_id_transactions"),
-            ondelete="SET NULL",
+            ["card_payment_transaction_id", "user_id"],
+            ["transactions.id", "transactions.user_id"],
+            name="fk_card_statements_card_payment_txn_id_user_id_transactions",
+            ondelete="SET NULL (card_payment_transaction_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_card_statements_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_card_statements")),
+        sa.UniqueConstraint("id", "user_id", name="uq_card_statements_id_user_id"),
     )
     op.create_index(
         "ix_card_statements_card_date",
@@ -864,12 +871,12 @@ def upgrade() -> None:
     )
     # transactions and card_statements reference each other: this FK is added last.
     op.create_foreign_key(
-        "fk_transactions_card_statement_id_card_statements",
+        "fk_transactions_card_statement_id_user_id_card_statements",
         "transactions",
         "card_statements",
-        ["card_statement_id"],
-        ["id"],
-        ondelete="SET NULL",
+        ["card_statement_id", "user_id"],
+        ["id", "user_id"],
+        ondelete="SET NULL (card_statement_id)",
     )
     op.create_table(
         "notifications",
@@ -896,21 +903,22 @@ def upgrade() -> None:
             name=op.f("ck_notifications_status"),
         ),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_notifications_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_notifications_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["transaction_id"],
-            ["transactions.id"],
-            name=op.f("fk_notifications_transaction_id_transactions"),
-            ondelete="SET NULL",
+            ["transaction_id", "user_id"],
+            ["transactions.id", "transactions.user_id"],
+            name=op.f("fk_notifications_transaction_id_user_id_transactions"),
+            ondelete="SET NULL (transaction_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_notifications_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_notifications")),
+        sa.UniqueConstraint("id", "user_id", name="uq_notifications_id_user_id"),
     )
     op.create_index("ix_notifications_transaction_id", "notifications", ["transaction_id"], unique=False)
     op.create_index("ix_notifications_user_status", "notifications", ["user_id", "status"], unique=False)
@@ -934,22 +942,22 @@ def upgrade() -> None:
             name=op.f("ck_balance_observations_source"),
         ),
         sa.ForeignKeyConstraint(
-            ["account_id"],
-            ["accounts.id"],
-            name=op.f("fk_balance_observations_account_id_accounts"),
+            ["account_id", "user_id"],
+            ["accounts.id", "accounts.user_id"],
+            name=op.f("fk_balance_observations_account_id_user_id_accounts"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["import_batch_id"],
-            ["import_batches.id"],
-            name=op.f("fk_balance_observations_import_batch_id_import_batches"),
-            ondelete="SET NULL",
+            ["import_batch_id", "user_id"],
+            ["import_batches.id", "import_batches.user_id"],
+            name=op.f("fk_balance_observations_import_batch_id_user_id_import_batches"),
+            ondelete="SET NULL (import_batch_id)",
         ),
         sa.ForeignKeyConstraint(
-            ["notification_id"],
-            ["notifications.id"],
-            name=op.f("fk_balance_observations_notification_id_notifications"),
-            ondelete="SET NULL",
+            ["notification_id", "user_id"],
+            ["notifications.id", "notifications.user_id"],
+            name=op.f("fk_balance_observations_notification_id_user_id_notifications"),
+            ondelete="SET NULL (notification_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_balance_observations_user_id_users"), ondelete="CASCADE"
@@ -966,7 +974,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_constraint(
-        "fk_transactions_card_statement_id_card_statements", "transactions", type_="foreignkey"
+        "fk_transactions_card_statement_id_user_id_card_statements", "transactions", type_="foreignkey"
     )
     op.drop_index("ix_balance_obs_account_observed", table_name="balance_observations")
     op.drop_table("balance_observations")

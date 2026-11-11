@@ -10,7 +10,7 @@ import datetime as dt
 import uuid
 from typing import Any
 
-from sqlalchemy import CHAR, Dialect, Numeric, TypeDecorator, Uuid, func
+from sqlalchemy import CHAR, Dialect, ForeignKeyConstraint, Numeric, TypeDecorator, Uuid, func
 
 _NIL_UUID = str(uuid.UUID(int=0))
 
@@ -55,6 +55,8 @@ MONEY = Numeric(14, 2, asdecimal=False)
 QTY = Numeric(20, 8, asdecimal=False)
 PRICE = Numeric(18, 6, asdecimal=False)
 RATE = Numeric(18, 8, asdecimal=False)
+CONFIDENCE = Numeric(4, 3, asdecimal=False)
+PERCENT = Numeric(9, 4, asdecimal=False)
 
 CURRENCY = CHAR(3)
 
@@ -67,3 +69,28 @@ def new_id() -> str:
 
 def now_utc() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
+
+
+def owned_fk(
+    column: str,
+    target: str,
+    *,
+    ondelete: str = "CASCADE",
+    use_alter: bool = False,
+    name: str | None = None,
+) -> ForeignKeyConstraint:
+    """Composite FK `(column, user_id) -> target(id, user_id)`.
+
+    A row can only point at a row of the same owner, so ownership is enforced by the
+    database. `target` needs a unique index on `(id, user_id)`. With a NULL `column`
+    the constraint is not checked (MATCH SIMPLE). SET NULL clears only `column`, never
+    `user_id` (Postgres 15+).
+    """
+    action = f"SET NULL ({column})" if ondelete == "SET NULL" else ondelete
+    return ForeignKeyConstraint(
+        [column, "user_id"],
+        [f"{target}.id", f"{target}.user_id"],
+        ondelete=action,
+        use_alter=use_alter,
+        name=name,
+    )

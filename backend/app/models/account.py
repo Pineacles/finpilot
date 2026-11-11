@@ -1,13 +1,13 @@
 import datetime as dt
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import CHAR, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.enums import AccountKind, ObservationSource, in_list
-from app.models.types import CURRENCY, MONEY, NOW, UUID, new_id, now_utc
+from app.models.types import CURRENCY, MONEY, NOW, UUID, new_id, now_utc, owned_fk
 
 if TYPE_CHECKING:
     from app.models.user import User
@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 class Account(Base):
     __tablename__ = "accounts"
     __table_args__ = (
+        UniqueConstraint("id", "user_id", name="uq_accounts_id_user_id"),
+        owned_fk("settlement_account_id", "accounts", ondelete="SET NULL"),
         CheckConstraint(in_list("kind", AccountKind), name="kind"),
         CheckConstraint("settlement_account_id IS NULL OR kind = 'card'", name="settlement_card_only"),
         Index("ix_accounts_user_id", "user_id"),
@@ -46,9 +48,7 @@ class Account(Base):
     iban: Mapped[str | None] = mapped_column(String(34), nullable=True)
     card_last4: Mapped[str | None] = mapped_column(CHAR(4), nullable=True)
     external_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    settlement_account_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True
-    )
+    settlement_account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     # card only: {"patterns": [...], "counterparty_ibans": [...]}; empty means connector defaults
     settlement_match: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     opening_balance: Mapped[float | None] = mapped_column(MONEY, nullable=True)
@@ -73,23 +73,20 @@ class BalanceObservation(Base):
 
     __tablename__ = "balance_observations"
     __table_args__ = (
+        owned_fk("account_id", "accounts", ondelete="CASCADE"),
+        owned_fk("import_batch_id", "import_batches", ondelete="SET NULL"),
+        owned_fk("notification_id", "notifications", ondelete="SET NULL"),
         CheckConstraint(in_list("source", ObservationSource), name="source"),
         Index("ix_balance_obs_account_observed", "account_id", text("observed_at DESC")),
     )
 
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    account_id: Mapped[str] = mapped_column(
-        UUID, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
-    )
+    account_id: Mapped[str] = mapped_column(UUID, nullable=False)
     observed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     balance: Mapped[float] = mapped_column(MONEY, nullable=False)
     source: Mapped[str] = mapped_column(String(16), nullable=False)
-    import_batch_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("import_batches.id", ondelete="SET NULL"), nullable=True
-    )
-    notification_id: Mapped[str | None] = mapped_column(
-        UUID, ForeignKey("notifications.id", ondelete="SET NULL"), nullable=True
-    )
+    import_batch_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
+    notification_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     ledger_balance: Mapped[float | None] = mapped_column(MONEY, nullable=True)
     difference: Mapped[float | None] = mapped_column(MONEY, nullable=True)

@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -169,7 +170,7 @@ async def agent_trades(
 
 class AgentTradeUpdate(BaseModel):
     symbol: str | None = None
-    type: str | None = None
+    type: Literal["buy", "sell", "dividend", "fee", "deposit", "withdraw", "withdrawal"] | None = None
     quantity: float | None = None
     price: float | None = None
     fees: float | None = None
@@ -186,10 +187,12 @@ async def agent_update_trade(
 ):
     """Update a stock transaction."""
     try:
-        await portfolio_service.update_trade(db, user.id, trade_id, body.model_dump())
+        txn = await portfolio_service.update_trade(db, user.id, trade_id, body.model_dump())
     except TradeNotFoundError:
         raise HTTPException(status_code=404, detail="Trade not found")
-    return {"status": "ok", "id": trade_id}
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"status": "ok", "id": trade_id, "type": txn.type}
 
 
 @router.delete("/trades/{trade_id}")

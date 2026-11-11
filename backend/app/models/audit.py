@@ -19,7 +19,12 @@ class AuditLog(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    # Null for events with no user (failed logins for unknown emails) and after the
+    # user is deleted: the row survives, `actor_email` says who it was about.
+    user_id: Mapped[str | None] = mapped_column(
+        UUID, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     actor_kind: Mapped[str] = mapped_column(String(8), nullable=False)
     agent_key_id: Mapped[str | None] = mapped_column(
         UUID, ForeignKey("agent_keys.id", ondelete="SET NULL"), nullable=True
