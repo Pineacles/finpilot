@@ -60,8 +60,10 @@ class StockTransaction(Base):
     __tablename__ = "stock_transactions"
     __table_args__ = (
         owned_fk("account_id", "accounts", ondelete="CASCADE"),
+        owned_fk("import_batch_id", "import_batches", ondelete="SET NULL"),
         CheckConstraint(in_list("type", TradeType), name="type"),
         Index("ix_trades_account_executed", "account_id", "executed_at"),
+        Index("ix_trades_import_batch", "import_batch_id"),
         Index(
             "uq_trades_external_ref",
             "user_id",
@@ -77,7 +79,8 @@ class StockTransaction(Base):
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     account_id: Mapped[str] = mapped_column(UUID, nullable=False)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
-    type: Mapped[str] = mapped_column(String(10), nullable=False)  # buy|sell|dividend|fee|deposit|withdrawal
+    # buy|sell|dividend|fee|deposit|withdrawal|interest
+    type: Mapped[str] = mapped_column(String(10), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False)
     price: Mapped[Decimal] = mapped_column(PRICE, nullable=False)
     fees: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
@@ -85,6 +88,10 @@ class StockTransaction(Base):
     executed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual", server_default="manual")
     external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Signed effect on the account's CASH position, in the base currency; null = no cash movement
+    # (a trade booked with deduct_from_cash off). The cash balance is the sum of this column.
+    cash_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    import_batch_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
 
 
 class PortfolioSnapshot(Base):

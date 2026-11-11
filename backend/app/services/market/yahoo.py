@@ -6,9 +6,11 @@ failure handling; they catch exceptions and degrade to a stale value.
 """
 
 import asyncio
+import re
 import weakref
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -16,6 +18,16 @@ CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
 MAX_CONCURRENCY = 4
 DEFAULT_TIMEOUT = 10.0
 _HEADERS = {"User-Agent": "Mozilla/5.0"}
+
+
+# Yahoo symbols: letters, digits and . - ^ = (e.g. BRK-B, NESN.SW, ^GSPC, CHFEUR=X). Anything
+# else (slashes, ?, #, %, whitespace) could redirect the request to another Yahoo path, so it
+# is refused before a URL is built.
+_TICKER_RE = re.compile(r"^[A-Za-z0-9^][A-Za-z0-9.^=\-]{0,19}$")
+
+
+def is_valid_ticker(ticker: str) -> bool:
+    return isinstance(ticker, str) and bool(_TICKER_RE.fullmatch(ticker))
 
 
 @dataclass
@@ -50,7 +62,12 @@ def describe_error(exc: BaseException) -> str:
 async def chart_get(
     symbol: str, params: dict[str, Any], timeout_s: float = DEFAULT_TIMEOUT
 ) -> httpx.Response:
-    """GET the chart endpoint for a (validated) symbol. Raises httpx errors."""
+    """GET the chart endpoint for a symbol. A symbol that is not a plain ticker raises ValueError
+    before any request; the path segment is percent-encoded. Raises httpx errors."""
+    if not is_valid_ticker(symbol):
+        raise ValueError("invalid ticker")
     shared = _get_shared()
     async with shared.semaphore:
-        return await shared.client.get(f"{CHART_URL}/{symbol}", params=params, timeout=timeout_s)
+        return await shared.client.get(
+            f"{CHART_URL}/{quote(symbol, safe='')}", params=params, timeout=timeout_s
+        )

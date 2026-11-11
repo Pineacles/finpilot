@@ -7,14 +7,18 @@ from typing import Any
 from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.money import quantize_to, to_decimal
+from app.core.money import normalize_iso_currency, quantize_to, to_decimal
 from app.models.portfolio import StockTransaction
 from app.services.market.currency import get_cached_fx_rate, get_fx_rate
+from app.services.portfolio import ledger
 from app.services.portfolio.errors import TradeNotFoundError
 
 # The API says "withdraw"; the stored trade type is "withdrawal".
 STORED_TRADE_TYPE = {"withdraw": "withdrawal"}
-_STORED_TRADE_TYPES = {"buy", "sell", "dividend", "fee", "deposit", "withdrawal"}
+_STORED_TRADE_TYPES = {"buy", "sell", "dividend", "fee", "deposit", "withdrawal", "interest"}
+# A type edit stays inside its family: the cash effect is derived differently for each.
+_FAMILIES = ({"buy", "sell"}, {"deposit", "withdrawal"}, {"dividend", "fee", "interest"})
+_CHANGES_CASH = ("quantity", "price", "fees", "type", "currency")
 
 
 async def list_stock_transactions(
@@ -60,19 +64,37 @@ async def _get_owned_trade(db: AsyncSession, user_id: str, trade_id: str) -> Sto
     return txn
 
 
-async def update_trade(
-    db: AsyncSession, user_id: str, trade_id: str, updates: dict[str, Any]
-) -> StockTransaction:
-    """Update a stock transaction. `updates` keys: symbol, type, quantity,
-    price, fees, currency, date. Only non-None values are applied."""
-    txn = await _get_owned_trade(db, user_id, trade_id)
+def _gross(kind: str, quantity: Decimal, price: Decimal, fees: Decimal) -> Decimal:
+    qty, px, fee = to_decimal(quantity), to_decimal(price), to_decimal(fees)
+    return qty * px + fee if kind == "buy" else qty * px - fee
 
+
+def _rescaled_cash_amount(txn: StockTransaction, before: dict[str, Any]) -> Decimal | None:
+    """The cash effect after an edit, keeping the exchange rate the trade was booked at."""
+    if txn.type in ("deposit", "withdrawal"):
+        amount = quantize_to(to_decimal(txn.quantity), "0.01")
+        return amount if txn.type == "deposit" else -amount
+    if before["cash_amount"] is None:
+        return None  # booked without touching cash: stays that way
+    old_gross = _gross(before["type"], before["quantity"], before["price"], before["fees"])
+    if old_gross <= 0:
+        kept: Decimal = before["cash_amount"]  # nothing to scale by; keep what was booked
+        return kept
+    rate = abs(before["cash_amount"]) / old_gross
+    new_gross = _gross(txn.type, txn.quantity, txn.price, txn.fees)
+    amount = quantize_to(new_gross * rate, "0.01")
+    return -amount if txn.type == "buy" else amount
+
+
+def _apply_updates(txn: StockTransaction, updates: dict[str, Any]) -> None:
     if updates.get("symbol") is not None:
         txn.symbol = updates["symbol"].upper().strip()
     if updates.get("type") is not None:
         stored_type = STORED_TRADE_TYPE.get(updates["type"], updates["type"])
         if stored_type not in _STORED_TRADE_TYPES:
             raise ValueError(f"Invalid trade type: {updates['type']}")
+        if not any(txn.type in fam and stored_type in fam for fam in _FAMILIES):
+            raise ValueError(f"A {txn.type} cannot be changed into a {stored_type}: delete and re-enter it")
         txn.type = stored_type
     if updates.get("quantity") is not None:
         txn.quantity = quantize_to(to_decimal(updates["quantity"]), "0.00000001")
@@ -81,15 +103,51 @@ async def update_trade(
     if updates.get("fees") is not None:
         txn.fees = quantize_to(to_decimal(updates["fees"]), "0.01")
     if updates.get("currency") is not None:
-        txn.currency = updates["currency"]
+        txn.currency = normalize_iso_currency(updates["currency"])
     if updates.get("date") is not None:
         txn.executed_at = datetime.fromisoformat(updates["date"]).replace(tzinfo=UTC)
 
+
+async def _recompute(db: AsyncSession, txn: StockTransaction, symbols: set[str]) -> None:
+    await db.flush()
+    await ledger.recompute_positions(db, txn.user_id, txn.account_id, symbols)
+    await ledger.recompute_cash(db, txn.user_id, txn.account_id)
+
+
+async def update_trade(
+    db: AsyncSession, user_id: str, trade_id: str, updates: dict[str, Any]
+) -> StockTransaction:
+    """Update a stock transaction, then recompute the affected position(s) and the account's
+    cash from the trade log. `updates` keys: symbol, type, quantity, price, fees, currency,
+    date. Only non-None values are applied. An edit that would sell shares that were never
+    held (at any point in time) raises NegativePositionError and changes nothing."""
+    txn = await _get_owned_trade(db, user_id, trade_id)
+    before = {k: getattr(txn, k) for k in ("type", "quantity", "price", "fees", "currency", "cash_amount")}
+    symbols = {txn.symbol}
+    async with db.begin_nested():
+        _apply_updates(txn, updates)
+        if txn.currency != before["currency"] and before["cash_amount"] is not None and txn.symbol != "CASH":
+            raise ValueError("Changing a trade's currency is not supported: delete and re-enter it")
+        if txn.type in ("dividend", "fee", "interest") and any(
+            before[k] != getattr(txn, k) for k in _CHANGES_CASH
+        ):
+            raise ValueError(f"Edit a {txn.type} by deleting and re-entering it")
+        txn.cash_amount = (
+            before["cash_amount"]
+            if txn.type in ("dividend", "fee", "interest")
+            else _rescaled_cash_amount(txn, before)
+        )
+        symbols.add(txn.symbol)
+        await _recompute(db, txn, symbols)
     await db.commit()
     return txn
 
 
 async def delete_trade(db: AsyncSession, user_id: str, trade_id: str) -> None:
+    """Delete a stock transaction and recompute the position and cash from what is left.
+    Refused (NegativePositionError, nothing deleted) when a later sell depended on it."""
     txn = await _get_owned_trade(db, user_id, trade_id)
-    await db.delete(txn)
+    async with db.begin_nested():
+        await db.delete(txn)
+        await _recompute(db, txn, {txn.symbol})
     await db.commit()

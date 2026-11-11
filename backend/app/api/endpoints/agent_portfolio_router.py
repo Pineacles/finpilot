@@ -44,6 +44,7 @@ from app.services.portfolio.errors import (
     TradeNotFoundError,
     suggest_ticker_suffix,
 )
+from app.services.portfolio.ledger import NegativePositionError
 from app.services.stats import counts_in_flow, is_spending_row, spend_amount
 from app.services.user_time import user_today
 
@@ -224,6 +225,8 @@ async def agent_delete_trade(
         await trade_log.delete_trade(db, user.id, trade_id)
     except TradeNotFoundError:
         raise HTTPException(status_code=404, detail="Trade not found")
+    except NegativePositionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     return {"status": "deleted", "id": trade_id}
 
 

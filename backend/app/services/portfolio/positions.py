@@ -18,7 +18,10 @@ from app.services.user_time import get_base_currency
 
 async def get_or_create_brokerage(db: AsyncSession, user_id: str) -> Account:
     result = await db.execute(
-        select(Account).where(and_(Account.user_id == user_id, Account.kind == "broker"))
+        select(Account)
+        .where(and_(Account.user_id == user_id, Account.kind == "broker"))
+        .order_by(Account.created_at, Account.id)
+        .limit(1)
     )
     account = result.scalar_one_or_none()
     if not account:
@@ -29,14 +32,17 @@ async def get_or_create_brokerage(db: AsyncSession, user_id: str) -> Account:
 
 
 async def get_cash_position(db: AsyncSession, user_id: str, account_id: str) -> StockPosition:
-    """Get or create the CASH position."""
+    """Get or create the account's CASH position (one per account)."""
     result = await db.execute(
-        select(StockPosition).where(
+        select(StockPosition)
+        .where(
             and_(
                 StockPosition.user_id == user_id,
+                StockPosition.account_id == account_id,
                 StockPosition.symbol == "CASH",
             )
         )
+        .limit(1)
     )
     cash = result.scalar_one_or_none()
     if not cash:
@@ -82,7 +88,7 @@ async def compute_total_wealth(db: AsyncSession, user_id: str) -> Decimal:
         portfolio_value += (
             (last_price_major(stored.get(p.symbol)) or p.avg_cost_price) * p.quantity / divisor * fx
         )
-    cash_in_portfolio = sum((p.quantity for p in positions if p.symbol == "CASH"), ZERO)
+    cash_in_portfolio = sum((p.quantity for p in positions if p.symbol == "CASH"), ZERO)  # every account
 
     acct_result = await db.execute(
         select(Account).where(and_(Account.user_id == user_id, Account.kind == "bank"))

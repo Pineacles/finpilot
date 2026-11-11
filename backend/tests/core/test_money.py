@@ -100,3 +100,20 @@ def test_money_in_accepts_numbers_and_strings_and_rounds_to_the_column_scale():
 def test_money_in_rejects_bad_values(bad):
     with pytest.raises(ValidationError):
         _Model(amount=bad, total=0)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("usd", "USD"), (" chf ", "CHF"), ("EUR", "EUR"), ("jpy", "JPY")]
+)
+def test_normalize_iso_currency_accepts_codes(raw, expected):
+    from app.core.money import normalize_iso_currency
+
+    assert normalize_iso_currency(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["", "US", "USDX", "ZZZ", "GBp ", "12A", "dollars", "XXX"])
+def test_normalize_iso_currency_rejects_non_codes(raw):
+    from app.core.money import normalize_iso_currency
+
+    with pytest.raises(ValueError):
+        normalize_iso_currency(raw)

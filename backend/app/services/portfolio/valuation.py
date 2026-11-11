@@ -134,9 +134,9 @@ async def build_holdings_payload(
     Does NOT persist a snapshot or compute net_deposits: callers that need
     those (the private view) add them on top.
     """
-    cash_pos = next((p for p in positions if p.symbol == "CASH"), None)
     stock_positions = [p for p in positions if p.symbol != "CASH"]
-    cash_balance = cash_pos.quantity if cash_pos else ZERO  # Already in the base currency
+    # One CASH position per account, each already in the base currency.
+    cash_balance = sum((p.quantity for p in positions if p.symbol == "CASH"), ZERO)
     base = await get_base_currency(db, user_id)
 
     if not stock_positions:

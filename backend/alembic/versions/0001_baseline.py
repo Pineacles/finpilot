@@ -566,8 +566,10 @@ def upgrade() -> None:
         sa.Column("executed_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("source", sa.String(length=32), server_default="manual", nullable=False),
         sa.Column("external_ref", sa.String(length=128), nullable=True),
+        sa.Column("cash_amount", sa.Numeric(precision=14, scale=2), nullable=True),
+        sa.Column("import_batch_id", sa.Uuid(), nullable=True),
         sa.CheckConstraint(
-            "type IN ('buy', 'sell', 'dividend', 'fee', 'deposit', 'withdrawal')",
+            "type IN ('buy', 'sell', 'dividend', 'fee', 'deposit', 'withdrawal', 'interest')",
             name=op.f("ck_stock_transactions_type"),
         ),
         sa.ForeignKeyConstraint(
@@ -577,6 +579,12 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
+            ["import_batch_id", "user_id"],
+            ["import_batches.id", "import_batches.user_id"],
+            name=op.f("fk_stock_transactions_import_batch_id_user_id_import_batches"),
+            ondelete="SET NULL (import_batch_id)",
+        ),
+        sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_stock_transactions_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_stock_transactions")),
@@ -584,6 +592,7 @@ def upgrade() -> None:
     op.create_index(
         "ix_trades_account_executed", "stock_transactions", ["account_id", "executed_at"], unique=False
     )
+    op.create_index("ix_trades_import_batch", "stock_transactions", ["import_batch_id"], unique=False)
     op.create_index(
         "uq_trades_external_ref",
         "stock_transactions",
@@ -1029,6 +1038,7 @@ def downgrade() -> None:
         table_name="stock_transactions",
         postgresql_where=sa.text("external_ref IS NOT NULL"),
     )
+    op.drop_index("ix_trades_import_batch", table_name="stock_transactions")
     op.drop_index("ix_trades_account_executed", table_name="stock_transactions")
     op.drop_table("stock_transactions")
     op.drop_index("uq_positions_account_symbol_ccy", table_name="stock_positions")

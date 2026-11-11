@@ -482,6 +482,7 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
     with (
         patch.object(timeline, "get_history", side_effect=fake_history),
         patch.object(timeline, "get_fx_rate", side_effect=fake_fx),
+        patch.object(timeline, "get_fx_history", return_value={}),
     ):
         points = await timeline.build_value_timeline(db, user_id)
 

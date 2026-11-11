@@ -9,20 +9,20 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
-from app.core.money import ZERO, quantize_to, to_decimal
+from app.core.money import ZERO, normalize_iso_currency, quantize_to, to_decimal
 from app.models.portfolio import StockPosition, StockTransaction
 from app.services.market import classification
-from app.services.market.currency import get_fx_rate, normalize_currency
+from app.services.market.currency import get_fx_rate
 from app.services.market.prices import get_quote
 from app.services.market.quote_store import store_quote
 from app.services.portfolio.errors import (
-    CurrencyMismatchError,
     FxRateUnavailableError,
     InsufficientCashError,
     InsufficientSharesError,
     InvalidTickerError,
 )
 from app.services.portfolio.positions import get_cash_position, get_or_create_brokerage
+from app.services.portfolio.trade_currency import resolve_trade_currency
 from app.services.portfolio.trade_log import STORED_TRADE_TYPE
 from app.services.user_time import get_base_currency
 
@@ -41,13 +41,15 @@ async def _cash_move(
     executed_at: datetime,
 ) -> dict[str, Any]:
     """Cash deposit or withdraw (the CASH position is base-currency denominated)."""
+    currency = normalize_iso_currency(currency)
+    amount = quantize_to(qty, "0.01")
     cash = await get_cash_position(db, user_id, account_id)
     if trade_type == "deposit":
-        cash.quantity += qty
+        cash.quantity += amount
     else:
-        if cash.quantity < qty:
+        if cash.quantity < amount:
             raise InsufficientCashError(cash.quantity, currency=base)
-        cash.quantity -= qty
+        cash.quantity -= amount
 
     db.add(
         StockTransaction(
@@ -60,51 +62,11 @@ async def _cash_move(
             fees=ZERO,
             currency=currency,
             executed_at=executed_at,
+            cash_amount=amount if trade_type == "deposit" else -amount,
         )
     )
     await db.commit()
     return {"status": "ok", "cash_balance": cash.quantity}
-
-
-def _resolve_trade_currency(
-    ticker: str,
-    quote: dict[str, Any],
-    currency: str,
-    price: Decimal,
-    trade_price: Decimal,
-    fees: Decimal,
-    confirm_currency: bool,
-) -> tuple[str, Decimal, Decimal]:
-    """Reconcile the user's currency with the quote's. Returns (trade_ccy,
-    trade_price, fees) in major units.
-
-    We never silently overwrite what the user typed: if the quote disagrees,
-    the caller must confirm the override (confirm_currency=true). The quote
-    currency is normalized, never upper-cased ("GBp".upper() would erase the
-    subunit and turn pence into pounds). A subunit code in the user's currency
-    also rescales a user-supplied price and fees, so stored trades are always
-    major-currency denominated. Quote prices are already major-unit.
-    """
-    yf_ccy = normalize_currency(quote.get("currency") or "")[0]
-    trade_ccy = ""
-    if currency:
-        trade_ccy, ccy_divisor = normalize_currency(currency)
-        if price and ccy_divisor != 1:
-            trade_price = trade_price / ccy_divisor
-            fees = fees / ccy_divisor
-    if yf_ccy and trade_ccy and trade_ccy != yf_ccy:
-        if not confirm_currency:
-            raise CurrencyMismatchError(ticker=ticker, user_currency=trade_ccy, quote_currency=yf_ccy)
-        logger.info(
-            "execute_trade: user confirmed currency override for %s: '%s' -> quote currency '%s'",
-            ticker,
-            trade_ccy,
-            yf_ccy,
-        )
-        trade_ccy = yf_ccy
-    elif not trade_ccy:
-        trade_ccy = yf_ccy or "USD"
-    return trade_ccy, trade_price, fees
 
 
 async def _apply_buy(
@@ -160,9 +122,7 @@ async def _apply_sell(
     position: StockPosition | None,
     *,
     qty: Decimal,
-    trade_price: Decimal,
-    fees: Decimal,
-    fx: Decimal,
+    proceeds_base: Decimal,
     deduct_from_cash: bool,
 ) -> None:
     if not position or position.quantity < qty:
@@ -170,7 +130,6 @@ async def _apply_sell(
 
     # Proceeds go to cash in the base currency (converted from the trade currency)
     if deduct_from_cash:
-        proceeds_base = quantize_to(((trade_price * qty) - fees) * fx, "0.01")
         cash = await get_cash_position(db, user_id, account_id)
         cash.quantity = quantize_to(cash.quantity + proceeds_base, "0.00000001")
 
@@ -226,7 +185,7 @@ async def execute_trade(
         raise InvalidTickerError(ticker)
 
     trade_price = price_in or to_decimal(quote["price"])
-    trade_ccy, trade_price, fees_major = _resolve_trade_currency(
+    trade_ccy, trade_price, fees_major = resolve_trade_currency(
         ticker, quote, currency, price_in, trade_price, fees_in, confirm_currency
     )
     total_cost = trade_price * qty + fees_major
@@ -239,9 +198,16 @@ async def execute_trade(
     else:
         fx = Decimal(1)
     total_cost_base = quantize_to(total_cost * fx, "0.01")
+    proceeds_base = quantize_to(((trade_price * qty) - fees_major) * fx, "0.01")
 
     result = await db.execute(
-        select(StockPosition).where(and_(StockPosition.user_id == user_id, StockPosition.symbol == ticker))
+        select(StockPosition).where(
+            and_(
+                StockPosition.user_id == user_id,
+                StockPosition.account_id == account.id,
+                StockPosition.symbol == ticker,
+            )
+        )
     )
     position = result.scalar_one_or_none()
     is_new_position = trade_type == "buy" and position is None
@@ -268,13 +234,12 @@ async def execute_trade(
             account.id,
             position,
             qty=qty,
-            trade_price=trade_price,
-            fees=fees_major,
-            fx=fx,
+            proceeds_base=proceeds_base,
             deduct_from_cash=deduct_from_cash,
         )
 
     # Log trade (use corrected trade_ccy, not the raw user-supplied currency)
+    cash_amount = (-total_cost_base if trade_type == "buy" else proceeds_base) if deduct_from_cash else None
     db.add(
         StockTransaction(
             user_id=user_id,
@@ -286,6 +251,7 @@ async def execute_trade(
             fees=quantize_to(fees_major, "0.01"),
             currency=trade_ccy,
             executed_at=executed_at,
+            cash_amount=cash_amount,
         )
     )
     await db.commit()
