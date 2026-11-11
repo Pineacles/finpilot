@@ -6,11 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from app.api.endpoints import auth, health, dashboard, portfolio, portfolio_sharing, sync, transactions, finance, agent, user_settings, stats, csv_import, categorize, merchants, docs, brokers, watchlist
+from app.api.endpoints import auth, health, dashboard, portfolio, portfolio_sharing, sync, transactions, finance, agent, user_settings, stats, csv_import, categorize, merchants, docs, watchlist
 from app.core.client_ip import get_client_ip
 from app.core.config import settings
 from app.services.gmail_scheduler import start_scheduler as start_gmail_scheduler, stop_scheduler as stop_gmail_scheduler
-from app.services.saxo_scheduler import start_scheduler as start_saxo_scheduler, stop_scheduler as stop_saxo_scheduler
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +28,7 @@ def _validate_settings() -> None:
         )
     if not settings.TOKEN_ENCRYPTION_KEY.strip():
         logger.warning(
-            "TOKEN_ENCRYPTION_KEY is empty: Gmail, Saxo, AI and agent credentials "
+            "TOKEN_ENCRYPTION_KEY is empty: Gmail, AI and agent credentials "
             "are stored in plaintext in the database. Set a Fernet key to encrypt them."
         )
 
@@ -38,9 +37,7 @@ def _validate_settings() -> None:
 async def lifespan(app: FastAPI):
     _validate_settings()
     start_gmail_scheduler()
-    start_saxo_scheduler()
     yield
-    stop_saxo_scheduler()
     stop_gmail_scheduler()
 
 
@@ -85,5 +82,4 @@ app.include_router(categorize.router)
 app.include_router(merchants.router)
 app.include_router(docs.router)
 app.include_router(portfolio_sharing.public_router)
-app.include_router(brokers.router)
 app.include_router(watchlist.router)

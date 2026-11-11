@@ -48,19 +48,6 @@ SETTING_KEYS = {
     "gmail_last_uid": None,
     "gmail_poll_interval": None,
     "gmail_sender_filter": None,
-    # Saxo Bank broker adapter, see app/brokers/saxo/ (read-only position sync)
-    "saxo_enabled": None,
-    "saxo_environment": None,  # "sim" | "live" (LIVE rejected at write time this release)
-    "saxo_app_key": None,
-    "saxo_app_secret": None,
-    "saxo_redirect_url": None,
-    "saxo_access_token": None,
-    "saxo_refresh_token": None,
-    "saxo_token_expires_at": None,  # unix seconds
-    "saxo_pkce_verifier": None,
-    "saxo_oauth_state": None,
-    "saxo_last_error": None,
-    "saxo_needs_reauth": None,  # "1" when refresh failed permanently: UI shows Reconnect banner
     # Dashboard customization: JSON-encoded, read/written verbatim by the
     # frontend (this table is a plain string k/v store; no schema needed).
     "dashboard_layout": None,  # JSON: [{id, visible, order}] widget config
@@ -84,9 +71,6 @@ DEPRECATED_KEYS = set(LEGACY_ALIASES.values())
 # TOKEN_ENCRYPTION_KEY.
 ENCRYPTED_KEYS = {
     "gmail_app_password",
-    "saxo_access_token",
-    "saxo_app_secret",
-    "saxo_refresh_token",
     "ai_api_key",
     "anthropic_api_key",
     "ai_auth_header",
@@ -111,22 +95,11 @@ SENSITIVE_KEYS = {
     "analysis_auth_header",
     "agent_auth_header",
     "gmail_app_password",
-    "saxo_app_secret",
-    "saxo_access_token",
-    "saxo_refresh_token",
-    "saxo_pkce_verifier",
-    "saxo_oauth_state",
 }
 
 # Keys that should NEVER be returned in any API response, even masked.
-# These are internal state (verifiers, short-lived tokens) that the UI never needs.
-HIDDEN_KEYS = {
-    "saxo_access_token",
-    "saxo_refresh_token",
-    "saxo_token_expires_at",
-    "saxo_pkce_verifier",
-    "saxo_oauth_state",
-}
+# Internal state (verifiers, short-lived tokens) that the UI never needs goes here.
+HIDDEN_KEYS: set[str] = set()
 
 
 async def get_setting(db: AsyncSession, user_id: str, key: str) -> str:

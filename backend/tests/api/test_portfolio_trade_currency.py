@@ -1,8 +1,7 @@
 """GET/POST /api/dashboard/portfolio/trade: currency mismatch must reject
 with 422 (naming both currencies + a suggested ticker) unless the caller
-sets confirm_currency=true. We call the endpoint handler directly (same
-pattern as tests/brokers/test_saxo_sub_portfolio.py) to exercise the full
-router -> service -> HTTPException mapping without HTTP transport overhead.
+sets confirm_currency=true. We call the endpoint handler directly (no HTTP
+transport) to exercise the full router -> service -> HTTPException mapping.
 """
 from __future__ import annotations
 

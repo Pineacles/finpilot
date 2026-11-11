@@ -85,9 +85,6 @@ async def update_settings(
 ):
     # Filter out unknown keys and internal state (tokens, verifiers)
     valid = {k: v for k, v in body.settings.items() if k in SETTING_KEYS and k not in HIDDEN_KEYS}
-    # Defense-in-depth: reject saxo_environment=live; LIVE is not available yet.
-    if valid.get("saxo_environment") and valid["saxo_environment"].lower() != "sim":
-        raise HTTPException(status_code=400, detail="saxo_environment: only 'sim' is enabled in this release.")
     if "ai_provider" in valid and valid["ai_provider"] not in AI_PROVIDERS:
         raise HTTPException(status_code=400, detail="ai_provider must be one of '', 'anthropic', 'openai', 'custom'.")
     if "ai_enabled" in valid and valid["ai_enabled"] not in AI_ENABLED_VALUES:

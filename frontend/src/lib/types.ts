@@ -177,61 +177,6 @@ export interface PublicPortfolio {
 
 export interface SyncStatus { source: string; status: string; records_synced: number; synced_at: string | null; error_message: string | null }
 
-export interface BrokerDescriptor {
-  name: string;
-  label: string;
-  environments: string[];
-  trading_available: boolean;
-}
-export interface BrokerEnvironmentOption { value: string; label: string; enabled: boolean }
-export interface BrokerList { brokers: BrokerDescriptor[]; saxo_environments: BrokerEnvironmentOption[] }
-export interface BrokerStatus {
-  state: "disabled" | "setup_required" | "needs_auth" | "connecting" | "connected" | "error";
-  environment: string | null;
-  detail?: string | null;
-  last_error?: string | null;
-}
-export interface BrokerAccount {
-  external_id: string;
-  display_name: string;
-  currency: string;
-  environment: string;
-}
-
-export interface SaxoSyncResult {
-  status: "ok" | "noop";
-  reason?: string;
-  account_id?: string;
-  cash_balance?: number | null;
-  cash_currency?: string;
-  positions_upserted?: number;
-  positions_removed?: number;
-}
-
-export interface SaxoSubAccount {
-  account_id: string;
-  name: string;
-  currency: string;
-  cash: number;
-  cash_updated_at: string | null;
-  positions: {
-    id: string;
-    symbol: string;
-    name: string;
-    quantity: number;
-    avg_cost_price: number;
-    currency: string;
-    last_price: number | null;
-    unrealized_pnl: number | null;
-    market_value: number;
-  }[];
-}
-
-export interface SaxoSubPortfolio {
-  connected: boolean;
-  accounts: SaxoSubAccount[];
-}
-
 export type AssetType = "equity" | "etf" | "index" | "crypto" | "bond" | "commodity" | "cash";
 export type ClassificationSource = "auto" | "user" | "agent";
 

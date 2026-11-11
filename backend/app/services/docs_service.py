@@ -139,8 +139,6 @@ The agent can do a lot, but not everything a logged-in user can do:
 
 - **User settings / API key management** (`/api/settings/*`): the agent
   must not be able to rotate its own credentials.
-- **Saxo OAuth / broker connect** (`/api/brokers/saxo/connect|callback|disconnect`):
-  the agent must not be able to establish new brokerage credentials.
 - **Public portfolio share toggling** (`/api/dashboard/portfolio/public/*`):
   the agent must not be able to widen what's publicly exposed.
 
@@ -201,7 +199,6 @@ def render_json(app: FastAPI) -> dict:
         },
         "excluded_from_agent_surface": [
             "/api/settings/* (user settings + API key rotation)",
-            "/api/brokers/saxo/connect|callback|disconnect (broker OAuth)",
             "/api/dashboard/portfolio/public/* (public share toggling)",
         ],
         "endpoint_groups": endpoint_groups,

@@ -8,8 +8,7 @@ import type {
   StockTransaction, PublicPortfolio, TransactionItem,
   CreateTransaction, Category, Budget, CreateBudget, SavingsGoal, CreateGoal,
   Milestone, CreateMilestone, MerchantRule, ImportResult, MonthlyStats,
-  YearlyStats, SyncStatus, BrokerList,
-  BrokerStatus, BrokerAccount, SaxoSyncResult, SaxoSubPortfolio,
+  YearlyStats, SyncStatus,
   SymbolClassification, AssetType, WatchlistItem,
   CreditCardAccount, ColumnMapping, CsvPreview, ImportProfile,
   RecurringExpense, CreateRecurringExpense, RecurringSuggestion,
@@ -293,17 +292,6 @@ export const api = {
   syncGmail: () => request<{ status: string; new_transactions: number; balance: number | null; errors: string[] }>("/api/sync/gmail", { method: "POST" }),
   syncStatus: () => request<SyncStatus[]>("/api/sync/status"),
 
-  // Brokers (read-only position sync, no order placement)
-  brokers: () => request<BrokerList>("/api/brokers"),
-  saxoStatus: () => request<BrokerStatus>("/api/brokers/saxo/status"),
-  saxoConnect: () => request<{ authorize_url: string; environment: string }>("/api/brokers/saxo/connect", { method: "POST" }),
-  saxoCompleteOAuth: (code: string, state: string) =>
-    request<BrokerStatus>("/api/brokers/saxo/callback", { method: "POST", body: JSON.stringify({ code, state }) }),
-  saxoDisconnect: () => request<{ status: string }>("/api/brokers/saxo/disconnect", { method: "POST" }),
-  saxoHealth: () => request<{ ok: boolean }>("/api/brokers/saxo/health"),
-  saxoAccounts: () => request<{ accounts: BrokerAccount[] }>("/api/brokers/saxo/accounts"),
-  saxoSync: () => request<SaxoSyncResult>("/api/brokers/saxo/sync", { method: "POST" }),
-  saxoSubPortfolio: () => request<SaxoSubPortfolio>("/api/brokers/saxo/sub-portfolio"),
 
   // Symbol classification (equity/etf/index/..., used for grouping holdings)
   listClassifications: () => request<SymbolClassification[]>("/api/dashboard/portfolio/classifications"),
