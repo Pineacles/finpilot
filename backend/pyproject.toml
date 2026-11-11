@@ -24,6 +24,7 @@ dependencies = [
     "defusedxml==0.7.1",
     "argon2-cffi>=25.1.0",
     "pyotp>=2.10.0",
+    "tzdata>=2026.6",
 ]
 
 [project.optional-dependencies]
@@ -65,16 +66,18 @@ ignore = ["S101"]
 "tests/**" = ["S107", 
     "S105", "S106",
     # Legacy tests, cleaned up by the packages that rewrite them.
-    "B017", "DTZ011", "E402", "E501", "E741", "F841", "PT006", "PT011", "PT018",
-    "RUF005", "RUF059", "S608", "SIM117", "TID251",
+    "B017", "E402", "E501", "E741", "F841", "PT006", "PT011", "PT018",
+    "RUF005", "RUF059", "S608", "SIM117",
 ]
-# Legacy application modules: these ignores are temporary. P1-05 removes the
-# DTZ and TID ones, later packages remove the rest as they rewrite the code.
+# Legacy application modules: these ignores are temporary; later packages
+# remove them as they rewrite the code.
 "app/**" = [
-    "ASYNC240", "B007", "B008", "B904", "B905", "DTZ007", "DTZ011", "E402", "E501",
+    "ASYNC240", "B007", "B008", "B904", "B905", "E402", "E501",
     "E712", "E741", "F821", "F841", "PT028", "RUF001", "RUF005", "RUF059", "S105",
-    "S106", "S311", "S324", "SIM103", "SIM105", "SIM108", "TID251", "UP042",
+    "S106", "S311", "S324", "SIM103", "SIM105", "SIM108", "UP042",
 ]
+# imaplib is replaced by the mail package.
+"app/services/gmail_poller.py" = ["TID251"]
 "scripts/export_ai_archive.py" = ["ASYNC240", "S608"]
 "alembic/versions/*.py" = ["E501"]
 "seed.py" = ["B007", "F821", "RUF059", "S311"]
@@ -109,13 +112,16 @@ warn_return_any = true
 no_implicit_reexport = true
 
 # Legacy modules with type errors that predate this tooling. Temporary: each
-# later package that rewrites a module removes it from this list.
+# later package that rewrites a module removes it from this list. finance and
+# settlement are listed only because the model columns still annotate money as
+# Mapped[float] while they now hold Decimal; fix the annotations, then drop both.
 [[tool.mypy.overrides]]
 module = [
     "app.api.endpoints.agent_finance_router",
     "app.api.endpoints.agent_portfolio_router",
     "app.api.endpoints.csv_import",
     "app.api.endpoints.dashboard",
+    "app.api.endpoints.finance",
     "app.api.endpoints.portfolio",
     "app.api.endpoints.portfolio_sharing",
     "app.api.endpoints.sync",
@@ -130,6 +136,7 @@ module = [
     "app.services.mapped_import",
     "app.services.portfolio_service",
     "app.services.seed_merchants",
+    "app.services.settlement",
     "app.services.stats_service",
     "app.services.transaction_service",
 ]

@@ -11,11 +11,6 @@ from app.models.enums import ActorKind, AgentScope
 from app.services import audit
 from app.services.actor import Actor
 
-
-def utcnow() -> dt.datetime:
-    return dt.datetime.now(dt.UTC)  # TODO(clock)
-
-
 LAST_USED_WRITE_INTERVAL = dt.timedelta(minutes=1)
 
 

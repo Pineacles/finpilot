@@ -7,6 +7,7 @@ from fastapi import Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.client_ip import get_client_ip
 from app.core.config import settings
 from app.core.tokens import new_session_token, sha256_hex
@@ -23,10 +24,6 @@ COOKIE_NAME_DEV = "fp_session"
 class SessionContext:
     user: User
     session: UserSession
-
-
-def utcnow() -> dt.datetime:
-    return dt.datetime.now(dt.UTC)  # TODO(clock)
 
 
 def cookie_name() -> str:
@@ -64,7 +61,7 @@ async def create_session(
     now: dt.datetime | None = None,
 ) -> tuple[str, UserSession]:
     """New session with a fresh random token. Returns (raw cookie token, row)."""
-    now = now or utcnow()
+    now = now or clock.utcnow()
     if state == SessionState.MFA_PENDING:
         expires_at = now + MFA_PENDING_TTL
         idle_expires_at = expires_at
@@ -102,7 +99,7 @@ async def lookup_session(
     the session was created under the user's current `token_version`."""
     if not token:
         return None
-    now = now or utcnow()
+    now = now or clock.utcnow()
     result = await db.execute(
         select(UserSession, User)
         .join(User, User.id == UserSession.user_id)
@@ -143,14 +140,14 @@ async def delete_user_sessions(db: AsyncSession, user_id: str, except_id: str | 
 
 
 async def purge_expired(db: AsyncSession, now: dt.datetime | None = None) -> None:
-    now = now or utcnow()
+    now = now or clock.utcnow()
     await db.execute(
         delete(UserSession).where((UserSession.expires_at <= now) | (UserSession.idle_expires_at <= now))
     )
 
 
 async def list_sessions(db: AsyncSession, user_id: str, now: dt.datetime | None = None) -> list[UserSession]:
-    now = now or utcnow()
+    now = now or clock.utcnow()
     result = await db.execute(
         select(UserSession)
         .where(

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import current_session, pending_session
+from app.core import clock
 from app.core.csrf import enforce_origin
 from app.core.database import get_db
 from app.core.ratelimit import LOGIN_LIMIT, limiter
@@ -39,7 +40,7 @@ async def _start_session(
 ) -> None:
     """Issue a new session (new random token) and set its cookie; any old cookie session is deleted."""
     await sessions.delete_session_by_token(db, sessions.request_cookie_token(request))
-    now = sessions.utcnow()
+    now = clock.utcnow()
     token, row = await sessions.create_session(db, ctx_user, state, request, now)
     sessions.set_session_cookie(response, token, sessions.cookie_max_age(row, now))
 
@@ -49,7 +50,7 @@ async def _start_session(
 async def login(
     request: Request, response: Response, body: LoginRequest, db: AsyncSession = Depends(get_db)
 ) -> StatusResponse:
-    result = await login_svc.check_password(db, body.email, body.password, sessions.utcnow())
+    result = await login_svc.check_password(db, body.email, body.password, clock.utcnow())
     if result.outcome == PasswordOutcome.INVALID or result.user is None:
         await db.commit()  # keep the failure counter, lock and audit row
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
@@ -72,7 +73,7 @@ async def totp_step(
     db: AsyncSession = Depends(get_db),
 ) -> StatusResponse:
     user = await login_svc.check_second_factor(
-        db, ctx.user.id, code=body.code, recovery_code=body.recovery_code, now=sessions.utcnow()
+        db, ctx.user.id, code=body.code, recovery_code=body.recovery_code, now=clock.utcnow()
     )
     if user is None:
         await db.commit()
@@ -150,7 +151,7 @@ async def revoke_session(
 async def totp_setup_start(
     body: PasswordRequest, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
 ) -> TotpSetupResponse:
-    if not await login_svc.check_reauth_password(db, ctx.user, body.password, sessions.utcnow()):
+    if not await login_svc.check_reauth_password(db, ctx.user, body.password, clock.utcnow()):
         await db.commit()
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
     try:
@@ -170,7 +171,7 @@ async def totp_enable(
     db: AsyncSession = Depends(get_db),
 ) -> TotpEnableResponse:
     try:
-        codes = await totp_setup.enable(db, ctx.user, ctx.session, body.code, sessions.utcnow())
+        codes = await totp_setup.enable(db, ctx.user, ctx.session, body.code, clock.utcnow())
     except totp_setup.TotpSetupError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if codes is None:
@@ -185,7 +186,7 @@ async def totp_disable(
     ctx: SessionContext = Depends(current_session),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    now = sessions.utcnow()
+    now = clock.utcnow()
     user = ctx.user
     if user.totp_enabled_at is None:
         raise HTTPException(status_code=409, detail="TOTP is not enabled")

@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.client_ip import get_client_ip
 from app.core.csrf import SAFE_METHODS, check_origin
 from app.core.database import get_db
@@ -51,7 +52,7 @@ get_current_user = current_user
 
 
 async def _key_from_header(request: Request, db: AsyncSession, x_api_key: str | None) -> AgentKey:
-    row = await agent_keys.authenticate_key(db, x_api_key, agent_keys.utcnow(), get_client_ip(request)[:45])
+    row = await agent_keys.authenticate_key(db, x_api_key, clock.utcnow(), get_client_ip(request)[:45])
     if row is None:
         raise HTTPException(status_code=401, detail="Invalid API key")
     request.state.agent_key_id = row.id

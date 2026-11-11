@@ -1,11 +1,10 @@
 """TOTP (RFC 6238, SHA-1, 6 digits, 30 s) with replay protection and encrypted secrets."""
 
 import hmac
-import time
 
 import pyotp
 
-from app.core import crypto
+from app.core import clock, crypto
 from app.core.config import settings
 
 STEP_SECONDS = 30
@@ -36,7 +35,7 @@ def decrypt_secret(stored: str) -> str:
 
 
 def current_step(now: float | None = None) -> int:
-    return int((time.time() if now is None else now) // STEP_SECONDS)  # TODO(clock)
+    return int((clock.utcnow().timestamp() if now is None else now) // STEP_SECONDS)
 
 
 def matching_step(secret: str, code: str, last_step: int | None, now: float | None = None) -> int | None:

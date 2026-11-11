@@ -8,12 +8,15 @@ module, shape the response.
 """
 
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import and_, desc, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import utcnow
+from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.ledger import Transaction
 from app.models.portfolio import (
@@ -24,12 +27,11 @@ from app.models.portfolio import (
     SymbolClassification,
 )
 from app.services import classification
-from app.services.currency import normalize_currency
+from app.services.currency import normalize_currency, normalize_price
 from app.services.prices import get_cached_fx_rate, get_fx_rate, get_history, get_quote, get_quotes_batch
+from app.services.user_time import get_base_currency, user_today
 
 logger = logging.getLogger(__name__)
-
-BASE_CCY = "CHF"
 
 # A position is flagged `price_stale` when its live quote fetch failed *this
 # request* AND the last successfully-fetched price is older than this.
@@ -37,10 +39,9 @@ STALE_PRICE_THRESHOLD = timedelta(minutes=15)
 
 
 def _as_aware_utc(dt: datetime | None) -> datetime | None:
-    """Some DB drivers (e.g. SQLite, some asyncpg/timezone setups) hand back
-    naive datetimes for a DateTime(timezone=True) column even though we
-    always write UTC-aware values. Normalize before comparing against
-    datetime.now(timezone.utc): otherwise a naive/aware subtraction raises
+    """Some DB drivers hand back naive datetimes for a DateTime(timezone=True)
+    column even though we always write UTC-aware values. Normalize before
+    comparing against an aware "now": otherwise a naive/aware subtraction raises
     TypeError and would take down the whole portfolio response."""
     if dt is None:
         return None
@@ -53,7 +54,7 @@ def _as_aware_utc(dt: datetime | None) -> datetime | None:
 TICKER_SUFFIX_HINTS: dict[str, str] = {
     "GBP": ".L",  # London Stock Exchange
     "EUR": ".DE",  # Frankfurt (common default; actual exchange varies)
-    "CHF": ".SW",  # SIX Swiss Exchange
+    "CHF": ".SW",  # SIX Swiss Exchange  # allow-chf-literal: market data
     "CAD": ".TO",  # Toronto
     "AUD": ".AX",  # ASX
     "HKD": ".HK",  # Hong Kong
@@ -89,14 +90,15 @@ class TradeNotFoundError(Exception):
 
 
 class InsufficientCashError(Exception):
-    def __init__(self, available: float, needed: float | None = None):
+    def __init__(self, available: Decimal, needed: Decimal | None = None, currency: str | None = None):
         self.available = available
         self.needed = needed
+        self.currency = currency
         super().__init__("Insufficient cash")
 
 
 class InsufficientSharesError(Exception):
-    def __init__(self, available: float):
+    def __init__(self, available: Decimal):
         self.available = available
         super().__init__("Insufficient shares")
 
@@ -143,17 +145,38 @@ async def load_quotes(db: AsyncSession, symbols: set[str]) -> dict[str, Quote]:
     return {q.symbol: q for q in result.scalars().all()}
 
 
+_CHANGE_PCT_LIMIT = Decimal("99999.9999")  # NUMERIC(9, 4)
+
+
+def _change_pct_for_column(value: object) -> Decimal | None:
+    """Percent change quantized to the column scale; NULL when it would overflow
+    NUMERIC(9, 4) (a tiny previous close makes the ratio explode)."""
+    if value is None:
+        return None
+    pct = quantize_to(to_decimal(value), "0.0001")
+    return pct if abs(pct) <= _CHANGE_PCT_LIMIT else None
+
+
 async def store_quote(db: AsyncSession, symbol: str, quote: dict) -> None:
-    """Upsert a successfully fetched live quote into `quotes`."""
-    now = datetime.now(UTC)
+    """Upsert a quote into `quotes`.
+
+    The currency code is stored exactly as the exchange quoted it (`GBp` stays
+    `GBp`) together with the matching raw price; `last_price_major` converts.
+    The quote's own timestamp is kept: a cached fallback quote must not look fresh.
+    """
+    now = utcnow()
+    as_of = quote.get("as_of") or now
+    code = quote.get("quoted_currency") or quote.get("currency") or "USD"
+    price = quote["quoted_price"] if quote.get("quoted_price") is not None else quote["price"]
+    change = quote.get("change")
     values = {
         "symbol": symbol,
-        "price": quote["price"],
-        "currency": (quote.get("currency") or "USD").upper()[:3],
-        "change": quote.get("change"),
-        "change_pct": quote.get("change_pct"),
-        "as_of": now,
-        "fetched_at": now,
+        "price": quantize_to(to_decimal(price), "0.000001"),
+        "currency": code[:3],
+        "change": quantize_to(to_decimal(change), "0.000001") if change is not None else None,
+        "change_pct": _change_pct_for_column(quote.get("change_pct")),
+        "as_of": as_of,
+        "fetched_at": as_of if quote.get("quote_fetch_failed") else now,
     }
     stmt = pg_insert(Quote).values(**values)
     await db.execute(
@@ -163,9 +186,15 @@ async def store_quote(db: AsyncSession, symbol: str, quote: dict) -> None:
     )
 
 
-def _last_price(symbol: str, quotes: dict[str, Quote]) -> float | None:
-    row = quotes.get(symbol)
-    return row.price if row else None
+def last_price_major(row: Quote | None) -> Decimal | None:
+    """Stored quote price in the major currency unit (pence become pounds)."""
+    if row is None:
+        return None
+    return normalize_price(row.price, row.currency)[0]
+
+
+def _last_price(symbol: str, quotes: dict[str, Quote]) -> Decimal | None:
+    return last_price_major(quotes.get(symbol))
 
 
 async def get_or_create_brokerage(db: AsyncSession, user_id: str) -> Account:
@@ -198,16 +227,16 @@ async def get_cash_position(db: AsyncSession, user_id: str, account_id: str) -> 
             symbol="CASH",
             name="Cash (Uninvested)",
             asset_type="cash",
-            quantity=0,
-            avg_cost_price=1,
-            currency="CHF",
+            quantity=ZERO,
+            avg_cost_price=Decimal(1),
+            currency=await get_base_currency(db, user_id),
         )
         db.add(cash)
         await db.flush()
     return cash
 
 
-async def compute_total_wealth(db: AsyncSession, user_id: str) -> float:
+async def compute_total_wealth(db: AsyncSession, user_id: str) -> Decimal:
     """Real net worth: stock/ETF/crypto position value (at last known price,
     not live-refreshed here) + the CASH position + every bank account's
     transaction-derived balance.
@@ -218,24 +247,26 @@ async def compute_total_wealth(db: AsyncSession, user_id: str) -> float:
     """
     pos_result = await db.execute(select(StockPosition).where(StockPosition.user_id == user_id))
     positions = pos_result.scalars().all()
-    # Position prices are native-currency: convert to CHF with the cached FX
-    # rate. A never-fetched pair falls back to 1.0 (same graceful degradation
+    # Position prices are native-currency: convert to the base currency with the cached FX
+    # rate. A never-fetched pair falls back to 1 (same graceful degradation
     # as the trade-history display totals; get_portfolio remains the source
     # of warned, live-priced valuations).
-    portfolio_value = 0.0
+    base = await get_base_currency(db, user_id)
+    portfolio_value = ZERO
     stored = await load_quotes(db, {p.symbol for p in positions if p.symbol != "CASH"})
     for p in positions:
         if p.symbol == "CASH":
             continue
-        _, divisor = normalize_currency(p.currency or "CHF")
-        fx = get_cached_fx_rate(p.currency or "CHF", "CHF") or 1.0
+        ccy = p.currency or base
+        _, divisor = normalize_currency(ccy)
+        fx = get_cached_fx_rate(ccy, base) or Decimal(1)
         portfolio_value += (_last_price(p.symbol, stored) or p.avg_cost_price) * p.quantity / divisor * fx
-    cash_in_portfolio = sum(p.quantity for p in positions if p.symbol == "CASH")
+    cash_in_portfolio = sum((p.quantity for p in positions if p.symbol == "CASH"), ZERO)
 
     acct_result = await db.execute(
         select(Account).where(and_(Account.user_id == user_id, Account.kind == "bank"))
     )
-    bank_balance = 0.0
+    bank_balance = ZERO
     for acct in acct_result.scalars().all():
         bal_result = await db.execute(
             select(func.coalesce(func.sum(Transaction.amount), 0)).where(
@@ -245,7 +276,7 @@ async def compute_total_wealth(db: AsyncSession, user_id: str) -> float:
                 )
             )
         )
-        bank_balance += float(bal_result.scalar())
+        bank_balance += to_decimal(bal_result.scalar())
 
     return portfolio_value + cash_in_portfolio + bank_balance
 
@@ -309,36 +340,36 @@ async def _price_stock_positions(
 
 
 async def _fx_rates_for_positions(
-    stock_positions: list[StockPosition],
-) -> tuple[dict[str, float], set[str], list[str]]:
-    """Resolve CHF FX rates for every currency in use. Never silently
+    stock_positions: list[StockPosition], base: str
+) -> tuple[dict[str, Decimal], set[str], list[str]]:
+    """Resolve base-currency FX rates for every currency in use. Never silently
     defaults a missing rate to 1.0: falls back to the last known cached
     rate (with a warning), or, if we've never known this rate, excludes
     that currency's positions from CHF totals (with a warning naming them).
 
     Returns (fx_rates, currencies_excluded_from_totals, warnings).
     """
-    fx_rates: dict[str, float] = {}
+    fx_rates: dict[str, Decimal] = {}
     excluded_currencies: set[str] = set()
     warnings: list[str] = []
 
-    currencies_needed = {p.currency for p in stock_positions if p.currency != BASE_CCY}
+    currencies_needed = {p.currency for p in stock_positions if p.currency != base}
     for ccy in currencies_needed:
-        rate = await get_fx_rate(ccy, BASE_CCY)
+        rate = await get_fx_rate(ccy, base)
         if rate is not None:
-            fx_rates[ccy] = rate
+            fx_rates[ccy] = to_decimal(rate)
             continue
 
-        stale_rate = get_cached_fx_rate(ccy, BASE_CCY)
+        stale_rate = get_cached_fx_rate(ccy, base)
         if stale_rate is not None:
-            fx_rates[ccy] = stale_rate
-            warnings.append(f"Live {ccy}→{BASE_CCY} exchange rate lookup failed, using the last known rate.")
+            fx_rates[ccy] = to_decimal(stale_rate)
+            warnings.append(f"Live {ccy}→{base} exchange rate lookup failed, using the last known rate.")
         else:
             excluded_currencies.add(ccy)
             affected = sorted({p.symbol for p in stock_positions if p.currency == ccy})
             warnings.append(
-                f"No {ccy}→{BASE_CCY} exchange rate available, "
-                f"{', '.join(affected)} excluded from CHF totals until it's back."
+                f"No {ccy}→{base} exchange rate available, "
+                f"{', '.join(affected)} excluded from {base} totals until it's back."
             )
 
     return fx_rates, excluded_currencies, warnings
@@ -346,20 +377,21 @@ async def _fx_rates_for_positions(
 
 async def _build_holdings_payload(db: AsyncSession, user_id: str, positions: list[StockPosition]) -> dict:
     """Shared valuation core for the private dashboard and the public share
-    view: live prices, CHF conversion, staleness, asset-type, warnings.
+    view: live prices, base-currency conversion, staleness, asset-type, warnings.
     Does NOT persist a snapshot or compute net_deposits: callers that need
     those (the private view) add them on top.
     """
     cash_pos = next((p for p in positions if p.symbol == "CASH"), None)
     stock_positions = [p for p in positions if p.symbol != "CASH"]
-    cash_balance = cash_pos.quantity if cash_pos else 0  # Already in CHF
+    cash_balance = cash_pos.quantity if cash_pos else ZERO  # Already in the base currency
+    base = await get_base_currency(db, user_id)
 
     if not stock_positions:
         return {
-            "total_value": 0,
-            "total_cost": 0,
-            "total_pnl": 0,
-            "total_pnl_pct": 0,
+            "total_value": ZERO,
+            "total_cost": ZERO,
+            "total_pnl": ZERO,
+            "total_pnl_pct": ZERO,
             "cash_balance": cash_balance,
             "fx_rates": {},
             "positions": [],
@@ -374,32 +406,32 @@ async def _build_holdings_payload(db: AsyncSession, user_id: str, positions: lis
     quotes, failed_symbols, price_warnings = await _price_stock_positions(
         db, stock_positions, classifications
     )
-    fx_rates, excluded_currencies, fx_warnings = await _fx_rates_for_positions(stock_positions)
+    fx_rates, excluded_currencies, fx_warnings = await _fx_rates_for_positions(stock_positions, base)
     warnings = [*price_warnings, *fx_warnings]
 
-    def to_chf(amount: float, ccy: str) -> float | None:
-        if ccy == BASE_CCY:
+    def to_base(amount: Decimal, ccy: str) -> Decimal | None:
+        if ccy == base:
             return amount
         if ccy in excluded_currencies:
             return None
-        return amount * fx_rates.get(ccy, 1.0)
+        return amount * fx_rates.get(ccy, Decimal(1))
 
     stored = await load_quotes(db, {p.symbol for p in stock_positions})
 
-    def price_now(p: StockPosition) -> float | None:
+    def price_now(p: StockPosition) -> Decimal | None:
         live = quotes.get(p.symbol)
-        return live["price"] if live else _last_price(p.symbol, stored)
+        return to_decimal(live["price"]) if live else _last_price(p.symbol, stored)
 
     valued = []
     for p in stock_positions:
-        mv = to_chf((price_now(p) or p.avg_cost_price) * p.quantity, p.currency)
-        cost = to_chf(p.avg_cost_price * p.quantity, p.currency)
+        mv = to_base((price_now(p) or p.avg_cost_price) * p.quantity, p.currency)
+        cost = to_base(p.avg_cost_price * p.quantity, p.currency)
         valued.append((p, mv, cost))
 
-    total_value = sum(mv for _, mv, _ in valued if mv is not None)
-    total_cost = sum(cost for _, _, cost in valued if cost is not None)
+    total_value = sum((mv for _, mv, _ in valued if mv is not None), ZERO)
+    total_cost = sum((cost for _, _, cost in valued if cost is not None), ZERO)
     total_pnl = total_value - total_cost
-    total_pnl_pct = (total_pnl / total_cost * 100) if total_cost else 0
+    total_pnl_pct = (total_pnl / total_cost * 100) if total_cost else ZERO
 
     # Trade history for "bought on" dates
     trade_dates: dict[str, dict] = {}
@@ -419,23 +451,23 @@ async def _build_holdings_payload(db: AsyncSession, user_id: str, positions: lis
         }
 
     # 7-day sparkline data for each stock
-    sparklines: dict[str, list[float]] = {}
+    sparklines: dict[str, list[Decimal]] = {}
     for p in stock_positions:
         hist = await get_history(p.symbol, range="5d", interval="1d")
         if hist:
-            sparklines[p.symbol] = [h["close"] for h in hist]
+            sparklines[p.symbol] = [to_decimal(h["close"]) for h in hist]
 
-    now = datetime.now(UTC)
+    now = utcnow()
     pos_list = []
-    for p, mv_chf, cost_chf in valued:
+    for p, mv_base, _cost_base in valued:
         q_data = quotes.get(p.symbol, {})
-        fx = fx_rates.get(p.currency, 1.0)
+        fx = fx_rates.get(p.currency, Decimal(1))
         td = trade_dates.get(p.symbol, {})
-        fx_unavailable = mv_chf is None
-        mv_chf = mv_chf or 0.0
+        fx_unavailable = mv_base is None
+        mv_base = mv_base or ZERO
         last = price_now(p)
-        unrealized = (last - p.avg_cost_price) * p.quantity if last is not None else 0
-        pnl_chf = to_chf(unrealized, p.currency) or 0.0
+        unrealized = (last - p.avg_cost_price) * p.quantity if last is not None else ZERO
+        pnl_base = to_base(unrealized, p.currency) or ZERO
         stored_row = stored.get(p.symbol)
         last_price_at = _as_aware_utc(stored_row.as_of) if stored_row else None
         is_stale = p.symbol in failed_symbols and (
@@ -449,17 +481,17 @@ async def _build_holdings_payload(db: AsyncSession, user_id: str, positions: lis
                 "quantity": p.quantity,
                 "avg_cost_price": p.avg_cost_price,
                 "currency": p.currency,
-                "fx_rate": fx if p.currency != BASE_CCY else None,
+                "fx_rate": fx if p.currency != base else None,
                 "last_price": last,
                 "last_price_at": last_price_at.isoformat() if last_price_at else None,
-                "change": q_data.get("change", 0),
-                "change_pct": q_data.get("change_pct", 0),
-                "market_value": mv_chf,
-                "unrealized_pnl": pnl_chf,
+                "change": to_decimal(q_data.get("change", 0)),
+                "change_pct": to_decimal(q_data.get("change_pct", 0)),
+                "market_value": mv_base,
+                "unrealized_pnl": pnl_base,
                 "pnl_pct": ((last or p.avg_cost_price) / p.avg_cost_price - 1) * 100
                 if p.avg_cost_price
-                else 0,
-                "weight_pct": (mv_chf / total_value * 100) if total_value else 0,
+                else ZERO,
+                "weight_pct": (mv_base / total_value * 100) if total_value else ZERO,
                 "first_bought": td.get("first_buy"),
                 "trade_count": td.get("trades", 0),
                 "earnings_date": None,
@@ -477,7 +509,7 @@ async def _build_holdings_payload(db: AsyncSession, user_id: str, positions: lis
         "total_pnl": total_pnl,
         "total_pnl_pct": total_pnl_pct,
         "cash_balance": cash_balance,
-        "fx_rates": {k: round(v, 4) for k, v in fx_rates.items()},
+        "fx_rates": {k: quantize_to(v, "0.0001") for k, v in fx_rates.items()},
         "positions": sorted(pos_list, key=lambda p: p["market_value"], reverse=True),
         "warnings": warnings,
     }
@@ -489,15 +521,17 @@ async def get_portfolio(db: AsyncSession, user_id: str) -> dict:
     result = await db.execute(select(StockPosition).where(StockPosition.user_id == user_id))
     positions = result.scalars().all()
 
+    base = await get_base_currency(db, user_id)
+
     if not positions:
         return {
-            "total_value": 0,
-            "total_cost": 0,
-            "total_pnl": 0,
-            "total_pnl_pct": 0,
-            "cash_balance": 0,
-            "net_deposits": 0,
-            "base_currency": BASE_CCY,
+            "total_value": ZERO,
+            "total_cost": ZERO,
+            "total_pnl": ZERO,
+            "total_pnl_pct": ZERO,
+            "cash_balance": ZERO,
+            "net_deposits": ZERO,
+            "base_currency": base,
             "fx_rates": {},
             "positions_count": 0,
             "positions": [],
@@ -528,33 +562,36 @@ async def get_portfolio(db: AsyncSession, user_id: str) -> dict:
             )
         )
     )
-    net_deposits = float(dep_result.scalar() or 0) - float(wd_result.scalar() or 0)
+    net_deposits = to_decimal(dep_result.scalar()) - to_decimal(wd_result.scalar())
 
-    # Save daily snapshot
-    today = date.today()
+    # Save daily snapshot, dated in the user's timezone
+    snap_date = await user_today(db, user_id)
     snap_result = await db.execute(
         select(PortfolioSnapshot).where(
             and_(
                 PortfolioSnapshot.user_id == user_id,
                 PortfolioSnapshot.account_id.is_(None),
-                PortfolioSnapshot.snapshot_date == today,
+                PortfolioSnapshot.snapshot_date == snap_date,
             )
         )
     )
     snap = snap_result.scalar_one_or_none()
+    snap_value = quantize_to(payload["total_value"] + payload["cash_balance"], "0.01")
+    snap_cost = quantize_to(payload["total_cost"], "0.01")
+    snap_pnl = quantize_to(payload["total_pnl"], "0.01")
     if snap:
-        snap.total_value = payload["total_value"] + payload["cash_balance"]
-        snap.total_cost = payload["total_cost"]
-        snap.total_pnl = payload["total_pnl"]
+        snap.total_value = snap_value
+        snap.total_cost = snap_cost
+        snap.total_pnl = snap_pnl
     else:
         db.add(
             PortfolioSnapshot(
                 user_id=user_id,
-                total_value=payload["total_value"] + payload["cash_balance"],
-                total_cost=payload["total_cost"],
-                total_pnl=payload["total_pnl"],
-                snapshot_date=today,
-                currency=BASE_CCY,
+                total_value=snap_value,
+                total_cost=snap_cost,
+                total_pnl=snap_pnl,
+                snapshot_date=snap_date,
+                currency=base,
                 written_by="manual",
             )
         )
@@ -563,7 +600,7 @@ async def get_portfolio(db: AsyncSession, user_id: str) -> dict:
     return {
         **payload,
         "net_deposits": net_deposits,
-        "base_currency": BASE_CCY,
+        "base_currency": base,
         "positions_count": len(payload["positions"]),
     }
 
@@ -574,14 +611,16 @@ async def get_public_portfolio(db: AsyncSession, user_id: str) -> dict:
     result = await db.execute(select(StockPosition).where(StockPosition.user_id == user_id))
     positions = result.scalars().all()
 
+    base = await get_base_currency(db, user_id)
+
     if not positions:
         return {
-            "total_value": 0,
-            "total_cost": 0,
-            "total_pnl": 0,
-            "total_pnl_pct": 0,
-            "cash_balance": 0,
-            "base_currency": BASE_CCY,
+            "total_value": ZERO,
+            "total_cost": ZERO,
+            "total_pnl": ZERO,
+            "total_pnl_pct": ZERO,
+            "cash_balance": ZERO,
+            "base_currency": base,
             "positions_count": 0,
             "positions": [],
             "warnings": [],
@@ -590,7 +629,7 @@ async def get_public_portfolio(db: AsyncSession, user_id: str) -> dict:
     payload = await _build_holdings_payload(db, user_id, positions)
     return {
         **payload,
-        "base_currency": BASE_CCY,
+        "base_currency": base,
         "positions_count": len(payload["positions"]),
     }
 
@@ -604,11 +643,11 @@ async def execute_trade(
     *,
     symbol: str,
     type: str = "buy",
-    quantity: float,
-    price: float = 0,
+    quantity: Decimal | int | str,
+    price: Decimal | int | str = 0,
     currency: str = "USD",
     trade_date: str | None = None,
-    fees: float = 0,
+    fees: Decimal | int | str = 0,
     deduct_from_cash: bool = True,
     confirm_currency: bool = False,
 ) -> dict:
@@ -616,7 +655,11 @@ async def execute_trade(
     account = await get_or_create_brokerage(db, user_id)
     ticker = symbol.upper().strip()
     trade_type = type.lower()
-    executed_at = datetime.fromisoformat(trade_date).replace(tzinfo=UTC) if trade_date else datetime.now(UTC)
+    executed_at = datetime.fromisoformat(trade_date).replace(tzinfo=UTC) if trade_date else utcnow()
+    qty = quantize_to(to_decimal(quantity), "0.00000001")
+    price = to_decimal(price)
+    fees = to_decimal(fees)
+    base = await get_base_currency(db, user_id)
 
     if trade_type not in ("buy", "sell", "deposit", "withdraw"):
         raise ValueError("Type must be buy, sell, deposit, or withdraw")
@@ -625,11 +668,11 @@ async def execute_trade(
     if trade_type in ("deposit", "withdraw"):
         cash = await get_cash_position(db, user_id, account.id)
         if trade_type == "deposit":
-            cash.quantity += quantity
+            cash.quantity += qty
         else:
-            if cash.quantity < quantity:
-                raise InsufficientCashError(cash.quantity)
-            cash.quantity -= quantity
+            if cash.quantity < qty:
+                raise InsufficientCashError(cash.quantity, currency=base)
+            cash.quantity -= qty
 
         db.add(
             StockTransaction(
@@ -637,9 +680,9 @@ async def execute_trade(
                 account_id=account.id,
                 symbol="CASH",
                 type=_STORED_TRADE_TYPE.get(trade_type, trade_type),
-                quantity=quantity,
-                price=1,
-                fees=0,
+                quantity=qty,
+                price=Decimal(1),
+                fees=ZERO,
                 currency=currency,
                 executed_at=executed_at,
             )
@@ -655,14 +698,15 @@ async def execute_trade(
     if not quote:
         raise InvalidTickerError(ticker)
 
-    trade_price = price or quote["price"]
+    trade_price = price or to_decimal(quote["price"])
 
     # Currency check: we never silently overwrite what the user typed.
     # If the quote disagrees, the caller must explicitly confirm the
     # override (confirm_currency=true) before we proceed with the quote's
     # currency; otherwise we reject with enough detail to fix the input.
-    yf_ccy = quote.get("currency", "").upper()
-    CASH_CCY = "CHF"
+    # The quote currency is normalized, never upper-cased: "GBp".upper() would erase
+    # the subunit and turn pence into pounds.
+    yf_ccy = normalize_currency(quote.get("currency") or "")[0]
     # Normalize the RAW user currency string: a subunit code (e.g. GBp
     # pence) also rescales the user-supplied price and fees, so stored
     # trades are always major-currency denominated. Must happen before any
@@ -673,10 +717,10 @@ async def execute_trade(
     trade_ccy = ""
     if currency:
         trade_ccy, ccy_divisor = normalize_currency(currency)
-        if price and ccy_divisor != 1.0:
+        if price and ccy_divisor != 1:
             trade_price = trade_price / ccy_divisor
             fees = fees / ccy_divisor
-    total_cost = trade_price * quantity + fees
+    total_cost = trade_price * qty + fees
     if yf_ccy and trade_ccy and trade_ccy != yf_ccy:
         if not confirm_currency:
             raise CurrencyMismatchError(ticker=ticker, user_currency=trade_ccy, quote_currency=yf_ccy)
@@ -688,13 +732,14 @@ async def execute_trade(
     elif not trade_ccy:
         trade_ccy = yf_ccy or "USD"
 
-    if trade_ccy != CASH_CCY:
-        fx = await get_fx_rate(trade_ccy, CASH_CCY)
-        if fx is None:
-            raise FxRateUnavailableError(trade_ccy, CASH_CCY)
+    if trade_ccy != base:
+        maybe_fx = await get_fx_rate(trade_ccy, base)
+        if maybe_fx is None:
+            raise FxRateUnavailableError(trade_ccy, base)
+        fx = to_decimal(maybe_fx)
     else:
-        fx = 1.0
-    total_cost_chf = total_cost * fx
+        fx = Decimal(1)
+    total_cost_base = quantize_to(total_cost * fx, "0.01")
 
     # Get or create position
     result = await db.execute(
@@ -709,43 +754,46 @@ async def execute_trade(
     is_new_position = trade_type == "buy" and position is None
 
     if trade_type == "buy":
-        # Deduct from cash if enabled (cash is CHF-denominated, convert trade amount)
+        # Deduct from cash if enabled (cash is in the base currency, convert trade amount)
         if deduct_from_cash:
             cash = await get_cash_position(db, user_id, account.id)
-            if cash.quantity < total_cost_chf:
-                raise InsufficientCashError(cash.quantity, total_cost_chf)
-            cash.quantity -= total_cost_chf
+            if cash.quantity < total_cost_base:
+                raise InsufficientCashError(cash.quantity, total_cost_base, base)
+            cash.quantity = quantize_to(cash.quantity - total_cost_base, "0.00000001")
 
         if position:
             # Update avg cost: weighted average
             old_total = position.avg_cost_price * position.quantity
-            new_total = trade_price * quantity
-            position.quantity += quantity
-            position.avg_cost_price = (old_total + new_total) / position.quantity if position.quantity else 0
+            new_total = trade_price * qty
+            new_qty = position.quantity + qty
+            position.avg_cost_price = (
+                quantize_to((old_total + new_total) / new_qty, "0.000001") if new_qty else ZERO
+            )
+            position.quantity = new_qty
         else:
             position = StockPosition(
                 user_id=user_id,
                 account_id=account.id,
                 symbol=ticker,
                 name=quote.get("name", ticker),
-                quantity=quantity,
-                avg_cost_price=trade_price,
+                quantity=qty,
+                avg_cost_price=quantize_to(trade_price, "0.000001"),
                 currency=trade_ccy,
             )
             db.add(position)
             await store_quote(db, ticker, quote)
 
     elif trade_type == "sell":
-        if not position or position.quantity < quantity:
-            raise InsufficientSharesError(position.quantity if position else 0)
+        if not position or position.quantity < qty:
+            raise InsufficientSharesError(position.quantity if position else ZERO)
 
-        # Add proceeds to cash in CHF (convert from trade currency)
+        # Add proceeds to cash in the base currency (convert from trade currency)
         if deduct_from_cash:
-            proceeds_chf = ((trade_price * quantity) - fees) * fx
+            proceeds_base = quantize_to(((trade_price * qty) - fees) * fx, "0.01")
             cash = await get_cash_position(db, user_id, account.id)
-            cash.quantity += proceeds_chf
+            cash.quantity = quantize_to(cash.quantity + proceeds_base, "0.00000001")
 
-        position.quantity -= quantity
+        position.quantity -= qty
         if position.quantity <= 0:
             await db.delete(position)
 
@@ -756,9 +804,9 @@ async def execute_trade(
             account_id=account.id,
             symbol=ticker,
             type=trade_type,
-            quantity=quantity,
-            price=trade_price,
-            fees=fees,
+            quantity=qty,
+            price=quantize_to(trade_price, "0.000001"),
+            fees=quantize_to(fees, "0.01"),
             currency=trade_ccy,
             executed_at=executed_at,
         )
@@ -779,8 +827,8 @@ async def execute_trade(
         "status": "ok",
         "symbol": ticker,
         "type": trade_type,
-        "quantity": quantity,
-        "price": trade_price,
+        "quantity": qty,
+        "price": quantize_to(trade_price, "0.000001"),
         "currency": trade_ccy,
     }
 
@@ -799,23 +847,23 @@ async def list_stock_transactions(
     return list(result.scalars().all())
 
 
-async def get_fx_rates_for_trades(trades: list[StockTransaction], base: str = "CHF") -> dict[str, float]:
+async def get_fx_rates_for_trades(trades: list[StockTransaction], base: str) -> dict[str, Decimal]:
     """Prefetch FX rates (to `base`) for every distinct trade currency.
 
     Falls back to a stale cached rate if the live lookup fails; a currency
     genuinely missing from the dict (never known) is left out, and callers
     fall back to displaying 1x for that historical row rather than crashing.
     This is a secondary, backwards-looking display total, not the primary
-    CHF totals guarded by get_portfolio()'s warnings contract.
+    base-currency totals guarded by get_portfolio()'s warnings contract.
     """
     currencies = {t.currency for t in trades if t.currency != base}
-    fx: dict[str, float] = {}
+    fx: dict[str, Decimal] = {}
     for ccy in currencies:
         rate = await get_fx_rate(ccy, base)
         if rate is None:
             rate = get_cached_fx_rate(ccy, base)
         if rate is not None:
-            fx[ccy] = rate
+            fx[ccy] = to_decimal(rate)
     return fx
 
 
@@ -839,11 +887,11 @@ async def update_trade(db: AsyncSession, user_id: str, trade_id: str, updates: d
             raise ValueError(f"Invalid trade type: {updates['type']}")
         txn.type = stored_type
     if updates.get("quantity") is not None:
-        txn.quantity = updates["quantity"]
+        txn.quantity = quantize_to(to_decimal(updates["quantity"]), "0.00000001")
     if updates.get("price") is not None:
-        txn.price = updates["price"]
+        txn.price = quantize_to(to_decimal(updates["price"]), "0.000001")
     if updates.get("fees") is not None:
-        txn.fees = updates["fees"]
+        txn.fees = quantize_to(to_decimal(updates["fees"]), "0.01")
     if updates.get("currency") is not None:
         txn.currency = updates["currency"]
     if updates.get("date") is not None:
@@ -882,9 +930,9 @@ async def update_position(db: AsyncSession, user_id: str, position_id: str, upda
     if not pos:
         raise PositionNotFoundError(position_id)
     if updates.get("quantity") is not None:
-        pos.quantity = updates["quantity"]
+        pos.quantity = quantize_to(to_decimal(updates["quantity"]), "0.00000001")
     if updates.get("avg_cost_price") is not None:
-        pos.avg_cost_price = updates["avg_cost_price"]
+        pos.avg_cost_price = quantize_to(to_decimal(updates["avg_cost_price"]), "0.000001")
     await db.commit()
 
 
@@ -927,7 +975,8 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
 
     # Fetch historical prices for each symbol from first trade date
     first_date = all_trades[0].executed_at.date()
-    days_needed = (date.today() - first_date).days + 1
+    base = await get_base_currency(db, user_id)
+    days_needed = ((await user_today(db, user_id)) - first_date).days + 1
     if days_needed < 30:
         yf_range = "1mo"
     elif days_needed < 90:
@@ -942,38 +991,38 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
         yf_range = "5y"
 
     # symbol -> {date_str -> close_price}
-    price_history: dict[str, dict[str, float]] = {}
+    price_history: dict[str, dict[str, Decimal]] = {}
     # symbol -> currency (for FX conversion)
     symbol_currency: dict[str, str] = {}
     for sym in symbols:
         hist = await get_history(sym, range=yf_range, interval="1d")
         if hist:
-            price_history[sym] = {h["date"]: h["close"] for h in hist}
+            price_history[sym] = {h["date"]: to_decimal(h["close"]) for h in hist}
 
-    # Collect unique trade currencies and prefetch FX rates to CHF.
+    # Collect unique trade currencies and prefetch FX rates to the base currency.
     # Currencies are normalized to their major unit first: a GBp (pence)
     # trade must be divided by 100 and converted at the GBP rate, otherwise
     # a 3322.50-GBp Shell buy books as 3322.50 POUNDS and craters the
     # timeline's cash balance by 100x the real amount.
-    # (Cash position is always CHF-denominated; stock trades may be in any currency)
+    # (Cash position is base-currency denominated; stock trades may be in any currency)
     trade_currencies: set[str] = {normalize_currency(t.currency)[0] for t in all_trades if t.symbol != "CASH"}
     for t in all_trades:
         if t.symbol != "CASH":
             symbol_currency[t.symbol] = t.currency
-    fx_rates: dict[str, float] = {}
+    fx_rates: dict[str, Decimal] = {}
     for ccy in trade_currencies:
-        rate = await get_fx_rate(ccy, "CHF")
+        rate = await get_fx_rate(ccy, base)
         if rate is None:
-            rate = get_cached_fx_rate(ccy, "CHF")
+            rate = get_cached_fx_rate(ccy, base)
         if rate is not None:
-            fx_rates[ccy] = rate
+            fx_rates[ccy] = to_decimal(rate)
 
-    def _to_chf(amount: float, ccy: str) -> float:
+    def _to_base(amount: Decimal, ccy: str) -> Decimal:
         # This is a historical timeline reconstruction, not the live totals
         # guarded by get_portfolio()'s warnings contract; a 1x fallback here
         # only bites if we've *never* known this currency's rate at all.
         major, divisor = normalize_currency(ccy)
-        return amount / divisor * fx_rates.get(major, 1.0)
+        return amount / divisor * fx_rates.get(major, Decimal(1))
 
     # Collect all unique dates from price history
     all_dates: set[str] = set()
@@ -991,14 +1040,14 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
     first_date_iso = first_date.isoformat()
     sorted_dates = sorted(d for d in all_dates if d >= first_date_iso)
 
-    # Walk through dates, building cumulative positions (all values in CHF)
-    holdings: dict[str, float] = {}  # symbol -> quantity
-    cash = 0.0  # CHF cash balance
-    net_deposits = 0.0  # cumulative deposits minus withdrawals (CHF)
+    # Walk through dates, building cumulative positions (all values in the base currency)
+    holdings: dict[str, Decimal] = {}  # symbol -> quantity
+    cash = ZERO  # base-currency cash balance
+    net_deposits = ZERO  # cumulative deposits minus withdrawals (base currency)
     trade_idx = 0
     # Most recent trade price per symbol: the valuation fallback for symbols
     # with no fetchable price history (in the symbol's trade currency).
-    last_trade_price: dict[str, float] = {}
+    last_trade_price: dict[str, Decimal] = {}
 
     timeline = []
     for d in sorted_dates:
@@ -1010,7 +1059,7 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
                 break
 
             if t.symbol == "CASH":
-                # CASH deposits/withdrawals are already CHF-denominated
+                # CASH deposits/withdrawals are already base-currency denominated
                 if t.type == "deposit":
                     cash += t.quantity
                     net_deposits += t.quantity
@@ -1018,19 +1067,19 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
                     cash -= t.quantity
                     net_deposits -= t.quantity
             elif t.type == "buy":
-                cost_chf = _to_chf(t.quantity * t.price + t.fees, t.currency)
-                holdings[t.symbol] = holdings.get(t.symbol, 0) + t.quantity
-                cash -= cost_chf
+                cost_base = _to_base(t.quantity * t.price + t.fees, t.currency)
+                holdings[t.symbol] = holdings.get(t.symbol, ZERO) + t.quantity
+                cash -= cost_base
                 last_trade_price[t.symbol] = t.price
             elif t.type == "sell":
-                proceeds_chf = _to_chf(t.quantity * t.price - t.fees, t.currency)
-                holdings[t.symbol] = max(0, holdings.get(t.symbol, 0) - t.quantity)
-                cash += proceeds_chf
+                proceeds_base = _to_base(t.quantity * t.price - t.fees, t.currency)
+                holdings[t.symbol] = max(ZERO, holdings.get(t.symbol, ZERO) - t.quantity)
+                cash += proceeds_base
                 last_trade_price[t.symbol] = t.price
 
             trade_idx += 1
 
-        # Calculate portfolio value on this date (all in CHF)
+        # Calculate portfolio value on this date (all in the base currency)
         total_value = cash
         for sym, qty in holdings.items():
             if qty <= 0:
@@ -1044,11 +1093,11 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
                 # No history at all (unlisted symbol, failed fetch): fall
                 # back to the most recent trade price instead of valuing the
                 # holding at 0, which used to crater the chart.
-                price = prices[prev_dates[-1]] if prev_dates else last_trade_price.get(sym, 0)
-            # Historical price is in stock's native currency; convert to CHF using current FX rate
+                price = prices[prev_dates[-1]] if prev_dates else last_trade_price.get(sym, ZERO)
+            # Historical price is in stock's native currency; convert using the current FX rate
             # (Using current FX rate as a simplification; historical FX rates are out of scope)
             sym_ccy = symbol_currency.get(sym, "USD")
-            total_value += _to_chf(qty * price, sym_ccy)
+            total_value += _to_base(qty * price, sym_ccy)
 
         # Find trades on this date for markers
         day_trades = [
@@ -1060,9 +1109,9 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
         timeline.append(
             {
                 "date": d,
-                "value": round(total_value, 2),
-                "cost": round(net_deposits, 2),
-                "pnl": round(total_value - net_deposits, 2),
+                "value": quantize_to(total_value, "0.01"),
+                "cost": quantize_to(net_deposits, "0.01"),
+                "pnl": quantize_to(total_value - net_deposits, "0.01"),
                 "trades": day_trades if day_trades else None,
             }
         )
@@ -1074,7 +1123,7 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict]:
 
 
 async def get_portfolio_history(db: AsyncSession, user_id: str, days: int = 90) -> list[dict]:
-    since = date.today() - timedelta(days=days)
+    since = (await user_today(db, user_id)) - timedelta(days=days)
     result = await db.execute(
         select(PortfolioSnapshot)
         .where(and_(PortfolioSnapshot.user_id == user_id, PortfolioSnapshot.snapshot_date >= since))

@@ -8,6 +8,7 @@ directly (no HTTP transport), matching tests/api/test_user_settings_endpoints.py
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 from app.api.endpoints import categorize as categorize_endpoint
 from app.api.endpoints.categorize import AICategorizeRequest, ai_categorize
@@ -36,7 +37,7 @@ async def _setup(db, user_id):
         account_id=account.id,
         date=date(2026, 3, 10),
         merchant="Fleisch Discount",
-        amount=-30.0,
+        amount=Decimal("-30.0"),
         currency="CHF",
         category_id=child.id,
     )

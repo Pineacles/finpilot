@@ -8,9 +8,9 @@ from typing import Any
 import httpx
 import pytest
 
+from app.core import clock as app_clock
 from app.core.config import settings
-from app.core.totp import STEP_SECONDS
-from app.services.auth import agent_keys, sessions
+from app.services.auth import sessions
 from tests.conftest import TEST_ORIGIN
 
 ORIGIN = {"Origin": TEST_ORIGIN}
@@ -18,7 +18,7 @@ START = dt.datetime(2030, 1, 1, 12, 0, tzinfo=dt.UTC)
 
 
 class Clock:
-    """Mutable test clock behind `sessions.utcnow` and `agent_keys.utcnow`."""
+    """Mutable test clock behind `app.core.clock.utcnow`."""
 
     def __init__(self) -> None:
         self.now = START
@@ -33,9 +33,7 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     c = Clock()
-    monkeypatch.setattr(sessions, "utcnow", c)
-    monkeypatch.setattr(agent_keys, "utcnow", c)
-    monkeypatch.setattr("app.core.totp.current_step", lambda now=None: int(c.now.timestamp() // STEP_SECONDS))
+    monkeypatch.setattr(app_clock, "utcnow", c)
     return c
 
 

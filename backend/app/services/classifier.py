@@ -11,6 +11,7 @@ Model is stored in memory (per-process) and retrained when:
 
 import logging
 import os
+from decimal import Decimal
 from pathlib import Path
 
 import joblib
@@ -173,7 +174,7 @@ def _load_model(user_id: str) -> tuple[Pipeline, dict[str, str]] | None:
 
 
 def predict(
-    user_id: str, merchant: str, description: str = "", amount: float = 0
+    user_id: str, merchant: str, description: str = "", amount: Decimal | int = 0
 ) -> tuple[str | None, str | None, float]:
     """Predict category for a transaction.
 

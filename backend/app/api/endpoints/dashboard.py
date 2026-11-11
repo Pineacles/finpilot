@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
+from app.core.money import ZERO, quantize_to
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.ledger import Transaction
@@ -36,20 +37,23 @@ async def get_overview(
     positions = result.scalars().all()
     stored = await portfolio_service.load_quotes(db, {p.symbol for p in positions})
     portfolio_value = sum(
-        ((stored[p.symbol].price if p.symbol in stored else None) or p.avg_cost_price) * p.quantity
-        for p in positions
+        (
+            (portfolio_service.last_price_major(stored.get(p.symbol)) or p.avg_cost_price) * p.quantity
+            for p in positions
+        ),
+        ZERO,
     )
-    portfolio_cost = sum(p.avg_cost_price * p.quantity for p in positions)
+    portfolio_cost = sum((p.avg_cost_price * p.quantity for p in positions), ZERO)
     portfolio_pnl = portfolio_value - portfolio_cost
-    portfolio_pnl_pct = (portfolio_pnl / portfolio_cost * 100) if portfolio_cost else 0
+    portfolio_pnl_pct = quantize_to(portfolio_pnl / portfolio_cost * 100, "0.01") if portfolio_cost else ZERO
 
     # Accounts with computed balances
     result = await db.execute(select(Account).where(Account.user_id == user.id))
     raw_accounts = result.scalars().all()
 
     accounts = []
-    bank_balance = 0.0
-    cc_balance = 0.0
+    bank_balance = ZERO
+    cc_balance = ZERO
     for acct in raw_accounts:
         balance = await account_service.compute_account_balance(db, user.id, acct)
 
@@ -100,7 +104,7 @@ async def get_overview(
                 "name": b.name,
                 "amount": b.amount,
                 "period": b.period,
-                "spent": 0,  # Will be computed properly when transactions exist
+                "spent": ZERO,  # Will be computed properly when transactions exist
             }
         )
 

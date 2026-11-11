@@ -7,9 +7,12 @@ x-coordinates to classify amounts as Gutschrift (credit) or Lastschrift (debit).
 import io
 import logging
 import re
-from datetime import datetime
+from decimal import Decimal
 
 import pdfplumber
+
+from app.core.clock import parse_date
+from app.core.money import default_currency, parse_amount
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +184,7 @@ def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
             continue
 
         try:
-            txn_date = datetime.strptime(txn["date_str"], "%d.%m.%y").date()
+            txn_date = parse_date(txn["date_str"], "%d.%m.%y")
         except ValueError:
             continue
 
@@ -207,7 +210,7 @@ def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
         import hashlib
 
         desc_hash = hashlib.md5(full_desc.encode()).hexdigest()[:12]
-        ref = f"pf-pdf-{txn_date.isoformat()}-{amount}-{desc_hash}"
+        ref = f"pf-pdf-{txn_date.isoformat()}-{amount:.2f}-{desc_hash}"
 
         final.append(
             {
@@ -215,7 +218,7 @@ def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
                 "description": full_desc,
                 "merchant": merchant,
                 "amount": amount,
-                "currency": "CHF",
+                "currency": default_currency(),
                 "original_amount": None,
                 "original_currency": None,
                 "reference": ref,
@@ -235,7 +238,7 @@ def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
 
 def _extract_amount_with_sign(
     text: str, page_idx: int, amount_signs: dict[int, dict[float, str]]
-) -> tuple[float | None, str | None]:
+) -> tuple[Decimal | None, str | None]:
     """Extract the first amount from the line and determine credit/debit from x-position data."""
     # Find amounts in the text: patterns like 202.90, 1 147.36, 935.00
     amounts = re.findall(r"(?:^|\s)(\d[\d\s']*\.\d{2})(?:\s|$)", text)
@@ -249,7 +252,7 @@ def _extract_amount_with_sign(
         if re.match(r"^\d{2}\.\d{2}\.\d{2}$", cleaned):
             continue
         try:
-            val = float(cleaned)
+            val = parse_amount(cleaned)
         except ValueError:
             continue
 
@@ -267,14 +270,14 @@ def _extract_amount_with_sign(
     return None, None
 
 
-def _extract_last_amount(text: str) -> float | None:
+def _extract_last_amount(text: str) -> Decimal | None:
     """Extract the last number from a line (used for Saldo/Kontostand)."""
     amounts = re.findall(r"(\d[\d\s']*\.\d{2})", text)
     if not amounts:
         return None
     cleaned = amounts[-1].strip().replace(" ", "").replace("'", "")
     try:
-        return float(cleaned)
+        return parse_amount(cleaned)
     except ValueError:
         return None
 
@@ -333,8 +336,8 @@ def parse_postfinance_cc_pdf(raw_bytes: bytes) -> dict:
         amounts = re.findall(r"[\d']+\.\d{2}", line)
         if len(amounts) >= 4 and saldo_old is None:
             try:
-                saldo_old = float(amounts[0].replace("'", ""))
-                saldo_new = float(amounts[3].replace("'", ""))
+                saldo_old = parse_amount(amounts[0])
+                saldo_new = parse_amount(amounts[3])
             except ValueError:
                 pass
 
@@ -359,11 +362,11 @@ def parse_postfinance_cc_pdf(raw_bytes: bytes) -> dict:
             detail = m.group(3).strip()
             amount_str = m.group(4).replace("'", "")
             try:
-                amount_chf = float(amount_str)
+                amount_chf = parse_amount(amount_str)
             except ValueError:
                 continue
             try:
-                txn_date = datetime.strptime(buchung, "%d.%m.%y").date()
+                txn_date = parse_date(buchung, "%d.%m.%y")
             except ValueError:
                 continue
 
@@ -376,14 +379,14 @@ def parse_postfinance_cc_pdf(raw_bytes: bytes) -> dict:
             import hashlib
 
             desc_hash = hashlib.md5(detail.encode()).hexdigest()[:12]
-            ref = f"pf-cc-{buchung}-{amount_chf}-{desc_hash}"
+            ref = f"pf-cc-{buchung}-{amount_chf:.2f}-{desc_hash}"
             transactions.append(
                 {
                     "date": txn_date,
                     "description": detail,
                     "merchant": detail_clean,
                     "amount": amount_chf,
-                    "currency": "CHF",
+                    "currency": default_currency(),
                     "original_amount": None,
                     "original_currency": None,
                     "reference": ref,

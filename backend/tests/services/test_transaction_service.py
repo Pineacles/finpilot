@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -39,7 +40,7 @@ async def test_create_and_list_transaction(db, user_id):
         account_id=acct.id,
         date=date(2026, 1, 5),
         merchant="Migros",
-        amount=-42.5,
+        amount=Decimal("-42.5"),
         currency="CHF",
         category_id=cat.id,
     )

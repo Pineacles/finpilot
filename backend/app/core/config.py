@@ -6,6 +6,11 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://finpilot:finpilot_dev@localhost:5432/finpilot"
     ENVIRONMENT: str = "development"
 
+    # ISO 4217 code used for new accounts and users when nothing else is given.
+    DEFAULT_CURRENCY: str = "CHF"
+    # IANA timezone used for "today" and month boundaries when a user has none.
+    APP_TIMEZONE: str = "Europe/Zurich"
+
     # --- Authentication and sessions (P1-07) ---
     # Comma-separated origins the browser app is served from, for the CSRF
     # Origin check (e.g. "http://localhost:3000,https://app.example.com").

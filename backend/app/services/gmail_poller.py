@@ -13,14 +13,17 @@ import email.utils
 import imaplib
 import logging
 import re
-from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import local_date, today
+from app.core.money import parse_amount
 from app.models.account import Account
 from app.models.ledger import Transaction
 from app.services.settings import get_setting
+from app.services.user_time import get_base_currency, user_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +36,15 @@ VALIANT_PATTERN = re.compile(
 )
 
 
-def _parse_chf(s: str) -> float:
+def _parse_chf(s: str) -> Decimal:
     """Parse Swiss number format: 6'170.84 -> 6170.84"""
-    return float(s.replace("'", ""))
+    return parse_amount(s)
 
 
 def parse_valiant_email(body: str) -> dict | None:
     """Parse a Valiant notification email body.
 
-    Returns: {"type": "debit"|"credit", "amount": float, "account": str, "balance": float}
+    Returns: {"type": "debit"|"credit", "amount": Decimal, "account": str, "balance": Decimal}
     """
     match = VALIANT_PATTERN.search(body)
     if not match:
@@ -124,7 +127,7 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
       - gmail_app_password: 16-char app password
       - gmail_last_uid: last processed email UID (for incremental polling)
 
-    Returns: {"new_transactions": int, "balance": float | None, "errors": list}
+    Returns: {"new_transactions": int, "balance": Decimal | None, "errors": list}
     """
     gmail_addr = await get_setting(db, user_id, "gmail_address")
     gmail_pass = await get_setting(db, user_id, "gmail_app_password")
@@ -152,7 +155,12 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
     result = await db.execute(select(Account).where(and_(Account.user_id == user_id, Account.kind == "bank")))
     account = result.scalar_one_or_none()
     if not account:
-        account = Account(user_id=user_id, name="Valiant Bank", kind="bank", currency="CHF")
+        account = Account(
+            user_id=user_id,
+            name="Valiant Bank",
+            kind="bank",
+            currency=await get_base_currency(db, user_id),
+        )
         db.add(account)
         await db.flush()
 
@@ -160,6 +168,7 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
     new_count = 0
     latest_balance = None
     max_uid = int(last_uid)
+    tz = await user_timezone(db, user_id)
 
     try:
         # Connect to Gmail IMAP
@@ -211,9 +220,9 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
             date_str = msg.get("Date", "")
             try:
                 email_date = email.utils.parsedate_to_datetime(date_str)
-                txn_date = email_date.date()
+                txn_date = local_date(email_date, tz)
             except Exception:
-                txn_date = date.today()
+                txn_date = today(tz)
 
             # Get body
             body = ""
@@ -268,8 +277,11 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
                 source="valiant_mail",
                 merchant="Pending",
                 amount=amount,
-                currency="CHF",
-                notes=f"Email notification | {parsed['type']} CHF {parsed['amount']} | Balance: CHF {parsed['balance']}",
+                currency=account.currency,
+                notes=(
+                    f"Email notification | {parsed['type']} {account.currency} {parsed['amount']} "
+                    f"| Balance: {account.currency} {parsed['balance']}"
+                ),
             )
             db.add(txn)
             new_count += 1

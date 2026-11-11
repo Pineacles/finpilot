@@ -12,6 +12,7 @@ These replace the old behavior where:
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
@@ -389,7 +390,7 @@ async def test_compute_total_wealth_sums_positions_cash_and_bank_balance(db, use
         db, user_id, brokerage.id, symbol="AAPL", quantity=10, avg_cost=90.0, last_price=100.0
     )
     await _make_position(
-        db, user_id, brokerage.id, symbol="CASH", quantity=250.0, avg_cost=1.0, last_price=None
+        db, user_id, brokerage.id, symbol="CASH", quantity=Decimal("250.0"), avg_cost=1.0, last_price=None
     )
 
     bank = Account(user_id=user_id, name="Bank", kind="bank", currency="CHF")
@@ -402,7 +403,7 @@ async def test_compute_total_wealth_sums_positions_cash_and_bank_balance(db, use
                 account_id=bank.id,
                 date=_date(2026, 1, 5),
                 merchant="Employer",
-                amount=3000.0,
+                amount=Decimal("3000.0"),
                 currency="CHF",
             ),
             Transaction(
@@ -410,7 +411,7 @@ async def test_compute_total_wealth_sums_positions_cash_and_bank_balance(db, use
                 account_id=bank.id,
                 date=_date(2026, 1, 10),
                 merchant="Rent",
-                amount=-1200.0,
+                amount=Decimal("-1200.0"),
                 currency="CHF",
             ),
         ]
@@ -450,7 +451,7 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
                 account_id=acct.id,
                 symbol="CASH",
                 type="deposit",
-                quantity=1000.0,
+                quantity=Decimal("1000.0"),
                 price=1,
                 fees=0,
                 currency="CHF",
@@ -462,8 +463,8 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
                 symbol="SHEL.L",
                 type="buy",
                 quantity=2,
-                price=3322.5,
-                fees=343.0,
+                price=Decimal("3322.5"),
+                fees=Decimal("343.0"),
                 currency="GBp",
                 executed_at=datetime(2026, 4, 16, tzinfo=UTC),
             ),
@@ -487,7 +488,7 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
     last = timeline[-1]
     # Cost: (2 * 3322.5 + 343) GBp = 69.88 GBP = 76.87 CHF. Cash after buy:
     # 1000 - 76.87 = 923.13; holding value: 66.45 GBP = 73.10 CHF.
-    assert last["value"] == pytest.approx(1000 - 76.87 + 73.10, abs=0.5)
+    assert abs(last["value"] - Decimal("996.23")) < Decimal("0.5")
     # The old bug made the value collapse to about -6300; guard the sign too.
     assert last["value"] > 900
 
@@ -515,18 +516,18 @@ async def test_execute_trade_normalizes_subunit_price_to_major_units(db, user_id
             symbol="SHEL.L",
             type="buy",
             quantity=2,
-            price=3322.5,
-            fees=343.0,
+            price=Decimal("3322.5"),
+            fees=Decimal("343.0"),
             currency="GBp",
             deduct_from_cash=False,
         )
 
     assert result["currency"] == "GBP"
-    assert result["price"] == pytest.approx(33.225)
+    assert result["price"] == Decimal("33.225")
 
     stored = (
         await db.execute(select(StockTransaction).where(StockTransaction.symbol == "SHEL.L"))
     ).scalar_one()
-    assert stored.price == pytest.approx(33.225)
-    assert stored.fees == pytest.approx(3.43)
+    assert stored.price == Decimal("33.225")
+    assert stored.fees == Decimal("3.43")
     assert stored.currency == "GBP"

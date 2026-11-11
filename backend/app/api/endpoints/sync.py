@@ -1,10 +1,9 @@
-from datetime import UTC, datetime
-
 from fastapi import APIRouter, Depends
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
+from app.core.clock import utcnow
 from app.core.database import get_db
 from app.models.jobs import JobRun
 from app.models.user import User
@@ -27,7 +26,7 @@ async def trigger_gmail_poll(
 
     result = await poll_gmail(db, user.id)
 
-    now = datetime.now(UTC)
+    now = utcnow()
     db.add(
         JobRun(
             user_id=user.id,

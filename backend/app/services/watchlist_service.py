@@ -5,11 +5,10 @@ API-key agent router (agent_portfolio_router.py) so both surfaces stay in
 sync. Just live price + day change; nothing predictive.
 """
 
-from datetime import UTC, datetime
-
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import utcnow
 from app.models.watchlist import WatchlistItem
 from app.services.prices import get_quote
 
@@ -71,7 +70,7 @@ async def add_watchlist_item(db: AsyncSession, user_id: str, symbol: str) -> dic
     if not quote:
         raise WatchlistInvalidSymbolError(ticker)
 
-    item = WatchlistItem(user_id=user_id, symbol=ticker, added_at=datetime.now(UTC))
+    item = WatchlistItem(user_id=user_id, symbol=ticker, added_at=utcnow())
     db.add(item)
     await db.commit()
     await db.refresh(item)

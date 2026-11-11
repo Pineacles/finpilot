@@ -4,12 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import current_session
+from app.core import clock
 from app.core.database import get_db
 from app.core.tokens import is_uuid
 from app.models.enums import ActorKind
 from app.schemas.auth import AgentKeyCreate, AgentKeyCreated, AgentKeyOut
 from app.services.actor import Actor
-from app.services.auth import agent_keys, sessions
+from app.services.auth import agent_keys
 from app.services.auth.sessions import SessionContext
 
 router = APIRouter(prefix="/api/agent-keys", tags=["agent-keys"])
@@ -38,7 +39,7 @@ async def create_agent_key(
         scope=body.scope,
         ingest_source=body.ingest_source,
         expires_days=body.expires_days,
-        now=sessions.utcnow(),
+        now=clock.utcnow(),
     )
     await db.commit()
     return AgentKeyCreated(**AgentKeyOut.model_validate(row).model_dump(), key=key)
@@ -48,7 +49,7 @@ async def create_agent_key(
 async def revoke_agent_key(
     key_id: str, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
 ) -> Response:
-    if not is_uuid(key_id) or not await agent_keys.revoke_key(db, _actor(ctx), key_id, sessions.utcnow()):
+    if not is_uuid(key_id) or not await agent_keys.revoke_key(db, _actor(ctx), key_id, clock.utcnow()):
         raise HTTPException(status_code=404, detail="Agent key not found")
     await db.commit()
     return Response(status_code=204)

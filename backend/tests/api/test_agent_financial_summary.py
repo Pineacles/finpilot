@@ -9,9 +9,10 @@ in tests/api/test_agent_scoping.py.
 
 from __future__ import annotations
 
-from datetime import date
+from decimal import Decimal
 
 from app.api.endpoints.agent_finance_router import financial_summary
+from app.core.clock import today as clock_today
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.ledger import Transaction
@@ -43,8 +44,8 @@ async def test_transfer_excluded_from_income_expenses_and_txn_count(db, user_id)
     groceries_cat = await _make_category(db, user_id, "Groceries")
     await db.commit()
 
-    today = date.today()
-    month_start = today.replace(day=1)
+    today_ = clock_today()
+    month_start = today_.replace(day=1)
 
     db.add_all(
         [
@@ -54,7 +55,7 @@ async def test_transfer_excluded_from_income_expenses_and_txn_count(db, user_id)
                 account_id=acct.id,
                 date=month_start,
                 merchant="Viseca Bill Payment",
-                amount=-500.0,
+                amount=Decimal("-500.0"),
                 currency="CHF",
                 category_id=transfer_cat.id,
             ),
@@ -65,7 +66,7 @@ async def test_transfer_excluded_from_income_expenses_and_txn_count(db, user_id)
                 account_id=acct.id,
                 date=month_start,
                 merchant="Anna Suter",
-                amount=50.0,
+                amount=Decimal("50.0"),
                 currency="CHF",
                 category_id=transfer_cat.id,
             ),
@@ -75,7 +76,7 @@ async def test_transfer_excluded_from_income_expenses_and_txn_count(db, user_id)
                 account_id=acct.id,
                 date=month_start,
                 merchant="Migros",
-                amount=-50.0,
+                amount=Decimal("-50.0"),
                 currency="CHF",
                 category_id=groceries_cat.id,
             ),
@@ -84,7 +85,7 @@ async def test_transfer_excluded_from_income_expenses_and_txn_count(db, user_id)
                 account_id=acct.id,
                 date=month_start,
                 merchant="Employer",
-                amount=6000.0,
+                amount=Decimal("6000.0"),
                 currency="CHF",
             ),
         ]
@@ -107,13 +108,13 @@ async def test_transfer_excluded_from_budget_spent_all_categories(db, user_id):
     transfer_cat = await _make_category(db, user_id, "Transfer")
     await db.commit()
 
-    today = date.today()
-    month_start = today.replace(day=1)
+    today_ = clock_today()
+    month_start = today_.replace(day=1)
 
     budget = Budget(
         user_id=user_id,
         name="Overall",
-        amount=1000.0,
+        amount=Decimal("1000.0"),
         period="monthly",
         start_date=month_start,
         category_id=None,
@@ -125,7 +126,7 @@ async def test_transfer_excluded_from_budget_spent_all_categories(db, user_id):
             account_id=acct.id,
             date=month_start,
             merchant="Viseca Bill Payment",
-            amount=-500.0,
+            amount=Decimal("-500.0"),
             currency="CHF",
             category_id=transfer_cat.id,
         )
@@ -136,7 +137,7 @@ async def test_transfer_excluded_from_budget_spent_all_categories(db, user_id):
             account_id=acct.id,
             date=month_start,
             merchant="Coop",
-            amount=-30.0,
+            amount=Decimal("-30.0"),
             currency="CHF",
         )
     )
@@ -155,8 +156,8 @@ async def test_account_balance_still_includes_transfers(db, user_id):
     transfer_cat = await _make_category(db, user_id, "Transfer")
     await db.commit()
 
-    today = date.today()
-    month_start = today.replace(day=1)
+    today_ = clock_today()
+    month_start = today_.replace(day=1)
 
     db.add(
         Transaction(
@@ -164,7 +165,7 @@ async def test_account_balance_still_includes_transfers(db, user_id):
             account_id=acct.id,
             date=month_start,
             merchant="Viseca Bill Payment",
-            amount=-500.0,
+            amount=Decimal("-500.0"),
             currency="CHF",
             category_id=transfer_cat.id,
         )

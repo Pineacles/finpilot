@@ -7,9 +7,12 @@ import logging
 import re
 import time
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import httpx
 
+from app.core.clock import utcnow
+from app.core.money import quantize_to, to_decimal
 from app.services.currency import normalize_currency, normalize_price
 
 logger = logging.getLogger(__name__)
@@ -60,8 +63,8 @@ async def get_quote(ticker: str, cache_ttl: int | None = None) -> dict | None:
             meta = result["meta"]
 
             raw_ccy = meta["currency"]
-            raw_price = meta["regularMarketPrice"]
-            raw_prev = meta.get("chartPreviousClose", meta.get("previousClose", 0))
+            raw_price = to_decimal(meta["regularMarketPrice"])
+            raw_prev = to_decimal(meta.get("chartPreviousClose", meta.get("previousClose", 0)))
 
             # Normalize subunit currencies (e.g. GBp pence -> GBP, divide price by 100)
             price, currency = normalize_price(raw_price, raw_ccy)
@@ -75,13 +78,20 @@ async def get_quote(ticker: str, cache_ttl: int | None = None) -> dict | None:
                 "ticker": ticker,
                 "price": price,
                 "prev_close": prev_close,
+                # Major-unit currency; the code exactly as the exchange quoted it
+                # (e.g. "GBp") and the matching raw price are kept alongside.
                 "currency": currency,
+                "quoted_currency": raw_ccy,
+                "quoted_price": raw_price,
+                "as_of": utcnow(),
                 "name": meta.get("shortName", ticker),
                 "exchange": meta.get("exchangeName", ""),
                 "market_state": meta.get("marketState", ""),
             }
             data["change"] = data["price"] - data["prev_close"]
-            data["change_pct"] = (data["change"] / data["prev_close"] * 100) if data["prev_close"] else 0
+            data["change_pct"] = (
+                (data["change"] / data["prev_close"] * 100) if data["prev_close"] else Decimal(0)
+            )
             # Fresh, successful fetch this request, not a stale fallback.
             data["quote_fetch_failed"] = False
 
@@ -113,7 +123,7 @@ _fx_cache: dict[str, dict] = {}
 FX_CACHE_TTL = 300  # 5 minutes
 
 
-async def get_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
+async def get_fx_rate(from_ccy: str, to_ccy: str) -> Decimal | None:
     """Get exchange rate. Returns multiplier to convert from_ccy to to_ccy,
     or None if it could not be determined this request.
 
@@ -132,7 +142,7 @@ async def get_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
     to_ccy, _ = normalize_currency(to_ccy)
 
     if from_ccy == to_ccy:
-        return 1.0
+        return Decimal(1)
 
     pair = f"{from_ccy}{to_ccy}=X"
     now = time.time()
@@ -148,7 +158,7 @@ async def get_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
                 headers=_HEADERS,
             )
             if resp.status_code == 200:
-                rate = resp.json()["chart"]["result"][0]["meta"]["regularMarketPrice"]
+                rate = to_decimal(resp.json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
                 _fx_cache[pair] = {"rate": rate, "fetched_at": now}
                 return rate
             logger.warning(f"FX rate fetch failed for {pair}: HTTP {resp.status_code}")
@@ -161,7 +171,7 @@ async def get_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
     now = time.time()
     cached_rev = _fx_cache.get(reverse_pair)
     if cached_rev and now - cached_rev["fetched_at"] < FX_CACHE_TTL and cached_rev["rate"]:
-        return 1.0 / cached_rev["rate"]
+        return Decimal(1) / cached_rev["rate"]
 
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -171,16 +181,16 @@ async def get_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
                 headers=_HEADERS,
             )
             if resp.status_code == 200:
-                rate = resp.json()["chart"]["result"][0]["meta"]["regularMarketPrice"]
+                rate = to_decimal(resp.json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
                 _fx_cache[reverse_pair] = {"rate": rate, "fetched_at": now}
-                return 1.0 / rate if rate else None
+                return Decimal(1) / rate if rate else None
     except Exception as e:
         logger.warning(f"FX rate fetch failed for {reverse_pair}: {e}")
 
     return None
 
 
-def get_cached_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
+def get_cached_fx_rate(from_ccy: str, to_ccy: str) -> Decimal | None:
     """Best-effort *stale* FX rate lookup, ignoring TTL: a fallback for when
     get_fx_rate() returns None. Returns None if this pair (or its reverse)
     has never been successfully fetched in this process's lifetime.
@@ -191,7 +201,7 @@ def get_cached_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
     from_ccy, _ = normalize_currency(from_ccy)
     to_ccy, _ = normalize_currency(to_ccy)
     if from_ccy == to_ccy:
-        return 1.0
+        return Decimal(1)
 
     cached = _fx_cache.get(f"{from_ccy}{to_ccy}=X")
     if cached:
@@ -199,7 +209,7 @@ def get_cached_fx_rate(from_ccy: str, to_ccy: str) -> float | None:
 
     cached_rev = _fx_cache.get(f"{to_ccy}{from_ccy}=X")
     if cached_rev and cached_rev["rate"]:
-        return 1.0 / cached_rev["rate"]
+        return Decimal(1) / cached_rev["rate"]
 
     return None
 
@@ -242,7 +252,7 @@ async def get_history(ticker: str, range: str = "1y", interval: str = "1d") -> l
                     history.append(
                         {
                             "date": datetime.fromtimestamp(ts, tz=UTC).strftime(fmt),
-                            "close": round(closes[i] / divisor, 4),
+                            "close": quantize_to(to_decimal(closes[i]) / divisor, "0.0001"),
                         }
                     )
             return history

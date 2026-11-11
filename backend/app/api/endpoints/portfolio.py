@@ -6,6 +6,7 @@ calls the service, and shapes HTTP responses/errors.
 """
 
 import secrets
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
+from app.core.money import ZERO, MoneyIn, PriceIn, QtyIn, quantize_to
 from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.portfolio import (
@@ -36,6 +38,7 @@ from app.services.portfolio_service import (
     suggest_ticker_suffix,
 )
 from app.services.prices import get_history
+from app.services.user_time import get_base_currency
 
 router = APIRouter(prefix="/api/dashboard/portfolio", tags=["portfolio"])
 
@@ -46,18 +49,18 @@ router = APIRouter(prefix="/api/dashboard/portfolio", tags=["portfolio"])
 class TradeRequest(BaseModel):
     symbol: str
     type: str = "buy"  # buy | sell | deposit | withdraw
-    quantity: float
-    price: float = 0  # price per share (0 for cash deposit/withdraw)
+    quantity: QtyIn
+    price: PriceIn = ZERO  # price per share (0 for cash deposit/withdraw)
     currency: str = "USD"
     date: str | None = None  # ISO date, defaults to today
-    fees: float = 0
+    fees: MoneyIn = ZERO
     deduct_from_cash: bool = True  # Automatically adjust cash balance
     confirm_currency: bool = False  # true = "yes, use the quote's currency" after a 422 currency_mismatch
 
 
 class UpdatePosition(BaseModel):
-    quantity: float | None = None
-    avg_cost_price: float | None = None
+    quantity: QtyIn | None = None
+    avg_cost_price: PriceIn | None = None
 
 
 # ── Portfolio overview with live prices ──────────────────────────
@@ -111,7 +114,10 @@ async def execute_trade(
         if e.needed is not None:
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient cash: {e.available:.2f} CHF, need {e.needed:.2f} CHF. Deposit cash first or disable deduct_from_cash.",
+                detail=(
+                    f"Insufficient cash: {e.available:.2f} {e.currency}, need {e.needed:.2f} {e.currency}. "
+                    "Deposit cash first or disable deduct_from_cash."
+                ),
             )
         raise HTTPException(status_code=400, detail=f"Insufficient cash: {e.available:.2f}")
     except InsufficientSharesError as e:
@@ -153,7 +159,9 @@ async def get_trades(
     db: AsyncSession = Depends(get_db),
 ):
     trades = await portfolio_service.list_stock_transactions(db, user.id, symbol=symbol, limit=limit)
-    fx = await portfolio_service.get_fx_rates_for_trades(trades, base="CHF")
+    base = await get_base_currency(db, user.id)
+    fx = await portfolio_service.get_fx_rates_for_trades(trades, base)
+    one = Decimal(1)
 
     return [
         {
@@ -166,8 +174,8 @@ async def get_trades(
             "currency": t.currency,
             "date": t.executed_at.isoformat(),
             "total": t.quantity * t.price,
-            "total_chf": round((t.quantity * t.price) * fx.get(t.currency, 1.0), 2),
-            "fees_chf": round(t.fees * fx.get(t.currency, 1.0), 2),
+            "total_chf": quantize_to((t.quantity * t.price) * fx.get(t.currency, one), "0.01"),
+            "fees_chf": quantize_to(t.fees * fx.get(t.currency, one), "0.01"),
         }
         for t in trades
     ]

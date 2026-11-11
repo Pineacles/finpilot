@@ -1,7 +1,8 @@
 """Agent sub-router: API key auth for AI assistant integration."""
 
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -10,7 +11,9 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_user_by_api_key
+from app.core.clock import month_bounds, utcnow
 from app.core.database import get_db
+from app.core.money import ZERO, MoneyIn, PriceIn, QtyIn, quantize_to, to_decimal
 from app.core.uploads import read_upload
 from app.models.account import Account
 from app.models.categorization import Category
@@ -31,6 +34,7 @@ from app.services.portfolio_service import (
     TradeNotFoundError,
     suggest_ticker_suffix,
 )
+from app.services.user_time import user_today
 from app.services.watchlist_service import (
     WatchlistDuplicateError,
     WatchlistInvalidSymbolError,
@@ -57,7 +61,7 @@ async def agent_portfolio(
     db: AsyncSession = Depends(get_db),
 ):
     """Full portfolio view, same computation as the dashboard's
-    GET /api/dashboard/portfolio: live prices, CHF conversion, per-position
+    GET /api/dashboard/portfolio: live prices, base-currency conversion, per-position
     asset_type (equity/etf/index/crypto/bond/commodity/cash), staleness
     flags, and a `warnings` list for any failed price/FX lookups (never
     silent; see PortfolioResponse.warnings).
@@ -71,11 +75,11 @@ async def agent_portfolio(
 class AgentTradeRequest(BaseModel):
     symbol: str
     type: str  # buy | sell | deposit | withdraw
-    quantity: float
-    price: float = 0
+    quantity: QtyIn
+    price: PriceIn = ZERO
     currency: str = "USD"
     date: str | None = None
-    fees: float = 0
+    fees: MoneyIn = ZERO
     deduct_from_cash: bool = True
     confirm_currency: bool = False  # true = "yes, use the quote's currency" after a 422 currency_mismatch
 
@@ -137,7 +141,10 @@ async def agent_trade(
         if e.needed is not None:
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient cash: {e.available:.2f} CHF, need {e.needed:.2f} CHF. Deposit cash first or disable deduct_from_cash.",
+                detail=(
+                    f"Insufficient cash: {e.available:.2f} {e.currency}, need {e.needed:.2f} {e.currency}. "
+                    "Deposit cash first or disable deduct_from_cash."
+                ),
             )
         raise HTTPException(status_code=400, detail=f"Insufficient cash: {e.available:.2f}")
     except InsufficientSharesError as e:
@@ -171,9 +178,9 @@ async def agent_trades(
 class AgentTradeUpdate(BaseModel):
     symbol: str | None = None
     type: Literal["buy", "sell", "dividend", "fee", "deposit", "withdraw", "withdrawal"] | None = None
-    quantity: float | None = None
-    price: float | None = None
-    fees: float | None = None
+    quantity: QtyIn | None = None
+    price: PriceIn | None = None
+    fees: MoneyIn | None = None
     currency: str | None = None
     date: str | None = None
 
@@ -251,7 +258,7 @@ async def agent_import_file(
     )
     account = result.scalar_one_or_none()
     if not account:
-        account = Account(user_id=user.id, name=acct_name, kind=acct_kind, currency="CHF")
+        account = Account(user_id=user.id, name=acct_name, kind=acct_kind, currency=user.base_currency)
         db.add(account)
         await db.flush()
 
@@ -377,9 +384,9 @@ async def agent_poll_gmail(
 class GoalCreate(BaseModel):
     name: str
     type: str  # monthly_limit | monthly_target | savings_goal
-    amount: float
+    amount: MoneyIn
     category: str | None = None  # category name for monthly_limit/target
-    currency: str = "CHF"
+    currency: str | None = None  # defaults to the user's base currency
     target_date: str | None = None  # ISO date for savings_goal
 
 
@@ -418,7 +425,7 @@ async def create_goal(
             amount=body.amount,
             period="monthly",
             category_id=category_id,
-            start_date=date.today().replace(day=1),
+            start_date=(await user_today(db, user.id)).replace(day=1),
         )
         db.add(budget)
         await db.commit()
@@ -432,7 +439,7 @@ async def create_goal(
             target_amount=body.amount,
             current_amount=0,
             target_date=target_dt,
-            currency=body.currency,
+            currency=body.currency or user.base_currency,
         )
         db.add(goal)
         await db.commit()
@@ -460,7 +467,7 @@ async def list_goals(
                 "type": "monthly_limit",  # All budgets treated as limits
                 "amount": b.amount,
                 "category": cat.name if cat else None,
-                "currency": "CHF",
+                "currency": user.base_currency,
                 "target_date": None,
             }
         )
@@ -517,15 +524,11 @@ async def goals_progress(
     db: AsyncSession = Depends(get_db),
 ):
     """Current month progress for all goals."""
-    today = date.today()
-    month_start = today.replace(day=1)
-    days_in_month = (
-        (month_start.replace(month=month_start.month % 12 + 1, day=1) - timedelta(days=1)).day
-        if month_start.month < 12
-        else 31
-    )
+    today = await user_today(db, user.id)
+    month_start, month_end = month_bounds(today.year, today.month)
+    days_in_month = month_end.day
     days_elapsed = (today - month_start).days + 1
-    pct_month_elapsed = days_elapsed / days_in_month * 100
+    pct_month_elapsed = Decimal(days_elapsed) / days_in_month * 100
 
     progress = []
 
@@ -548,9 +551,9 @@ async def goals_progress(
         spent_result = await db.execute(
             select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(and_(*conditions))
         )
-        actual = float(spent_result.scalar())
-        remaining = max(b.amount - actual, 0)
-        pct_used = (actual / b.amount * 100) if b.amount else 0
+        actual = to_decimal(spent_result.scalar())
+        remaining = max(b.amount - actual, ZERO)
+        pct_used = (actual / b.amount * 100) if b.amount else ZERO
 
         # Status logic
         if actual > b.amount:
@@ -568,7 +571,7 @@ async def goals_progress(
                 "target": b.amount,
                 "actual": actual,
                 "remaining": remaining,
-                "pct_used": round(pct_used, 1),
+                "pct_used": quantize_to(pct_used, "0.1"),
                 "status": status,
                 "category": cat.name if cat else None,
             }
@@ -582,8 +585,8 @@ async def goals_progress(
     total_wealth = await portfolio_service.compute_total_wealth(db, user.id)
 
     for g in sg_result.scalars().all():
-        pct_used = (total_wealth / g.target_amount * 100) if g.target_amount else 0
-        remaining = max(g.target_amount - total_wealth, 0)
+        pct_used = (total_wealth / g.target_amount * 100) if g.target_amount else ZERO
+        remaining = max(g.target_amount - total_wealth, ZERO)
 
         if total_wealth >= g.target_amount:
             status = "achieved"
@@ -600,7 +603,7 @@ async def goals_progress(
                 "target": g.target_amount,
                 "actual": total_wealth,
                 "remaining": remaining,
-                "pct_used": round(pct_used, 1),
+                "pct_used": quantize_to(pct_used, "0.1"),
                 "status": status,
                 "target_date": g.target_date.isoformat() if g.target_date else None,
             }
@@ -616,8 +619,8 @@ class MilestoneCreate(BaseModel):
     name: str
     description: str | None = None
     target_date: str | None = None  # ISO date
-    target_net_worth: float | None = None
-    target_savings: float | None = None
+    target_net_worth: MoneyIn | None = None
+    target_savings: MoneyIn | None = None
 
 
 @router.post("/milestones")
@@ -692,7 +695,7 @@ async def update_milestone(
     if achieved is not None:
         m.achieved = achieved
         if achieved and not m.achieved_at:
-            m.achieved_at = datetime.now(UTC)
+            m.achieved_at = utcnow()
         elif not achieved:
             m.achieved_at = None
     if description is not None:
@@ -823,11 +826,11 @@ async def resync_currencies(
             unchanged.append(pos.symbol)
 
         # Flag possible ticker mismatch: price ratio out of expected range
-        yf_price = quote["price"]
+        yf_price = to_decimal(quote["price"])
         db_cost = pos.avg_cost_price
         if db_cost and db_cost > 0 and yf_price and yf_price > 0:
             ratio = yf_price / db_cost
-            if ratio > 5.0:
+            if ratio > 5:
                 flagged.append(
                     {
                         "symbol": pos.symbol,
@@ -838,7 +841,7 @@ async def resync_currencies(
                         ),
                     }
                 )
-            elif ratio < 0.2:
+            elif ratio < Decimal("0.2"):
                 flagged.append(
                     {
                         "symbol": pos.symbol,
