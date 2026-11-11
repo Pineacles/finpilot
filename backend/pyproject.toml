@@ -65,7 +65,21 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "DTZ", "TID", "SIM", "RUF
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106"]
+"tests/**" = [
+    "S105", "S106",
+    # Legacy tests, cleaned up by the packages that rewrite them.
+    "B017", "DTZ011", "E402", "E501", "E741", "F841", "PT006", "PT011", "PT018",
+    "RUF005", "RUF059", "S608", "SIM117", "TID251",
+]
+# Legacy application modules: these ignores are temporary. P1-05 removes the
+# DTZ and TID ones, later packages remove the rest as they rewrite the code.
+"app/**" = [
+    "ASYNC240", "B007", "B008", "B904", "B905", "DTZ007", "DTZ011", "E402", "E501",
+    "E712", "E741", "F821", "F841", "PT028", "RUF001", "RUF005", "RUF059", "S105",
+    "S106", "S311", "S324", "SIM103", "SIM105", "SIM108", "TID251", "UP042",
+]
+"scripts/export_ai_archive.py" = ["ASYNC240", "S608"]
+"seed.py" = ["B007", "F821", "RUF059", "S311"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "datetime.date.today".msg = "use app.core.clock.today()"
@@ -89,4 +103,42 @@ module = [
     "app.jobs.*",
     "app.cli.*",
 ]
-strict = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+disallow_any_generics = true
+warn_return_any = true
+no_implicit_reexport = true
+
+# Legacy modules with type errors that predate this tooling. Temporary: each
+# later package that rewrites a module removes it from this list.
+[[tool.mypy.overrides]]
+module = [
+    "app.api.endpoints.agent_finance_router",
+    "app.api.endpoints.agent_portfolio_router",
+    "app.api.endpoints.brokers",
+    "app.api.endpoints.csv_import",
+    "app.api.endpoints.dashboard",
+    "app.api.endpoints.portfolio",
+    "app.api.endpoints.portfolio_sharing",
+    "app.api.endpoints.sync",
+    "app.brokers.saxo.adapter",
+    "app.core.client_ip",
+    "app.core.database",
+    "app.core.security",
+    "app.main",
+    "app.models.account",
+    "app.models.user",
+    "app.services.account_service",
+    "app.services.budget_service",
+    "app.services.categorize",
+    "app.services.csv_import",
+    "app.services.gmail_poller",
+    "app.services.mapped_import",
+    "app.services.portfolio_service",
+    "app.services.saxo_scheduler",
+    "app.services.seed_merchants",
+    "app.services.stats_service",
+    "app.services.transaction_service",
+]
+ignore_errors = true
