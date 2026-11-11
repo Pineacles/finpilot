@@ -34,6 +34,7 @@ import logging
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.money import ZERO, quantize_to
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.ledger import Transaction
@@ -52,10 +53,6 @@ DEFAULT_SETTLEMENT_PATTERNS: list[str] = [
 ]
 
 STATEMENT_PAYMENT_MERCHANT = "Statement payment"
-
-# Below this magnitude (CHF) a computed balance is treated as "already 0":
-# guards against float noise from repeated add/subtract.
-ZERO_EPSILON = 0.005
 
 
 def _effective_patterns(account: Account) -> list[str]:
@@ -117,9 +114,9 @@ async def detect_and_settle(
 
         balance = await compute_account_balance(db, user_id, matched_card)
 
-        if abs(balance) < ZERO_EPSILON:
+        if balance == 0:
             logger.info(
-                "Settlement match on card %s (txn %s) but balance already ~0 (%.2f), skipping reset",
+                "Settlement match on card %s (txn %s) but balance already 0 (%s), skipping reset",
                 matched_card.name,
                 txn.id,
                 balance,
@@ -128,7 +125,7 @@ async def detect_and_settle(
                 {
                     "card_account_id": matched_card.id,
                     "card_account_name": matched_card.name,
-                    "settled_amount": 0.0,
+                    "settled_amount": ZERO,
                     "settlement_date": txn.date.isoformat(),
                     "skipped": True,
                 }
@@ -140,7 +137,7 @@ async def detect_and_settle(
             account_id=matched_card.id,
             date=txn.date,
             merchant=STATEMENT_PAYMENT_MERCHANT,
-            amount=-balance,
+            amount=quantize_to(-balance, "0.01"),
             currency=matched_card.currency,
             category_id=transfer_cat.id if transfer_cat else None,
             notes=f"Auto-settlement from bank payment on {txn.date.isoformat()}",
@@ -148,14 +145,14 @@ async def detect_and_settle(
         db.add(offset_txn)
         await db.flush()
 
-        matched_card.opening_balance = 0.0
+        matched_card.opening_balance = ZERO
         matched_card.opening_balance_date = txn.date
 
         results.append(
             {
                 "card_account_id": matched_card.id,
                 "card_account_name": matched_card.name,
-                "settled_amount": round(abs(balance), 2),
+                "settled_amount": quantize_to(abs(balance), "0.01"),
                 "settlement_date": txn.date.isoformat(),
                 "skipped": False,
             }

@@ -16,7 +16,10 @@ from __future__ import annotations
 import csv
 import io
 import re
-from datetime import datetime
+from decimal import Decimal, InvalidOperation
+
+from app.core.clock import parse_date
+from app.core.money import default_currency
 
 ENCODINGS = ("utf-8-sig", "utf-8", "iso-8859-1", "cp1252")
 
@@ -76,7 +79,7 @@ def preview_csv(raw: bytes, max_rows: int = PREVIEW_ROWS) -> dict:
 _PAREN_NEGATIVE = re.compile(r"^\((.*)\)$")
 
 
-def parse_swiss_amount(raw: str, decimal_separator: str = ".") -> float:
+def parse_swiss_amount(raw: str, decimal_separator: str = ".") -> Decimal:
     """Parse a Swiss-formatted amount string.
 
     Handles:
@@ -119,7 +122,12 @@ def parse_swiss_amount(raw: str, decimal_separator: str = ".") -> float:
     if not s:
         raise ValueError(f"could not parse amount: {raw!r}")
 
-    value = float(s)
+    try:
+        value = Decimal(s)
+    except InvalidOperation as exc:
+        raise ValueError(f"could not parse amount: {raw!r}") from exc
+    if not value.is_finite():
+        raise ValueError(f"could not parse amount: {raw!r}")
     return -value if negative else value
 
 
@@ -138,7 +146,7 @@ class ColumnMapping:
         date_format: str = "%d.%m.%Y",
         decimal_separator: str = ".",
         invert_amount: bool = False,
-        currency: str = "CHF",
+        currency: str | None = None,
     ):
         self.date_col = date_col
         self.amount_col = amount_col
@@ -148,7 +156,7 @@ class ColumnMapping:
         self.date_format = date_format
         self.decimal_separator = decimal_separator
         self.invert_amount = invert_amount
-        self.currency = currency
+        self.currency = currency or default_currency()
 
         if not amount_col and not (debit_col or credit_col):
             raise ValueError("Provide amount_col, or debit_col/credit_col")
@@ -175,7 +183,7 @@ def parse_mapped_csv(raw: bytes, mapping: ColumnMapping) -> list[dict]:
         if not date_str:
             continue
         try:
-            txn_date = datetime.strptime(date_str, mapping.date_format).date()
+            txn_date = parse_date(date_str, mapping.date_format)
         except ValueError:
             continue
 

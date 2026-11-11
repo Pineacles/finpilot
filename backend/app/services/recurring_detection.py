@@ -15,12 +15,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from statistics import mean
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.money import quantize_to, to_decimal
 from app.models.ledger import Transaction
 from app.models.planning import RecurringExpense
 
@@ -31,15 +33,15 @@ _FREQUENCIES: list[tuple[str, int, int]] = [
     ("yearly", 365, 15),
 ]
 
-AMOUNT_PCT_TOLERANCE = 0.10
-AMOUNT_ABS_TOLERANCE = 2.0
+AMOUNT_PCT_TOLERANCE = Decimal("0.10")
+AMOUNT_ABS_TOLERANCE = Decimal(2)
 MIN_OCCURRENCES = 3
 
 
 @dataclass
 class RecurringSuggestion:
     merchant: str
-    amount: float
+    amount: Decimal
     currency: str
     frequency: str
     next_due_date: date
@@ -53,7 +55,7 @@ def normalize_merchant(name: str) -> str:
     return name.strip().lower()
 
 
-def _amounts_similar(amounts: list[float]) -> bool:
+def _amounts_similar(amounts: list[Decimal]) -> bool:
     if not amounts:
         return False
     avg = mean(amounts)
@@ -93,7 +95,7 @@ def detect_from_transactions(
     """
     groups: dict[str, list[Transaction]] = {}
     for t in transactions:
-        if t.amount >= 0:
+        if to_decimal(t.amount) >= 0:
             continue  # expenses only
         key = normalize_merchant(t.merchant)
         groups.setdefault(key, []).append(t)
@@ -113,7 +115,7 @@ def detect_from_transactions(
         if not frequency:
             continue
 
-        amounts = [t.amount for t in txns_sorted]
+        amounts = [to_decimal(t.amount) for t in txns_sorted]
         if not _amounts_similar(amounts):
             continue
 
@@ -121,7 +123,7 @@ def detect_from_transactions(
         suggestions.append(
             RecurringSuggestion(
                 merchant=txns_sorted[-1].merchant,
-                amount=round(abs(mean(amounts)), 2),
+                amount=quantize_to(abs(mean(amounts)), "0.01"),
                 currency=txns_sorted[-1].currency,
                 frequency=frequency,
                 next_due_date=_next_due_date(last, frequency),

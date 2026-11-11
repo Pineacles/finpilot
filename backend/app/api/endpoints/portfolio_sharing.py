@@ -1,12 +1,15 @@
 """Public portfolio sharing endpoints: unauthenticated read-only views."""
 
-from datetime import date, timedelta
+from datetime import timedelta
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import today, user_tz
 from app.core.database import get_db
+from app.core.money import quantize_to
 from app.models.portfolio import PortfolioSnapshot, StockPosition, StockTransaction
 from app.models.user import User
 from app.services import portfolio_service
@@ -80,7 +83,8 @@ async def get_public_trades(
     result = await db.execute(query)
     trades = result.scalars().all()
 
-    fx = await portfolio_service.get_fx_rates_for_trades(trades, base="CHF")
+    fx = await portfolio_service.get_fx_rates_for_trades(trades, user.base_currency)
+    one = Decimal(1)
 
     return [
         {
@@ -93,8 +97,8 @@ async def get_public_trades(
             "currency": t.currency,
             "date": t.executed_at.isoformat(),
             "total": t.quantity * t.price,
-            "total_chf": round((t.quantity * t.price) * fx.get(t.currency, 1.0), 2),
-            "fees_chf": round(t.fees * fx.get(t.currency, 1.0), 2),
+            "total_chf": quantize_to((t.quantity * t.price) * fx.get(t.currency, one), "0.01"),
+            "fees_chf": quantize_to(t.fees * fx.get(t.currency, one), "0.01"),
         }
         for t in trades
     ]
@@ -143,7 +147,7 @@ async def get_public_portfolio_history(token: str, days: int = 365, db: AsyncSes
     """Public portfolio value history."""
     user = await _lookup_public_user(db, token)
 
-    since = date.today() - timedelta(days=days)
+    since = today(user_tz(user)) - timedelta(days=days)
     result = await db.execute(
         select(PortfolioSnapshot)
         .where(and_(PortfolioSnapshot.user_id == user.id, PortfolioSnapshot.snapshot_date >= since))

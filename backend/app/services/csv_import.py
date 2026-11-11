@@ -12,11 +12,13 @@ camt.053 XML: ISO 20022 (preferred)
 import csv
 import logging
 import re
-from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import parse_date
+from app.core.money import ZERO, default_currency, parse_amount, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.ledger import Transaction
 from app.services import classifier
@@ -33,6 +35,11 @@ _SOURCE_BY_FORMAT = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+def _decimal(text: str) -> Decimal:
+    """Parse a bank-export amount (`1'234,50`, `12.5`); raises ValueError when unreadable."""
+    return parse_amount(text.replace(",", "."))
 
 
 def parse_valiant_csv(content: str) -> list[dict]:
@@ -64,14 +71,14 @@ def parse_valiant_csv(content: str) -> list[dict]:
 
         try:
             if len(date_str.split(".")[-1]) == 2:
-                txn_date = datetime.strptime(date_str, "%d.%m.%y").date()
+                txn_date = parse_date(date_str, "%d.%m.%y")
             else:
-                txn_date = datetime.strptime(date_str, "%d.%m.%Y").date()
+                txn_date = parse_date(date_str, "%d.%m.%Y")
         except ValueError:
             continue
 
         try:
-            amount = float(amount_str.replace("'", "").replace(",", "."))
+            amount = _decimal(amount_str)
         except ValueError:
             continue
 
@@ -80,7 +87,7 @@ def parse_valiant_csv(content: str) -> list[dict]:
                 "date": txn_date,
                 "description": description,
                 "amount": amount,
-                "currency": "CHF",
+                "currency": default_currency(),
                 "counterparty": "",
             }
         )
@@ -120,7 +127,7 @@ def parse_viseca_csv(content: str) -> list[dict]:
         txn_id = row.get("TransactionId", "").strip()
         date_str = row.get("Date", "").strip()
         amount_str = row.get("Amount", "").strip()
-        currency = row.get("Currency", "CHF").strip()
+        currency = (row.get("Currency") or default_currency()).strip()
         merchant = row.get("MerchantName", "").strip()
         place = row.get("MerchantPlace", "").strip()
         details = row.get("Details", "").strip()
@@ -138,15 +145,15 @@ def parse_viseca_csv(content: str) -> list[dict]:
 
         # Parse date: "18/02/2026 00:12" or "18/02/2026"
         try:
-            txn_date = datetime.strptime(date_str.split(" ")[0], "%d/%m/%Y").date()
+            txn_date = parse_date(date_str.split(" ")[0], "%d/%m/%Y")
         except ValueError:
             try:
-                txn_date = datetime.strptime(date_str.split(" ")[0], "%Y-%m-%d").date()
+                txn_date = parse_date(date_str.split(" ")[0], "%Y-%m-%d")
             except ValueError:
                 continue
 
         try:
-            raw_amount = float(amount_str.replace("'", "").replace(",", "."))
+            raw_amount = _decimal(amount_str)
         except ValueError:
             continue
 
@@ -162,7 +169,7 @@ def parse_viseca_csv(content: str) -> list[dict]:
         orig_amount = None
         if orig_amount_str:
             try:
-                orig_amount = float(orig_amount_str.replace("'", "").replace(",", "."))
+                orig_amount = _decimal(orig_amount_str)
             except ValueError:
                 pass
 
@@ -240,17 +247,17 @@ def parse_postfinance_csv(content: str) -> list[dict]:
 
         # Parse date: DD.MM.YYYY
         try:
-            txn_date = datetime.strptime(date_str, "%d.%m.%Y").date()
+            txn_date = parse_date(date_str, "%d.%m.%Y")
         except ValueError:
             continue
 
         # Amount: credit is positive, debit is negative
-        amount = 0.0
+        amount = ZERO
         try:
             if credit_str:
-                amount = float(credit_str.replace("'", "").replace(",", "."))
+                amount = _decimal(credit_str)
             elif debit_str:
-                amount = float(debit_str.replace("'", "").replace(",", "."))
+                amount = _decimal(debit_str)
                 if amount > 0:
                     amount = -amount  # ensure debit is negative
         except ValueError:
@@ -290,7 +297,7 @@ def parse_postfinance_csv(content: str) -> list[dict]:
                 "description": description,
                 "merchant": merchant,
                 "amount": amount,
-                "currency": "CHF",
+                "currency": default_currency(),
                 "original_amount": None,
                 "original_currency": None,
                 "reference": ref,
@@ -326,11 +333,14 @@ async def import_transactions(
     content: str,
     use_ai: bool = True,
     pre_parsed: list[dict] | None = None,
-    opening_balance: float | None = None,
+    opening_balance: Decimal | None = None,
     source_format: str | None = None,
 ) -> dict:
     """Import transactions from CSV, PDF, or camt.053 with auto-categorization."""
     log: list[dict] = []
+    account_currency = (
+        await db.execute(select(Account.currency).where(Account.id == account_id))
+    ).scalar_one_or_none() or default_currency()
 
     def _log(msg: str, detail: str = ""):
         log.append({"msg": msg, "detail": detail})
@@ -377,14 +387,14 @@ async def import_transactions(
             account_id=account_id,
             date=earliest_date - timedelta(days=1),
             merchant="Opening Balance",
-            amount=opening_balance,
-            currency="CHF",
+            amount=quantize_to(to_decimal(opening_balance), "0.01"),
+            currency=account_currency,
             category_id=transfer_cat.id if transfer_cat else None,
             notes="Opening balance from PostFinance statement",
         )
         db.add(opening_txn)
         await db.flush()
-        _log(f"Added opening balance: CHF {opening_balance:.2f}")
+        _log(f"Added opening balance: {account_currency} {opening_balance:.2f}")
 
     tx_source = _SOURCE_BY_FORMAT.get(fmt, "generic_csv")
 
@@ -409,6 +419,10 @@ async def import_transactions(
     method_counts: dict[str, int] = {}
 
     for raw in raw_transactions:
+        # Column scale first: the object must never hold a value the database would round.
+        raw["amount"] = quantize_to(to_decimal(raw["amount"]), "0.01")
+        if raw.get("original_amount") is not None:
+            raw["original_amount"] = quantize_to(to_decimal(raw["original_amount"]), "0.01")
         desc = raw["description"]
         ref = raw.get("reference", "")
         has_ref = bool(ref) and ref != "NOTPROVIDED"
@@ -522,7 +536,7 @@ async def import_transactions(
                 merchant=merchant_name,
                 source=tx_source,
                 amount=raw["amount"],
-                currency=raw.get("currency", "CHF"),
+                currency=raw.get("currency") or account_currency,
                 original_amount=raw.get("original_amount"),
                 original_currency=raw.get("original_currency"),
                 category_id=cat_id,
@@ -702,12 +716,12 @@ async def import_transactions(
             for r in settlement_results:
                 if r["skipped"]:
                     _log(
-                        f"Settlement match on {r['card_account_name']} but balance already CHF 0.00: no reset needed",
+                        f"Settlement match on {r['card_account_name']} but balance already {account_currency} 0.00: no reset needed",
                         "settlement",
                     )
                 else:
                     _log(
-                        f"Detected {r['card_account_name']} settlement of CHF {r['settled_amount']:.2f} "
+                        f"Detected {r['card_account_name']} settlement of {account_currency} {r['settled_amount']:.2f} "
                         f"→ credit card reset to 0",
                         "settlement",
                     )

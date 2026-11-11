@@ -15,6 +15,9 @@ from datetime import date
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring as _safe_fromstring
 
+from app.core.clock import today
+from app.core.money import default_currency, parse_amount
+
 
 def _find_ns(root: ET.Element) -> str:
     tag = root.tag
@@ -96,7 +99,7 @@ def parse_camt053(content: str, owner_name: str = "") -> list[dict]:
     if not owner_name:
         owner_name = _t(stmt, "Acct/Ownr/Nm", ns)
     owner_lower = owner_name.lower()
-    currency = _t(stmt, "Acct/Ccy", ns) or "CHF"
+    currency = _t(stmt, "Acct/Ccy", ns) or default_currency()
 
     transactions = []
     entries = _fa(stmt, "Ntry", ns)
@@ -106,7 +109,7 @@ def parse_camt053(content: str, owner_name: str = "") -> list[dict]:
         amt_el = _f(ntry, "Amt", ns)
         if amt_el is None or not amt_el.text:
             continue
-        amount = float(amt_el.text)
+        amount = parse_amount(amt_el.text)
         cdt_dbt = _t(ntry, "CdtDbtInd", ns)
         if cdt_dbt == "DBIT":
             amount = -abs(amount)
@@ -117,9 +120,9 @@ def parse_camt053(content: str, owner_name: str = "") -> list[dict]:
         booking_date_str = _t(ntry, "BookgDt/Dt", ns)
         value_date_str = _t(ntry, "ValDt/Dt", ns)
         try:
-            txn_date = date.fromisoformat(booking_date_str) if booking_date_str else date.today()
+            txn_date = date.fromisoformat(booking_date_str) if booking_date_str else today()
         except ValueError:
-            txn_date = date.today()
+            txn_date = today()
 
         # Reference for dedup
         acct_svcr_ref = _t(ntry, "AcctSvcrRef", ns)
@@ -153,7 +156,7 @@ def parse_camt053(content: str, owner_name: str = "") -> list[dict]:
                 # Individual amount if present
                 ind_amt = _f(txd, "Amt", ns)
                 if ind_amt is not None and ind_amt.text:
-                    txn_amount = float(ind_amt.text)
+                    txn_amount = parse_amount(ind_amt.text)
                     if cdt_dbt == "DBIT":
                         txn_amount = -abs(txn_amount)
                     else:

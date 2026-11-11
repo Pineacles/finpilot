@@ -1,6 +1,7 @@
 """Agent sub-router: API key auth for AI assistant integration."""
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_user_by_api_key
 from app.core.database import get_db
+from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.ledger import Transaction
@@ -51,6 +53,7 @@ from app.services.merchant_service import MerchantNotFoundError
 from app.services.recurring_service import RecurringNotFoundError
 from app.services.stats_service import exclude_transfer_category, get_transfer_category_ids
 from app.services.transaction_service import TransactionNotFoundError
+from app.services.user_time import user_today
 
 router = APIRouter(tags=["agent"])
 
@@ -63,7 +66,7 @@ async def financial_summary(
     db: AsyncSession = Depends(get_db),
 ):
     """Monthly financial overview: spending, income, budgets, upcoming bills."""
-    today = date.today()
+    today = await user_today(db, user.id)
     month_start = today.replace(day=1)
 
     # Transfer-categorized rows (Viseca/Cembra settlements etc.) are internal
@@ -89,7 +92,7 @@ async def financial_summary(
         ).where(and_(*conditions))
     )
     row = result.one()
-    income, expenses, txn_count = float(row.income), float(row.expenses), int(row.txn_count)
+    income, expenses, txn_count = to_decimal(row.income), to_decimal(row.expenses), int(row.txn_count)
 
     # Category breakdown
     cat_result = await db.execute(
@@ -107,7 +110,7 @@ async def financial_summary(
         .order_by(func.sum(func.abs(Transaction.amount)).desc())
         .limit(10)
     )
-    categories = [{"name": r.name or "Uncategorized", "total": float(r.total)} for r in cat_result.all()]
+    categories = [{"name": r.name or "Uncategorized", "total": to_decimal(r.total)} for r in cat_result.all()]
 
     # Budget status. A budget with category_id=None means "all spending":
     # keep that semantic but still drop Transfer rows from it.
@@ -126,13 +129,13 @@ async def financial_summary(
         spent_result = await db.execute(
             select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(and_(*spent_conditions))
         )
-        spent = float(spent_result.scalar())
+        spent = to_decimal(spent_result.scalar())
         budgets.append(
             {
                 "name": b.name,
                 "limit": b.amount,
                 "spent": spent,
-                "pct": (spent / b.amount * 100) if b.amount else 0,
+                "pct": quantize_to(spent / b.amount * 100, "0.01") if b.amount else ZERO,
             }
         )
 
@@ -163,7 +166,7 @@ async def financial_summary(
                 )
             )
         )
-        balance = float(bal_result.scalar())
+        balance = to_decimal(bal_result.scalar())
         account_balances.append(
             {"name": acct.name, "type": account_service.api_account_type(acct.kind), "balance": balance}
         )
@@ -195,19 +198,19 @@ async def portfolio_summary(
 
     stored = await portfolio_service.load_quotes(db, {p.symbol for p in stock_positions})
 
-    def last_price(p: StockPosition) -> float | None:
-        return stored[p.symbol].price if p.symbol in stored else None
+    def last_price(p: StockPosition) -> Decimal | None:
+        return portfolio_service.last_price_major(stored.get(p.symbol))
 
-    total_value = sum((last_price(p) or p.avg_cost_price) * p.quantity for p in stock_positions)
-    total_cost = sum(p.avg_cost_price * p.quantity for p in stock_positions)
+    total_value = sum(((last_price(p) or p.avg_cost_price) * p.quantity for p in stock_positions), ZERO)
+    total_cost = sum((p.avg_cost_price * p.quantity for p in stock_positions), ZERO)
     total_pnl = total_value - total_cost
 
     return {
         "total_value": total_value,
         "total_cost": total_cost,
         "total_pnl": total_pnl,
-        "total_pnl_pct": (total_pnl / total_cost * 100) if total_cost else 0,
-        "cash_balance": cash_pos.quantity if cash_pos else 0,
+        "total_pnl_pct": quantize_to(total_pnl / total_cost * 100, "0.01") if total_cost else ZERO,
+        "cash_balance": cash_pos.quantity if cash_pos else ZERO,
         "positions_count": len(stock_positions),
         "positions": [
             {
@@ -216,7 +219,9 @@ async def portfolio_summary(
                 "quantity": p.quantity,
                 "avg_cost": p.avg_cost_price,
                 "last_price": last_price(p),
-                "pnl": ((last_price(p) - p.avg_cost_price) * p.quantity) if last_price(p) is not None else 0,
+                "pnl": ((last_price(p) - p.avg_cost_price) * p.quantity)
+                if last_price(p) is not None
+                else ZERO,
                 "value": (last_price(p) or p.avg_cost_price) * p.quantity,
             }
             for p in stock_positions

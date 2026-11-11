@@ -8,13 +8,15 @@ math (anchor balance + sum of transactions dated strictly *after* the
 anchor date; a naive full-history sum only when no anchor has ever been set).
 """
 
-from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.money import quantize_to, to_decimal
 from app.models.account import Account
 from app.models.ledger import Transaction
+from app.services.user_time import user_today
 
 # The HTTP API keeps its historical account type labels while the schema uses
 # `accounts.kind` (bank|card|broker|cash).
@@ -31,7 +33,7 @@ class AccountNotFoundError(Exception):
         super().__init__(f"Account not found: {account_id}")
 
 
-async def compute_account_balance(db: AsyncSession, user_id: str, account: Account) -> float:
+async def compute_account_balance(db: AsyncSession, user_id: str, account: Account) -> Decimal:
     """Anchor-aware balance for one account.
 
     - If an anchor balance + date is set: anchor + sum(amount) of
@@ -50,7 +52,7 @@ async def compute_account_balance(db: AsyncSession, user_id: str, account: Accou
                 )
             )
         )
-        return account.opening_balance + float(delta_result.scalar())
+        return account.opening_balance + to_decimal(delta_result.scalar())
     elif account.opening_balance is not None:
         return account.opening_balance
     else:
@@ -59,7 +61,7 @@ async def compute_account_balance(db: AsyncSession, user_id: str, account: Accou
                 and_(Transaction.user_id == user_id, Transaction.account_id == account.id)
             )
         )
-        return float(bal_result.scalar())
+        return to_decimal(bal_result.scalar())
 
 
 async def get_accounts(db: AsyncSession, user_id: str) -> list[Account]:
@@ -105,8 +107,8 @@ async def update_settlement_patterns(
 
 
 async def set_account_balance(
-    db: AsyncSession, user_id: str, account_id: str, balance: float
-) -> tuple[float | None, Account]:
+    db: AsyncSession, user_id: str, account_id: str, balance: Decimal
+) -> tuple[Decimal | None, Account]:
     """Set the actual balance anchor for an account (manual correction,
     e.g. reconciling against the real bank statement). Returns
     (previous_balance, account) so callers can report the change.
@@ -114,8 +116,8 @@ async def set_account_balance(
     by user_id."""
     account = await get_account(db, user_id, account_id)
     previous = account.opening_balance
-    account.opening_balance = balance
-    account.opening_balance_date = datetime.now(UTC).date()
+    account.opening_balance = quantize_to(to_decimal(balance), "0.01")
+    account.opening_balance_date = await user_today(db, user_id)
     await db.commit()
     await db.refresh(account)
     return previous, account

@@ -9,6 +9,7 @@ pattern in tests/api/test_watchlist_endpoints.py.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
@@ -51,7 +52,7 @@ async def _make_foreign_transaction(db) -> Transaction:
         account_id=acct.id,
         date=date(2026, 6, 1),
         merchant="Foreign Shop",
-        amount=-42.0,
+        amount=Decimal("-42.0"),
         currency="CHF",
     )
     db.add(txn)
@@ -80,7 +81,7 @@ async def test_delete_foreign_budget_returns_404(db, user_id):
     budget = Budget(
         user_id=OTHER_USER,
         name="Foreign Budget",
-        amount=500.0,
+        amount=Decimal("500.0"),
         period="monthly",
         start_date=date(2026, 6, 1),
     )
@@ -124,7 +125,7 @@ async def test_owner_can_still_delete_own_transaction(db, user_id):
         account_id=acct.id,
         date=date(2026, 6, 2),
         merchant="My Shop",
-        amount=-10.0,
+        amount=Decimal("-10.0"),
         currency="CHF",
     )
     db.add(txn)

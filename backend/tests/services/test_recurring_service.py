@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -29,7 +30,7 @@ async def test_create_and_list_recurring(db, user_id):
         user_id,
         RecurringExpenseCreate(
             name="Netflix",
-            amount=15.90,
+            amount=Decimal("15.90"),
             currency="CHF",
             frequency="monthly",
             next_due_date=date(2026, 8, 1),
@@ -50,7 +51,7 @@ async def test_list_recurring_scoped_to_user(db, user_id):
         user_id,
         RecurringExpenseCreate(
             name="Netflix",
-            amount=15.90,
+            amount=Decimal("15.90"),
             frequency="monthly",
             next_due_date=date(2026, 8, 1),
         ),
@@ -61,7 +62,7 @@ async def test_list_recurring_scoped_to_user(db, user_id):
         "00000000-0000-4000-8000-000000000002",
         RecurringExpenseCreate(
             name="Spotify",
-            amount=9.90,
+            amount=Decimal("9.90"),
             frequency="monthly",
             next_due_date=date(2026, 8, 1),
         ),
@@ -78,7 +79,7 @@ async def test_update_recurring(db, user_id):
         user_id,
         RecurringExpenseCreate(
             name="Netflix",
-            amount=15.90,
+            amount=Decimal("15.90"),
             frequency="monthly",
             next_due_date=date(2026, 8, 1),
         ),
@@ -87,9 +88,9 @@ async def test_update_recurring(db, user_id):
         db,
         user_id,
         rec.id,
-        RecurringExpenseUpdate(amount=17.90, active=False),
+        RecurringExpenseUpdate(amount=Decimal("17.90"), active=False),
     )
-    assert updated.amount == 17.90
+    assert updated.amount == Decimal("17.90")
     assert updated.active is False
     assert updated.name == "Netflix"  # untouched fields preserved
 
@@ -105,7 +106,7 @@ async def test_update_recurring_scoped_to_owner(db, user_id):
         user_id,
         RecurringExpenseCreate(
             name="Netflix",
-            amount=15.90,
+            amount=Decimal("15.90"),
             frequency="monthly",
             next_due_date=date(2026, 8, 1),
         ),
@@ -122,7 +123,7 @@ async def test_delete_recurring(db, user_id):
         user_id,
         RecurringExpenseCreate(
             name="Netflix",
-            amount=15.90,
+            amount=Decimal("15.90"),
             frequency="monthly",
             next_due_date=date(2026, 8, 1),
         ),
@@ -137,7 +138,7 @@ async def test_delete_recurring_scoped_to_owner(db, user_id):
         user_id,
         RecurringExpenseCreate(
             name="Netflix",
-            amount=15.90,
+            amount=Decimal("15.90"),
             frequency="monthly",
             next_due_date=date(2026, 8, 1),
         ),

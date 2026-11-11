@@ -6,6 +6,11 @@ class Settings(BaseSettings):
     SECRET_KEY: str = ""
     ENVIRONMENT: str = "development"
 
+    # ISO 4217 code used for new accounts and users when nothing else is given.
+    DEFAULT_CURRENCY: str = "CHF"
+    # IANA timezone used for "today" and month boundaries when a user has none.
+    APP_TIMEZONE: str = "Europe/Zurich"
+
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     ALGORITHM: str = "HS256"

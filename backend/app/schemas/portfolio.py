@@ -3,27 +3,29 @@
 
 from pydantic import BaseModel
 
+from app.core.money import MoneyOut
+
 
 class PositionOut(BaseModel):
     id: str
     symbol: str
     name: str
-    quantity: float
-    avg_cost_price: float
+    quantity: MoneyOut
+    avg_cost_price: MoneyOut
     currency: str
-    fx_rate: float | None = None
-    last_price: float | None
+    fx_rate: MoneyOut | None = None
+    last_price: MoneyOut | None
     last_price_at: str | None = None
-    change: float
-    change_pct: float
-    market_value: float
-    unrealized_pnl: float
-    pnl_pct: float
-    weight_pct: float
+    change: MoneyOut
+    change_pct: MoneyOut
+    market_value: MoneyOut
+    unrealized_pnl: MoneyOut
+    pnl_pct: MoneyOut
+    weight_pct: MoneyOut
     first_bought: str | None
     trade_count: int
     earnings_date: str | None
-    sparkline: list[float]
+    sparkline: list[MoneyOut]
     asset_type: str = "equity"  # equity|etf|index|crypto|bond|commodity|cash, from SymbolClassification
     price_stale: bool = False  # quote fetch failed this request AND last known price is >15min old
     fx_unavailable: bool = (
@@ -32,14 +34,14 @@ class PositionOut(BaseModel):
 
 
 class PortfolioResponse(BaseModel):
-    total_value: float
-    total_cost: float
-    total_pnl: float
-    total_pnl_pct: float
-    cash_balance: float
-    net_deposits: float
+    total_value: MoneyOut
+    total_cost: MoneyOut
+    total_pnl: MoneyOut
+    total_pnl_pct: MoneyOut
+    cash_balance: MoneyOut
+    net_deposits: MoneyOut
     base_currency: str
-    fx_rates: dict[str, float]
+    fx_rates: dict[str, MoneyOut]
     positions_count: int
     positions: list[PositionOut]
     warnings: list[str] = []  # e.g. failed quote/FX fetches this request, never silent
@@ -50,11 +52,11 @@ class TradeExecutionResponse(BaseModel):
     `cash_balance`; buy/sell returns symbol/type/quantity/price/currency."""
 
     status: str
-    cash_balance: float | None = None
+    cash_balance: MoneyOut | None = None
     symbol: str | None = None
     type: str | None = None
-    quantity: float | None = None
-    price: float | None = None
+    quantity: MoneyOut | None = None
+    price: MoneyOut | None = None
     currency: str | None = None
 
 
@@ -62,35 +64,35 @@ class TradeHistoryItem(BaseModel):
     id: str
     symbol: str
     type: str
-    quantity: float
-    price: float
-    fees: float
+    quantity: MoneyOut
+    price: MoneyOut
+    fees: MoneyOut
     currency: str
     date: str
-    total: float
-    total_chf: float
-    fees_chf: float
+    total: MoneyOut
+    total_chf: MoneyOut
+    fees_chf: MoneyOut
 
 
 class ValueTimelineTrade(BaseModel):
     symbol: str
     type: str
-    quantity: float
-    price: float
+    quantity: MoneyOut
+    price: MoneyOut
 
 
 class ValueTimelinePoint(BaseModel):
     date: str
-    value: float
-    cost: float
-    pnl: float
+    value: MoneyOut
+    cost: MoneyOut
+    pnl: MoneyOut
     trades: list[ValueTimelineTrade] | None = None
 
 
 class PortfolioHistoryPoint(BaseModel):
     date: str
-    value: float
-    pnl: float
+    value: MoneyOut
+    pnl: MoneyOut
 
 
 class ClassificationOut(BaseModel):

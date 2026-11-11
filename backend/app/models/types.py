@@ -1,9 +1,9 @@
 """Shared column types for the ORM models.
 
-Money and quantity columns are NUMERIC in the database (see revival plan A).
-They are read back as floats (`asdecimal=False`) for now because the services
-still do float arithmetic; the money and time package switches these to
-Decimal in one place.
+Money and quantity columns are NUMERIC in the database (see revival plan A) and
+are read back as `Decimal`. Sessions use `expire_on_commit=False`, so code must
+quantize to the column scale (`app.core.money.quantize_to`) before assigning, or an
+object would hold a value the database rounded differently.
 """
 
 import datetime as dt
@@ -11,6 +11,9 @@ import uuid
 from typing import Any
 
 from sqlalchemy import CHAR, Dialect, ForeignKeyConstraint, Numeric, TypeDecorator, Uuid, func
+
+from app.core.clock import utcnow
+from app.core.config import settings
 
 _NIL_UUID = str(uuid.UUID(int=0))
 
@@ -51,12 +54,12 @@ class IdType(TypeDecorator[str]):
 
 UUID = IdType()
 
-MONEY = Numeric(14, 2, asdecimal=False)
-QTY = Numeric(20, 8, asdecimal=False)
-PRICE = Numeric(18, 6, asdecimal=False)
-RATE = Numeric(18, 8, asdecimal=False)
-CONFIDENCE = Numeric(4, 3, asdecimal=False)
-PERCENT = Numeric(9, 4, asdecimal=False)
+MONEY = Numeric(14, 2)
+QTY = Numeric(20, 8)
+PRICE = Numeric(18, 6)
+RATE = Numeric(18, 8)
+CONFIDENCE = Numeric(4, 3)
+PERCENT = Numeric(9, 4)
 
 CURRENCY = CHAR(3)
 
@@ -68,7 +71,12 @@ def new_id() -> str:
 
 
 def now_utc() -> dt.datetime:
-    return dt.datetime.now(dt.UTC)
+    return utcnow()
+
+
+def default_timezone() -> str:
+    """Python-side default for the user timezone column (`APP_TIMEZONE` setting)."""
+    return settings.APP_TIMEZONE
 
 
 def owned_fk(

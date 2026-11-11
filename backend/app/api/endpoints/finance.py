@@ -1,12 +1,14 @@
-from datetime import UTC, date
+from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, extract, func, select
+from sqlalchemy import and_, case, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
+from app.core.clock import utcnow
 from app.core.database import get_db
+from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.ledger import Transaction
 from app.models.planning import Milestone, SavingsGoal
 from app.models.user import User
@@ -27,6 +29,7 @@ from app.schemas.finance import (
 from app.services import budget_service, portfolio_service, recurring_detection, recurring_service
 from app.services.budget_service import BudgetNotFoundError
 from app.services.recurring_service import RecurringNotFoundError
+from app.services.user_time import user_today
 
 router = APIRouter(prefix="/api/dashboard", tags=["finance"])
 
@@ -69,15 +72,17 @@ async def delete_budget(
 # ─── Savings Goals ─────────────────────────────────────────
 
 
-def _goal_response(goal: SavingsGoal, total_wealth: float) -> SavingsGoalResponse:
+def _goal_response(goal: SavingsGoal, total_wealth: Decimal) -> SavingsGoalResponse:
     """Build the response with progress computed from real total wealth
     (portfolio + cash + bank balance), not the manual, never-updated
     SavingsGoal.current_amount column. current_amount is overridden with
     the same figure so the "amount saved so far" the frontend displays
     stays consistent with progress_pct."""
     r = SavingsGoalResponse.model_validate(goal)
-    r.current_amount = total_wealth
-    r.progress_pct = (total_wealth / goal.target_amount * 100) if goal.target_amount else 0
+    r.current_amount = quantize_to(total_wealth, "0.01")
+    r.progress_pct = (
+        quantize_to(total_wealth / goal.target_amount * 100, "0.01") if goal.target_amount else ZERO
+    )
     return r
 
 
@@ -168,10 +173,8 @@ async def update_milestone(
     if not ms:
         raise HTTPException(status_code=404, detail="Milestone not found")
     if achieved:
-        from datetime import datetime
-
         ms.achieved = True
-        ms.achieved_at = datetime.now(UTC)
+        ms.achieved_at = utcnow()
     await db.commit()
     await db.refresh(ms)
     return MilestoneResponse.model_validate(ms)
@@ -248,17 +251,15 @@ async def get_cashflow(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    today = date.today()
+    today = await user_today(db, user.id)
     start = (today - relativedelta(months=months - 1)).replace(day=1)
 
     result = await db.execute(
         select(
             extract("year", Transaction.date).label("year"),
             extract("month", Transaction.date).label("month"),
-            func.sum(func.case((Transaction.amount > 0, Transaction.amount), else_=0)).label("income"),
-            func.sum(func.case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)).label(
-                "expenses"
-            ),
+            func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)).label("income"),
+            func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)).label("expenses"),
         )
         .where(and_(Transaction.user_id == user.id, Transaction.date >= start))
         .group_by("year", "month")
@@ -269,9 +270,9 @@ async def get_cashflow(
     return [
         CashFlowMonth(
             month=f"{int(r.year)}-{int(r.month):02d}",
-            income=float(r.income),
-            expenses=float(r.expenses),
-            net=float(r.income) - float(r.expenses),
+            income=to_decimal(r.income),
+            expenses=to_decimal(r.expenses),
+            net=to_decimal(r.income) - to_decimal(r.expenses),
         )
         for r in rows
     ]

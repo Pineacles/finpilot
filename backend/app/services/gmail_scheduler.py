@@ -6,10 +6,11 @@ Runs as an asyncio background task started with the FastAPI app.
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import and_, select
 
+from app.core.clock import utcnow
 from app.core.database import async_session
 from app.models.settings import UserSetting
 from app.services.gmail_poller import poll_gmail
@@ -48,7 +49,7 @@ async def _poll_loop():
                         continue
 
                     # Check if enough time has passed
-                    now = datetime.now(UTC)
+                    now = utcnow()
                     last = last_polled.get(user_id)
                     if last and (now - last).total_seconds() < interval_min * 60:
                         continue

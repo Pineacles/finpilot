@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -21,7 +22,7 @@ async def _make_account(db, user_id: str, kind_: str = "bank", name: str = "Bank
     return acct
 
 
-async def _add_txn(db, user_id: str, account_id: str, d: date, amount: float, merchant: str = "X"):
+async def _add_txn(db, user_id: str, account_id: str, d: date, amount: Decimal, merchant: str = "X"):
     t = Transaction(
         user_id=user_id, account_id=account_id, date=d, merchant=merchant, amount=amount, currency="CHF"
     )
@@ -41,7 +42,9 @@ async def test_balance_no_anchor_naive_sum(db, user_id):
 
 
 async def test_balance_anchor_plus_txns_after_date(db, user_id):
-    acct = await _make_account(db, user_id, opening_balance=1000.0, opening_balance_date=date(2026, 1, 1))
+    acct = await _make_account(
+        db, user_id, opening_balance=Decimal("1000"), opening_balance_date=date(2026, 1, 1)
+    )
     # Before/on anchor date -> excluded
     await _add_txn(db, user_id, acct.id, date(2025, 12, 31), -500)
     await _add_txn(db, user_id, acct.id, date(2026, 1, 1), -999)
@@ -55,7 +58,7 @@ async def test_balance_anchor_plus_txns_after_date(db, user_id):
 
 
 async def test_balance_anchor_no_date_is_just_anchor(db, user_id):
-    acct = await _make_account(db, user_id, opening_balance=250.0)
+    acct = await _make_account(db, user_id, opening_balance=Decimal("250"))
     await _add_txn(db, user_id, acct.id, date(2026, 1, 1), -1000)
     await db.commit()
 

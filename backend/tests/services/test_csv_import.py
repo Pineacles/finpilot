@@ -11,6 +11,7 @@ pipeline with use_ai=False (fully offline).
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import and_, select
@@ -60,7 +61,7 @@ async def test_valiant_csv_happy_path(db, user_id):
             )
         )
     ).scalar_one()
-    assert row1.amount == pytest.approx(-25.90)
+    assert row1.amount == Decimal("-25.90")
     # Merchant-DB match: canonical merchant name, not the raw description.
     assert row1.merchant == "Migros"
 
@@ -74,7 +75,7 @@ async def test_valiant_csv_happy_path(db, user_id):
             )
         )
     ).scalar_one()
-    assert row2.amount == pytest.approx(3250.75)  # 3'250.75 thousands-sep parsed
+    assert row2.amount == Decimal("3250.75")  # 3'250.75 thousands-sep parsed
     assert row2.merchant == "Globex Industries Wage"
 
 
@@ -111,7 +112,7 @@ async def test_postfinance_csv_happy_path(db, user_id):
             )
         )
     ).scalar_one()
-    assert credit.amount == pytest.approx(5000.00)
+    assert credit.amount == Decimal("5000.00")
     assert credit.merchant == "Globex Industries Wage"
 
     debit = (
@@ -124,7 +125,7 @@ async def test_postfinance_csv_happy_path(db, user_id):
             )
         )
     ).scalar_one()
-    assert debit.amount == pytest.approx(-89.50)
+    assert debit.amount == Decimal("-89.50")
     # Merchant-DB fuzzy/substring match on "migros" inside the description.
     assert debit.merchant == "Migros"
 
@@ -173,7 +174,7 @@ async def test_import_upgrades_matching_pending_transaction_in_place(db, user_id
         date=date(2026, 3, 15),
         status="pending",
         merchant="Pending",
-        amount=-25.90,
+        amount=Decimal("-25.90"),
         currency="CHF",
     )
     db.add(pending)
@@ -196,7 +197,7 @@ async def test_import_upgrades_matching_pending_transaction_in_place(db, user_id
     assert upgraded.id == pending_id  # same row reused, not a new one
     assert upgraded.merchant == "Migros"
     assert upgraded.merchant != "Pending"
-    assert upgraded.amount == pytest.approx(-25.90)
+    assert upgraded.amount == Decimal("-25.90")
 
 
 # ── camt.053: referenced twins, ref-attach, placeholder pruning ─────────
@@ -265,7 +266,7 @@ async def test_referenced_row_attaches_ref_to_existing_referenceless_duplicate(d
         account_id=bank.id,
         date=date(2026, 3, 10),
         merchant="Waschcenter 1",
-        amount=-1.00,
+        amount=Decimal("-1.00"),
         currency="CHF",
     )
     db.add(old)
@@ -317,7 +318,7 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
         date=date(2026, 3, 12),
         status="pending",
         merchant="Pending",
-        amount=-30.00,
+        amount=Decimal("-30.00"),
         currency="CHF",
         notes="Email notification | debit CHF 30.00",
     )
@@ -326,7 +327,7 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
         account_id=bank.id,
         date=date(2026, 3, 15),
         merchant="Unknown",
-        amount=-9.90,
+        amount=Decimal("-9.90"),
         currency="CHF",
         external_ref="ZV9/999/1",  # not in the statement
     )
@@ -335,7 +336,7 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
         account_id=bank.id,
         date=date(2026, 3, 20),
         merchant="Unknown",
-        amount=-5.00,
+        amount=Decimal("-5.00"),
         currency="CHF",
         external_ref="ZV1/300/1",  # confirmed by the statement below
     )
@@ -345,7 +346,7 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
         date=date(2026, 4, 2),
         status="pending",
         merchant="Pending",
-        amount=-12.00,
+        amount=Decimal("-12.00"),
         currency="CHF",
     )
     db.add_all([in_period_pending, stale_unknown, corroborated_unknown, out_of_period_pending])

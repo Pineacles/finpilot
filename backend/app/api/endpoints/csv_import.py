@@ -89,7 +89,7 @@ async def upload_file(
         )
         account = result.scalar_one_or_none()
         if not account:
-            account = Account(user_id=user.id, name=acct_name, kind=acct_kind, currency="CHF")
+            account = Account(user_id=user.id, name=acct_name, kind=acct_kind, currency=user.base_currency)
             db.add(account)
             await db.flush()
         account_id = account.id

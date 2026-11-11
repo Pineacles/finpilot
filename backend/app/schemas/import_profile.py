@@ -1,6 +1,8 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.core.money import default_currency
 
 
 class ColumnMappingSchema(BaseModel):
@@ -12,7 +14,7 @@ class ColumnMappingSchema(BaseModel):
     date_format: str = "%d.%m.%Y"
     decimal_separator: str = "."
     invert_amount: bool = False
-    currency: str = "CHF"
+    currency: str = Field(default_factory=default_currency)
 
 
 class CsvPreviewResponse(BaseModel):
