@@ -12,9 +12,6 @@ dependencies = [
     "alembic==1.15.2",
     "pydantic[email]==2.11.2",
     "pydantic-settings==2.9.1",
-    "PyJWT>=2.8,<3",
-    "passlib[bcrypt]==1.7.4",
-    "bcrypt==4.2.1",
     "python-multipart==0.0.33",
     "httpx==0.28.1",
     "python-dateutil==2.9.0",
@@ -25,6 +22,8 @@ dependencies = [
     "cryptography>=43,<51",
     "pdfplumber==0.11.10",
     "defusedxml==0.7.1",
+    "argon2-cffi>=25.1.0",
+    "pyotp>=2.10.0",
 ]
 
 [project.optional-dependencies]
@@ -122,7 +121,6 @@ module = [
     "app.api.endpoints.sync",
     "app.core.client_ip",
     "app.core.database",
-    "app.core.security",
     "app.main",
     "app.services.account_service",
     "app.services.budget_service",

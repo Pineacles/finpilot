@@ -1,20 +1,15 @@
 import logging
 import time
-from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.core.security import api_key_digest, generate_api_key
-from app.models.agent_key import AgentKey
 from app.models.user import User
 from app.schemas.user_settings import (
     AiTestResponse,
-    ApiKeyRegenerateResponse,
     SettingsGetResponse,
     SettingsUpdate,
     SettingsUpdateResponse,
@@ -52,25 +47,13 @@ def _validate_url_setting(value: str, field_name: str) -> None:
         raise HTTPException(status_code=400, detail=f"{field_name}: must be a valid http:// or https:// URL")
 
 
-def _mask_api_key(key: str) -> str:
-    """Placeholder shown for an existing key. Only a hash is stored, so no
-    part of the real key can be displayed."""
-    return "••••••••••••" if key else ""
-
-
 @router.get("", response_model=SettingsGetResponse)
 async def get_settings(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     all_settings = await get_all_settings(db, user.id)
-    has_key = (
-        await db.execute(
-            select(AgentKey.id).where(AgentKey.user_id == user.id, AgentKey.revoked_at.is_(None)).limit(1)
-        )
-    ).first()
     return {
-        "api_key": _mask_api_key("set" if has_key else ""),
         "settings": all_settings,
         "groups": {
             "agent": {
@@ -150,33 +133,3 @@ async def test_ai(
         "error": error,
         "results": results,
     }
-
-
-@router.post("/api-key/regenerate", response_model=ApiKeyRegenerateResponse)
-async def regenerate_api_key(
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Generate a new API key for the authenticated user.
-
-    Returns the new key ONCE in plain text: store it immediately.
-    The old key is invalidated; any agents using it must be updated.
-    """
-    new_key = generate_api_key()
-    now = datetime.now(UTC)
-    for old in (
-        await db.execute(select(AgentKey).where(AgentKey.user_id == user.id, AgentKey.revoked_at.is_(None)))
-    ).scalars():
-        old.revoked_at = now
-    db.add(
-        AgentKey(
-            user_id=user.id,
-            name="assistant",
-            prefix=new_key[:8],
-            key_hash=api_key_digest(new_key),
-            scope="write",
-        )
-    )
-    await db.commit()
-    logger.info("API key regenerated for user %s", user.id[:8])
-    return {"api_key": new_key, "message": "Store this key immediately, it will not be shown again."}

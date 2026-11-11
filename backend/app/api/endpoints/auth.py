@@ -1,49 +1,198 @@
-import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request
-from slowapi import Limiter
-from sqlalchemy import select
+"""Login, TOTP, logout and session management (cookie sessions, no tokens in bodies)."""
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.client_ip import get_client_ip
+from app.api.deps.auth import current_session, pending_session
+from app.core.csrf import enforce_origin
 from app.core.database import get_db
-from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
+from app.core.ratelimit import LOGIN_LIMIT, limiter
+from app.core.tokens import is_uuid
+from app.models.enums import SessionState
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RefreshRequest, TokenResponse
+from app.schemas.auth import (
+    LoginRequest,
+    MeResponse,
+    PasswordRequest,
+    SessionOut,
+    StatusResponse,
+    TotpDisableRequest,
+    TotpEnableRequest,
+    TotpEnableResponse,
+    TotpRequest,
+    TotpSetupResponse,
+)
+from app.services.auth import login as login_svc
+from app.services.auth import sessions, totp_setup
+from app.services.auth.login import PasswordOutcome
+from app.services.auth.sessions import SessionContext
+from app.services.auth.users import end_all_sessions
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-limiter = Limiter(key_func=get_client_ip)
+INVALID_CREDENTIALS = "Invalid credentials"
+INVALID_CODE = "Invalid code"
 
 
-@router.post("/login", response_model=TokenResponse)
-@limiter.limit("5/minute")
-async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User).where(User.email == body.email))
-    user = result.scalar_one_or_none()
-    if not user or not verify_password(body.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    return TokenResponse(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+async def _start_session(
+    db: AsyncSession, request: Request, response: Response, ctx_user: User, state: SessionState
+) -> None:
+    """Issue a new session (new random token) and set its cookie; any old cookie session is deleted."""
+    await sessions.delete_session_by_token(db, sessions.request_cookie_token(request))
+    now = sessions.utcnow()
+    token, row = await sessions.create_session(db, ctx_user, state, request, now)
+    sessions.set_session_cookie(response, token, sessions.cookie_max_age(row, now))
+
+
+@router.post("/login", response_model=StatusResponse, dependencies=[Depends(enforce_origin)])
+@limiter.limit(LOGIN_LIMIT)
+async def login(
+    request: Request, response: Response, body: LoginRequest, db: AsyncSession = Depends(get_db)
+) -> StatusResponse:
+    result = await login_svc.check_password(db, body.email, body.password, sessions.utcnow())
+    if result.outcome == PasswordOutcome.INVALID or result.user is None:
+        await db.commit()  # keep the failure counter, lock and audit row
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
+    if result.outcome == PasswordOutcome.TOTP_REQUIRED:
+        await _start_session(db, request, response, result.user, SessionState.MFA_PENDING)
+        await db.commit()
+        return StatusResponse(status="totp_required")
+    await _start_session(db, request, response, result.user, SessionState.ACTIVE)
+    await db.commit()
+    return StatusResponse(status="ok")
+
+
+@router.post("/totp", response_model=StatusResponse)
+@limiter.limit(LOGIN_LIMIT)
+async def totp_step(
+    request: Request,
+    response: Response,
+    body: TotpRequest,
+    ctx: SessionContext = Depends(pending_session),
+    db: AsyncSession = Depends(get_db),
+) -> StatusResponse:
+    user = await login_svc.check_second_factor(
+        db, ctx.user.id, code=body.code, recovery_code=body.recovery_code, now=sessions.utcnow()
+    )
+    if user is None:
+        await db.commit()
+        raise HTTPException(status_code=401, detail=INVALID_CODE)
+    await sessions.delete_session(db, ctx.session)  # the pending session is replaced, never upgraded
+    await _start_session(db, request, response, user, SessionState.ACTIVE)
+    await db.commit()
+    return StatusResponse(status="ok")
+
+
+@router.post("/logout", status_code=204)
+async def logout(
+    response: Response, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+) -> None:
+    await sessions.delete_session(db, ctx.session)
+    await db.commit()
+    sessions.clear_session_cookie(response)
+
+
+@router.post("/logout-all", status_code=204)
+async def logout_all(
+    response: Response, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+) -> None:
+    await end_all_sessions(db, ctx.user)
+    await db.commit()
+    sessions.clear_session_cookie(response)
+
+
+@router.get("/me", response_model=MeResponse)
+async def me(ctx: SessionContext = Depends(current_session)) -> MeResponse:
+    user = ctx.user
+    return MeResponse(
+        id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        base_currency=user.base_currency,
+        timezone=user.timezone,
+        totp_enabled=user.totp_enabled_at is not None,
     )
 
 
-@router.post("/refresh", response_model=TokenResponse)
-@limiter.limit("30/minute")
-async def refresh(request: Request, body: RefreshRequest, db: AsyncSession = Depends(get_db)):
+@router.get("/sessions", response_model=list[SessionOut])
+async def list_sessions(
+    ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+) -> list[SessionOut]:
+    rows = await sessions.list_sessions(db, ctx.user.id)
+    return [
+        SessionOut(
+            id=r.id,
+            created_at=r.created_at,
+            last_seen_at=r.last_seen_at,
+            user_agent=r.user_agent,
+            ip=r.ip,
+            current=r.id == ctx.session.id,
+        )
+        for r in rows
+    ]
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def revoke_session(
+    session_id: str,
+    response: Response,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    if not is_uuid(session_id) or not await sessions.revoke_user_session(db, ctx.user.id, session_id):
+        raise HTTPException(status_code=404, detail="Session not found")
+    await db.commit()
+    if session_id == ctx.session.id:
+        sessions.clear_session_cookie(response)
+
+
+@router.post("/totp/setup", response_model=TotpSetupResponse)
+async def totp_setup_start(
+    body: PasswordRequest, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+) -> TotpSetupResponse:
+    if not await login_svc.check_reauth_password(db, ctx.user, body.password, sessions.utcnow()):
+        await db.commit()
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
     try:
-        payload = decode_token(body.refresh_token)
-        if payload.get("type") != "refresh":
-            raise HTTPException(status_code=401, detail="Invalid token type")
-        user_id = payload.get("sub")
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Invalid refresh token")
+        secret, uri = await totp_setup.begin_setup(db, ctx.user)
+    except totp_setup.TotpSetupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="TOTP is not available on this server") from exc
+    await db.commit()
+    return TotpSetupResponse(secret=secret, otpauth_uri=uri)
 
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    return TokenResponse(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
-    )
+
+@router.post("/totp/enable", response_model=TotpEnableResponse)
+async def totp_enable(
+    body: TotpEnableRequest,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
+) -> TotpEnableResponse:
+    try:
+        codes = await totp_setup.enable(db, ctx.user, ctx.session, body.code, sessions.utcnow())
+    except totp_setup.TotpSetupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if codes is None:
+        raise HTTPException(status_code=401, detail=INVALID_CODE)
+    await db.commit()
+    return TotpEnableResponse(recovery_codes=codes)
+
+
+@router.post("/totp/disable", status_code=204)
+async def totp_disable(
+    body: TotpDisableRequest,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    now = sessions.utcnow()
+    user = ctx.user
+    if user.totp_enabled_at is None:
+        raise HTTPException(status_code=409, detail="TOTP is not enabled")
+    ok = await login_svc.check_reauth_password(db, user, body.password, now)
+    ok = ok and await login_svc.verify_totp_code(db, user, body.code)
+    if not ok:
+        await db.commit()
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
+    await totp_setup.disable(db, user, ctx.session)
+    await db.commit()

@@ -1,0 +1,54 @@
+"""Agent key management. Session auth only: no key can list, create or revoke keys."""
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps.auth import current_session
+from app.core.database import get_db
+from app.core.tokens import is_uuid
+from app.models.enums import ActorKind
+from app.schemas.auth import AgentKeyCreate, AgentKeyCreated, AgentKeyOut
+from app.services.actor import Actor
+from app.services.auth import agent_keys, sessions
+from app.services.auth.sessions import SessionContext
+
+router = APIRouter(prefix="/api/agent-keys", tags=["agent-keys"])
+
+
+def _actor(ctx: SessionContext) -> Actor:
+    return Actor(kind=ActorKind.USER, user_id=ctx.user.id)
+
+
+@router.get("", response_model=list[AgentKeyOut])
+async def list_agent_keys(
+    ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+) -> list[AgentKeyOut]:
+    return [AgentKeyOut.model_validate(k) for k in await agent_keys.list_keys(db, ctx.user.id)]
+
+
+@router.post("", response_model=AgentKeyCreated, status_code=201)
+async def create_agent_key(
+    body: AgentKeyCreate, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+) -> AgentKeyCreated:
+    """The plain key is in this response only; afterwards just its prefix is known."""
+    key, row = await agent_keys.create_key(
+        db,
+        _actor(ctx),
+        name=body.name,
+        scope=body.scope,
+        ingest_source=body.ingest_source,
+        expires_days=body.expires_days,
+        now=sessions.utcnow(),
+    )
+    await db.commit()
+    return AgentKeyCreated(**AgentKeyOut.model_validate(row).model_dump(), key=key)
+
+
+@router.delete("/{key_id}", status_code=204)
+async def revoke_agent_key(
+    key_id: str, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+) -> Response:
+    if not is_uuid(key_id) or not await agent_keys.revoke_key(db, _actor(ctx), key_id, sessions.utcnow()):
+        raise HTTPException(status_code=404, detail="Agent key not found")
+    await db.commit()
+    return Response(status_code=204)

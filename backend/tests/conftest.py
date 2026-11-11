@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 
 import httpx
 import pytest
 import pytest_asyncio
 from alembic.config import Config
+from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
@@ -103,16 +104,35 @@ async def user_id(db: AsyncSession) -> str:
 
 UserFactory = Callable[..., Awaitable[User]]
 
+TEST_ORIGIN = "http://localhost:3000"
+
+
+@pytest.fixture(autouse=True)
+def _auth_test_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Allowed browser origin for the CSRF check, and rate limiting off unless a test turns it on."""
+    from app.core.ratelimit import limiter
+
+    monkeypatch.setattr(settings, "APP_ORIGINS", TEST_ORIGIN)
+    monkeypatch.setattr(settings, "COOKIE_SECURE", True)
+    monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    limiter.enabled = False
+    limiter.reset()
+    yield
+    limiter.enabled = True
+
 
 @pytest_asyncio.fixture
 async def user(db: AsyncSession) -> UserFactory:
     """Factory: `await user()` creates and returns a persisted user.
 
     The returned object carries `raw_password` and `raw_api_key` (plain,
-    test-only attributes) so tests can authenticate as that user.
+    test-only attributes) so tests can authenticate as that user; the key
+    is a `write` agent key. Hashing uses argon2id like production.
     """
-    from app.core.security import api_key_digest, generate_api_key, hash_password
+    from app.core.passwords import hash_password
+    from app.core.tokens import agent_key_prefix, new_agent_key, sha256_hex
     from app.models.agent_key import AgentKey
+    from app.models.enums import AgentScope
 
     async def make(
         email: str | None = None,
@@ -120,7 +140,7 @@ async def user(db: AsyncSession) -> UserFactory:
         display_name: str = "Test User",
         **fields: object,
     ) -> User:
-        raw_key = generate_api_key()
+        raw_key = new_agent_key(AgentScope.WRITE)
         row = User(
             id=str(uuid.uuid4()),
             email=email or f"user-{uuid.uuid4().hex[:8]}@example.test",
@@ -134,8 +154,8 @@ async def user(db: AsyncSession) -> UserFactory:
             AgentKey(
                 user_id=row.id,
                 name="test",
-                prefix=raw_key[:8],
-                key_hash=api_key_digest(raw_key),
+                prefix=agent_key_prefix(raw_key),
+                key_hash=sha256_hex(raw_key),
                 scope="write",
             )
         )
@@ -147,7 +167,9 @@ async def user(db: AsyncSession) -> UserFactory:
     return make
 
 
-def _make_client(db: AsyncSession, headers: dict[str, str] | None = None) -> httpx.AsyncClient:
+def _make_client(
+    db: AsyncSession, headers: dict[str, str] | None = None, cookies: dict[str, str] | None = None
+) -> httpx.AsyncClient:
     from app.core.database import get_db
     from app.main import app
 
@@ -156,11 +178,12 @@ def _make_client(db: AsyncSession, headers: dict[str, str] | None = None) -> htt
 
     app.dependency_overrides[get_db] = override_get_db
     # Lifespan is not run (ASGITransport does not send lifespan events), so no
-    # scheduler or background job starts.
+    # scheduler or background job starts. https so the Secure session cookie is sent back.
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
+        base_url="https://test",
         headers=headers or {},
+        cookies=cookies or {},
     )
 
 
@@ -180,24 +203,18 @@ def _get_db_dependency() -> Callable[..., object]:
 
 
 @pytest_asyncio.fixture
-async def auth_client(
-    db: AsyncSession, user: UserFactory, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[httpx.AsyncClient]:
-    """Client logged in as a fresh user (`auth_client.user`).
+async def auth_client(db: AsyncSession, user: UserFactory) -> AsyncIterator[httpx.AsyncClient]:
+    """Client with a real active session cookie and an allowed `Origin` header, as a fresh
+    user (`auth_client.user`). The session row is created like a login would."""
+    from starlette.requests import Request
 
-    TODO(P1-07): switch to a session cookie plus Origin header when the auth
-    redesign lands. Until then it sends a JWT bearer token.
-    """
-    from app.core.security import create_access_token
+    from app.models.enums import SessionState
+    from app.services.auth import sessions
 
-    if len(settings.SECRET_KEY) < 32:
-        monkeypatch.setattr(settings, "SECRET_KEY", "t" * 48)
     owner = await user()
-    headers = {
-        "Authorization": f"Bearer {create_access_token(owner.id)}",
-        "Origin": "http://localhost:3000",
-    }
-    async with _make_client(db, headers) as c:
+    request = Request({"type": "http", "headers": [], "client": ("127.0.0.1", 1)})
+    token, _row = await sessions.create_session(db, owner, SessionState.ACTIVE, request)
+    async with _make_client(db, {"Origin": TEST_ORIGIN}, {sessions.cookie_name(): token}) as c:
         c.user = owner  # type: ignore[attr-defined]
         yield c
     from app.main import app
@@ -209,16 +226,33 @@ async def auth_client(
 async def agent_client(
     db: AsyncSession, user: UserFactory
 ) -> AsyncIterator[Callable[..., Awaitable[httpx.AsyncClient]]]:
-    """Factory: `await agent_client(scope)` returns a client using the agent API key.
+    """Factory: `await agent_client(scope)` returns a client sending a key of that scope
+    (`read`, `write` or `ingest`, default `write`) for a fresh user (`client.user`).
+    No cookie and no Origin header, like a real agent."""
+    from app.core.tokens import agent_key_prefix, new_agent_key, sha256_hex
+    from app.models.agent_key import AgentKey
+    from app.models.enums import AgentScope
 
-    TODO(P1-07): `scope` is ignored until agent keys carry scopes.
-    """
     opened: list[httpx.AsyncClient] = []
 
-    async def make(scope: str | None = None) -> httpx.AsyncClient:
+    async def make(scope: str = "write", ingest_source: str = "viseca_push") -> httpx.AsyncClient:
         owner = await user()
-        c = _make_client(db, {"X-API-Key": owner.raw_api_key})  # type: ignore[attr-defined]
+        agent_scope = AgentScope(scope)
+        key = new_agent_key(agent_scope)
+        db.add(
+            AgentKey(
+                user_id=owner.id,
+                name=f"test-{scope}",
+                prefix=agent_key_prefix(key),
+                key_hash=sha256_hex(key),
+                scope=scope,
+                ingest_source=ingest_source if agent_scope == AgentScope.INGEST else None,
+            )
+        )
+        await db.flush()
+        c = _make_client(db, {"X-API-Key": key})
         c.user = owner  # type: ignore[attr-defined]
+        c.raw_key = key  # type: ignore[attr-defined]
         opened.append(c)
         return c
 

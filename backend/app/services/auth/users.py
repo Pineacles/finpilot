@@ -1,0 +1,42 @@
+"""User lookups and credential-change helpers shared by the API and the CLI."""
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.passwords import hash_password
+from app.models.user import User, UserSession
+from app.services.auth import sessions
+
+
+def normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+async def get_user_by_email(db: AsyncSession, email: str, *, for_update: bool = False) -> User | None:
+    stmt = select(User).where(User.email == normalize_email(email))
+    if for_update:
+        stmt = stmt.with_for_update()
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def end_all_sessions(db: AsyncSession, user: User) -> None:
+    """`token_version += 1` makes every session of the user invalid at once; rows are removed too."""
+    user.token_version += 1
+    await sessions.delete_user_sessions(db, user.id)
+    await db.flush()
+
+
+async def end_other_sessions(db: AsyncSession, user: User, keep: UserSession) -> None:
+    """Bump `token_version` (all other sessions end) and keep the calling session signed in."""
+    user.token_version += 1
+    await sessions.delete_user_sessions(db, user.id, except_id=keep.id)
+    keep.token_version = user.token_version
+    await db.flush()
+
+
+async def set_password(db: AsyncSession, user: User, new_password: str) -> None:
+    """New hash, all sessions ended, lock cleared (reset-password)."""
+    user.password_hash = hash_password(new_password)
+    user.failed_login_count = 0
+    user.locked_until = None
+    await end_all_sessions(db, user)

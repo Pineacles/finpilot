@@ -12,11 +12,8 @@ from sqlalchemy import select
 
 from app.core import crypto
 from app.core.config import settings
-from app.core.security import API_KEY_HASH_PREFIX, api_key_digest, generate_api_key, hash_api_key
 from app.core.uploads import read_upload
-from app.models.agent_key import AgentKey
 from app.models.settings import UserSetting
-from app.models.user import User
 from app.services import settings as settings_svc
 from app.services.camt053 import parse_camt053
 from app.services.gmail_poller import has_passing_dkim, sender_filter_is_safe, sender_matches
@@ -170,50 +167,6 @@ async def test_poll_verified_mail_creates_txn_without_logging_amounts(db, user_i
     assert "30.02" not in app_log and "6'170" not in app_log and "6170" not in app_log
 
 
-# ---- API key hashing ---------------------------------------------------------
-
-
-def test_api_key_hash_is_stable_and_not_plaintext():
-    k = generate_api_key()
-    h = hash_api_key(k)
-    assert h.startswith(API_KEY_HASH_PREFIX) and k not in h and h == hash_api_key(k)
-    assert len(h) <= 128
-
-
-async def test_api_key_lookup_uses_hash(db, user_id):
-    from app.api.deps.auth import get_user_by_api_key
-
-    key = generate_api_key()
-    db.add(AgentKey(user_id=user_id, name="t", prefix=key[:8], key_hash=api_key_digest(key), scope="write"))
-    await db.commit()
-    assert (await get_user_by_api_key(x_api_key=key, db=db)).id == user_id
-    with pytest.raises(HTTPException):
-        await get_user_by_api_key(x_api_key=api_key_digest(key), db=db)  # the stored hash is not a credential
-    with pytest.raises(HTTPException):
-        await get_user_by_api_key(x_api_key="wrong", db=db)
-
-
-async def test_regenerate_returns_key_once_and_stores_hash(db, user_id):
-    from app.api.deps.auth import get_user_by_api_key
-    from app.api.endpoints.user_settings import regenerate_api_key
-
-    user = await db.get(User, user_id)
-    old_key = generate_api_key()
-    db.add(
-        AgentKey(
-            user_id=user_id, name="t", prefix=old_key[:8], key_hash=api_key_digest(old_key), scope="write"
-        )
-    )
-    await db.commit()
-    out = await regenerate_api_key(user=user, db=db)
-    rows = (await db.execute(select(AgentKey).where(AgentKey.user_id == user_id))).scalars().all()
-    active = [r for r in rows if r.revoked_at is None]
-    assert [r.key_hash for r in active] == [api_key_digest(out["api_key"])]
-    assert out["api_key"] not in active[0].key_hash
-    with pytest.raises(HTTPException):
-        await get_user_by_api_key(x_api_key=old_key, db=db)  # the old key is revoked
-
-
 # ---- Settings encryption ------------------------------------------------------
 
 
@@ -245,7 +198,6 @@ async def test_legacy_alias_value_decrypted(db, user_id, monkeypatch):
 def test_startup_warns_without_encryption_key(monkeypatch, caplog):
     from app import main
 
-    monkeypatch.setattr(settings, "SECRET_KEY", "x" * 40)
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", "")
     with caplog.at_level(logging.WARNING):
         main._validate_settings()

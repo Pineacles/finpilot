@@ -33,10 +33,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import async_session
-from app.core.security import api_key_digest, generate_api_key, hash_password
+from app.core.passwords import hash_password
+from app.core.tokens import agent_key_prefix, new_agent_key, sha256_hex
 from app.models.account import Account
 from app.models.agent_key import AgentKey
 from app.models.categorization import Category
+from app.models.enums import AgentScope
 from app.models.planning import Budget, RecurringExpense, SavingsGoal
 from app.models.portfolio import Quote, StockPosition, StockTransaction, SymbolClassification
 from app.models.user import User
@@ -64,7 +66,7 @@ async def seed(demo: bool = False):
             print("Seed user already exists, skipping.")
             return
 
-        api_key = generate_api_key()
+        api_key = new_agent_key(AgentScope.WRITE)
         user = User(
             email=SEED_EMAIL,
             password_hash=hash_password(SEED_PASSWORD),
@@ -77,8 +79,8 @@ async def seed(demo: bool = False):
             AgentKey(
                 user_id=user.id,
                 name="assistant",
-                prefix=api_key[:8],
-                key_hash=api_key_digest(api_key),
+                prefix=agent_key_prefix(api_key),
+                key_hash=sha256_hex(api_key),
                 scope="write",
             )
         )

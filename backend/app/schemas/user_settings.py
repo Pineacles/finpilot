@@ -9,7 +9,6 @@ class SettingsGroup(BaseModel):
 
 
 class SettingsGetResponse(BaseModel):
-    api_key: str
     settings: dict[str, str]
     groups: dict[str, SettingsGroup]
 
@@ -21,11 +20,6 @@ class SettingsUpdate(BaseModel):
 class SettingsUpdateResponse(BaseModel):
     status: str
     updated: list[str]
-
-
-class ApiKeyRegenerateResponse(BaseModel):
-    api_key: str
-    message: str
 
 
 class AiTestResult(BaseModel):

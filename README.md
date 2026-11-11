@@ -41,7 +41,7 @@ The screenshots use a deterministic, fully synthetic demo dataset (`backend/seed
 | Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, TanStack Query, Recharts |
 | Backend | FastAPI, Python 3.12, async SQLAlchemy 2, Alembic, slowapi rate limiting |
 | Database | PostgreSQL 16 (SQLite in tests) |
-| Auth | JWT with refresh for the UI, per-user API key for the agent API |
+| Auth | server-side sessions in an HttpOnly cookie for the UI (argon2id, optional TOTP), scoped per-user API keys for the agent API |
 | ML | scikit-learn, thefuzz |
 | External | Yahoo Finance, Anthropic / OpenAI-compatible LLM, Gmail IMAP |
 | Infra | Docker Compose, GitHub Actions (pytest, tsc, eslint, build) |
