@@ -30,7 +30,7 @@ dashboard routes and the agent routes call, so the two cannot drift. A backgroun
   categorization (`categorize`, `classifier`, `merchant_service`, `seed_merchants`), `settlement`,
   `recurring_detection`, `portfolio_service`, `prices`, `currency`, `classification`,
   `stats_service`, `budget_service`, `gmail_poller`, `url_guard`, `settings`.
-- `core/`: settings, async DB session, password hashing and JWT, Fernet encryption for stored
+- `core/`: settings, async DB session, argon2id password hashing, session, CSRF, TOTP and agent-key helpers, Fernet encryption for stored
   secrets, trusted client-IP resolution for rate limiting.
 
 ## Data model

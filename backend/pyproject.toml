@@ -12,9 +12,6 @@ dependencies = [
     "alembic==1.15.2",
     "pydantic[email]==2.11.2",
     "pydantic-settings==2.9.1",
-    "PyJWT>=2.8,<3",
-    "passlib[bcrypt]==1.7.4",
-    "bcrypt==4.2.1",
     "python-multipart==0.0.33",
     "httpx==0.28.1",
     "python-dateutil==2.9.0",
@@ -25,6 +22,8 @@ dependencies = [
     "cryptography>=43,<51",
     "pdfplumber==0.11.10",
     "defusedxml==0.7.1",
+    "argon2-cffi>=25.1.0",
+    "pyotp>=2.10.0",
     "tzdata>=2026.6",
 ]
 
@@ -77,8 +76,7 @@ ignore = ["S101"]
     "E712", "E741", "F821", "F841", "PT028", "RUF001", "RUF005", "RUF059", "S105",
     "S106", "S311", "S324", "SIM103", "SIM105", "SIM108", "UP042",
 ]
-# passlib and imaplib are replaced by the auth and mail packages.
-"app/core/security.py" = ["TID251"]
+# imaplib is replaced by the mail package.
 "app/services/gmail_poller.py" = ["TID251"]
 "scripts/export_ai_archive.py" = ["ASYNC240", "S608"]
 "alembic/versions/*.py" = ["E501"]
@@ -129,7 +127,6 @@ module = [
     "app.api.endpoints.sync",
     "app.core.client_ip",
     "app.core.database",
-    "app.core.security",
     "app.main",
     "app.services.account_service",
     "app.services.budget_service",

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps.auth import get_user_by_api_key
+from app.api.deps.auth import get_user_by_api_key, get_user_by_api_key_read
 from app.core.clock import month_bounds, utcnow
 from app.core.database import get_db
 from app.core.money import ZERO, MoneyIn, PriceIn, QtyIn, quantize_to, to_decimal
@@ -281,7 +281,7 @@ async def agent_import_file(
 )
 async def agent_preview_csv(
     file: UploadFile = File(...),
-    user: User = Depends(get_user_by_api_key),
+    user: User = Depends(get_user_by_api_key_read),  # preview only: a read key may call it
 ):
     """Sniff delimiter/encoding and return the header + first ~10 rows so a
     column mapping can be constructed for /import/mapped."""
