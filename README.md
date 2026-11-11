@@ -46,6 +46,8 @@ The screenshots use a deterministic, fully synthetic demo dataset (`backend/seed
 | External | Yahoo Finance, Anthropic / OpenAI-compatible LLM, Gmail IMAP |
 | Infra | Docker Compose, GitHub Actions (pytest, tsc, eslint, build) |
 
+Login lockout: five failed password or TOTP attempts lock new logins for that account for 15 minutes (the lock never grows; failures are forgotten after 24 hours; signed-in sessions are unaffected). To end a lock at once run `python -m app.cli unlock-user --email you@example.com` (the CLI ships with the user lifecycle package).
+
 Privacy: AI categorization sends merchant names, amounts and descriptions to the AI endpoint you configure, and Yahoo Finance receives the tickers you hold.
 
 Architecture, data model and integrations are described in [docs/architecture.md](docs/architecture.md).

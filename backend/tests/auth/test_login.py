@@ -70,13 +70,13 @@ async def test_unknown_email_takes_comparable_time(client, user, monkeypatch):
     """Both paths run exactly one argon2 verification (the unknown one against the dummy hash)."""
     owner = await user()
     calls: list[str] = []
-    real = passwords.verify_password
+    real = passwords.verify_password_async
 
-    def spy(password_hash: str, password: str) -> bool:
+    async def spy(password_hash: str, password: str) -> bool:
         calls.append(password_hash)
-        return real(password_hash, password)
+        return await real(password_hash, password)
 
-    monkeypatch.setattr(login_svc, "verify_password", spy)
+    monkeypatch.setattr(login_svc, "verify_password_async", spy)
     await post_login(client, owner.email, "definitely-wrong-password")
     assert calls == [owner.password_hash]
     calls.clear()
@@ -90,8 +90,13 @@ async def test_locked_account_still_runs_one_verification(client, user, db, monk
     owner.locked_until = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
     await db.flush()
     calls: list[str] = []
-    real = passwords.verify_password
-    monkeypatch.setattr(login_svc, "verify_password", lambda h, p: (calls.append(h), real(h, p))[1])
+    real = passwords.verify_password_async
+
+    async def spy(h: str, p: str) -> bool:
+        calls.append(h)
+        return await real(h, p)
+
+    monkeypatch.setattr(login_svc, "verify_password_async", spy)
     resp = await post_login(client, owner.email, owner.raw_password)
     assert resp.status_code == 401
     assert len(calls) == 1
@@ -113,13 +118,13 @@ async def test_lockout_after_five_failures(client, user, db, clock):
     assert "auth.lockout" in actions
 
 
-def test_lock_duration_doubles_and_caps():
+def test_lock_is_capped_at_fifteen_minutes():
     assert login_svc.lock_duration(4) is None
     assert login_svc.lock_duration(5) == dt.timedelta(minutes=15)
-    assert login_svc.lock_duration(6) == dt.timedelta(minutes=30)
-    assert login_svc.lock_duration(7) == dt.timedelta(hours=1)
-    assert login_svc.lock_duration(12) == dt.timedelta(hours=24)
-    assert login_svc.lock_duration(10_000) == dt.timedelta(hours=24)
+    # Owner decision: the lock never grows beyond 15 minutes.
+    assert login_svc.lock_duration(6) == dt.timedelta(minutes=15)
+    assert login_svc.lock_duration(12) == dt.timedelta(minutes=15)
+    assert login_svc.lock_duration(10_000) == dt.timedelta(minutes=15)
 
 
 async def test_locked_correct_password_still_401(client, user, db, clock):
@@ -148,7 +153,7 @@ async def test_lock_expires_and_unlocks(client, user, db, clock):
     assert owner.locked_until is None
 
 
-async def test_repeated_lock_gets_longer(client, user, db, clock):
+async def test_repeated_lock_stays_fifteen_minutes(client, user, db, clock):
     owner = await user()
     for _ in range(5):
         await post_login(client, owner.email, "definitely-wrong-password")
@@ -156,7 +161,7 @@ async def test_repeated_lock_gets_longer(client, user, db, clock):
     await post_login(client, owner.email, "definitely-wrong-password")
     await db.refresh(owner)
     assert owner.failed_login_count == 6
-    assert owner.locked_until == clock.now + dt.timedelta(minutes=30)
+    assert owner.locked_until == clock.now + dt.timedelta(minutes=15)
 
 
 async def test_success_resets_counter(client, user, db):

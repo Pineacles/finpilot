@@ -46,7 +46,7 @@ async def enable(
     """Activate TOTP when `code` matches the pending secret. None for a wrong code."""
     if user.totp_enabled_at is not None or not user.totp_secret_enc:
         raise TotpSetupError("start TOTP setup first")
-    if not await login.verify_totp_code(db, user, code):
+    if not await login.verify_totp_checked(db, user.id, code, now):
         return None
     user.totp_enabled_at = now
     codes = await new_recovery_codes(db, user)

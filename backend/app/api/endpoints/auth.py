@@ -148,10 +148,14 @@ async def revoke_session(
 
 
 @router.post("/totp/setup", response_model=TotpSetupResponse)
+@limiter.limit(LOGIN_LIMIT)
 async def totp_setup_start(
-    body: PasswordRequest, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+    request: Request,
+    body: PasswordRequest,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
 ) -> TotpSetupResponse:
-    if not await login_svc.check_reauth_password(db, ctx.user, body.password, clock.utcnow()):
+    if not await login_svc.check_reauth_password(db, ctx.user.id, body.password, clock.utcnow()):
         await db.commit()
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
     try:
@@ -165,7 +169,9 @@ async def totp_setup_start(
 
 
 @router.post("/totp/enable", response_model=TotpEnableResponse)
+@limiter.limit(LOGIN_LIMIT)
 async def totp_enable(
+    request: Request,
     body: TotpEnableRequest,
     ctx: SessionContext = Depends(current_session),
     db: AsyncSession = Depends(get_db),
@@ -175,13 +181,16 @@ async def totp_enable(
     except totp_setup.TotpSetupError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if codes is None:
+        await db.commit()  # keep the failure count and audit row
         raise HTTPException(status_code=401, detail=INVALID_CODE)
     await db.commit()
     return TotpEnableResponse(recovery_codes=codes)
 
 
 @router.post("/totp/disable", status_code=204)
+@limiter.limit(LOGIN_LIMIT)
 async def totp_disable(
+    request: Request,
     body: TotpDisableRequest,
     ctx: SessionContext = Depends(current_session),
     db: AsyncSession = Depends(get_db),
@@ -190,8 +199,8 @@ async def totp_disable(
     user = ctx.user
     if user.totp_enabled_at is None:
         raise HTTPException(status_code=409, detail="TOTP is not enabled")
-    ok = await login_svc.check_reauth_password(db, user, body.password, now)
-    ok = ok and await login_svc.verify_totp_code(db, user, body.code)
+    ok = await login_svc.check_reauth_password(db, user.id, body.password, now)
+    ok = ok and await login_svc.verify_totp_checked(db, user.id, body.code, now)
     if not ok:
         await db.commit()
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)

@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.passwords import hash_password
+from app.core.passwords import hash_password_async
 from app.models.user import User, UserSession
 from app.services.auth import sessions
 
@@ -15,7 +15,8 @@ def normalize_email(email: str) -> str:
 async def get_user_by_email(db: AsyncSession, email: str, *, for_update: bool = False) -> User | None:
     stmt = select(User).where(User.email == normalize_email(email))
     if for_update:
-        stmt = stmt.with_for_update()
+        # populate_existing: the row lock must yield the current counters, not a stale loaded copy
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
@@ -36,7 +37,7 @@ async def end_other_sessions(db: AsyncSession, user: User, keep: UserSession) ->
 
 async def set_password(db: AsyncSession, user: User, new_password: str) -> None:
     """New hash, all sessions ended, lock cleared (reset-password)."""
-    user.password_hash = hash_password(new_password)
+    user.password_hash = await hash_password_async(new_password)
     user.failed_login_count = 0
     user.locked_until = None
     await end_all_sessions(db, user)

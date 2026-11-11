@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.audit import AuditLog
 from app.models.enums import ActorKind
 from app.services.actor import Actor
@@ -37,6 +38,7 @@ async def record(
         before=before,
         after=after,
         request_id=request_id,
+        created_at=clock.utcnow(),
     )
     db.add(row)
     await db.flush()

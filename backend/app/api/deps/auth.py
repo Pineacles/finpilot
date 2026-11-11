@@ -114,6 +114,23 @@ async def get_user_by_api_key(
     return user
 
 
+async def get_user_by_api_key_read(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Explicit read-scope marker for routes that use POST only to carry a body (previews):
+    a `read` (or `write`) key is enough whatever the method. Use it only on routes that
+    change nothing."""
+    row = await _key_from_header(request, db, x_api_key)
+    if not _scope_allows(row.scope, AgentScope.READ):
+        raise HTTPException(status_code=403, detail="API key scope does not allow this request")
+    user = await db.get(User, row.user_id)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+    return user
+
+
 async def current_actor(
     request: Request,
     x_api_key: str | None = Header(default=None),

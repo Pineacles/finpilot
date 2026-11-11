@@ -10,6 +10,7 @@ AUTH_DEPENDENCIES = {
     deps.pending_session,
     deps.current_user,
     deps.get_user_by_api_key,
+    deps.get_user_by_api_key_read,
     deps.current_actor,
 }
 

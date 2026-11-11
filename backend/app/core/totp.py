@@ -5,7 +5,6 @@ import hmac
 import pyotp
 
 from app.core import clock, crypto
-from app.core.config import settings
 
 STEP_SECONDS = 30
 ISSUER = "FinPilot"
@@ -24,14 +23,29 @@ def provisioning_uri(secret: str, email: str) -> str:
     return pyotp.TOTP(secret).provisioning_uri(name=email, issuer_name=ISSUER)
 
 
+def _usable_cipher_available() -> bool:
+    """True only when TOKEN_ENCRYPTION_KEY holds at least one parseable Fernet key."""
+    try:
+        return crypto.encryption_enabled()
+    except ValueError:  # a malformed key: Fernet() refuses it
+        return False
+
+
 def encrypt_secret(secret: str) -> str:
-    if not settings.TOKEN_ENCRYPTION_KEY.strip():
-        raise TotpUnavailableError("TOKEN_ENCRYPTION_KEY is required to store a TOTP secret")
-    return crypto.encrypt_value(secret)
+    """Encrypted form of a TOTP secret. Never returns plaintext: without a usable key it raises."""
+    if not _usable_cipher_available():
+        raise TotpUnavailableError("a valid TOKEN_ENCRYPTION_KEY is required to store a TOTP secret")
+    stored = crypto.encrypt_value(secret)
+    if not stored.startswith(crypto.PREFIX):
+        raise TotpUnavailableError("TOTP secret was not encrypted")
+    return stored
 
 
 def decrypt_secret(stored: str) -> str:
-    return crypto.decrypt_value(stored)
+    try:
+        return crypto.decrypt_value(stored)
+    except ValueError:
+        return ""
 
 
 def current_step(now: float | None = None) -> int:
