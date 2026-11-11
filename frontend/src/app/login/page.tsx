@@ -28,7 +28,11 @@ export default function LoginPage() {
     if (!/[\u0000-\u001f\\]/.test(next)) {
       try {
         const url = new URL(next, window.location.origin);
-        if (url.origin === window.location.origin) target = url.pathname + url.search;
+        if (url.origin === window.location.origin) {
+          // A path such as "/.//host" normalises to "//host", which a router
+          // would treat as another site: collapse leading slashes to one.
+          target = "/" + (url.pathname + url.search).replace(/^\/+/, "");
+        }
       } catch {
         target = "/";
       }
