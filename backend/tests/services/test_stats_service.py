@@ -10,6 +10,7 @@ Viseca settlement transactions is "Transfer": this test locks that in.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 from app.models.account import Account
 from app.models.categorization import Category
@@ -46,7 +47,7 @@ async def test_transfer_category_excluded_from_monthly_income_expense(db, user_i
                 account_id=acct.id,
                 date=date(2026, 1, 10),
                 merchant="Viseca Bill Payment",
-                amount=-500.0,
+                amount=Decimal("-500.0"),
                 currency="CHF",
                 category_id=transfer_cat.id,
             ),
@@ -56,7 +57,7 @@ async def test_transfer_category_excluded_from_monthly_income_expense(db, user_i
                 account_id=acct.id,
                 date=date(2026, 1, 12),
                 merchant="Migros",
-                amount=-50.0,
+                amount=Decimal("-50.0"),
                 currency="CHF",
                 category_id=groceries_cat.id,
             ),
@@ -84,7 +85,7 @@ async def test_transfer_category_excluded_from_yearly_income_expense(db, user_id
                 account_id=acct.id,
                 date=date(2026, 3, 1),
                 merchant="Viseca Bill Payment",
-                amount=-500.0,
+                amount=Decimal("-500.0"),
                 currency="CHF",
                 category_id=transfer_cat.id,
             ),
@@ -93,7 +94,7 @@ async def test_transfer_category_excluded_from_yearly_income_expense(db, user_id
                 account_id=acct.id,
                 date=date(2026, 3, 2),
                 merchant="Employer",
-                amount=6000.0,
+                amount=Decimal("6000.0"),
                 currency="CHF",
             ),
         ]

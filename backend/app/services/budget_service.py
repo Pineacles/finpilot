@@ -12,10 +12,12 @@ from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.categorization import Category
 from app.models.ledger import Transaction
 from app.models.planning import Budget
 from app.schemas.finance import BudgetCreate, BudgetResponse
+from app.services.user_time import user_today
 
 
 class BudgetNotFoundError(Exception):
@@ -45,7 +47,7 @@ async def list_budgets(db: AsyncSession, user_id: str) -> list[BudgetResponse]:
     )
 
     responses = []
-    today = date.today()
+    today = await user_today(db, user_id)
     for budget, cat in result.all():
         period_start, period_end = get_period_range(budget.period, today)
 
@@ -61,7 +63,7 @@ async def list_budgets(db: AsyncSession, user_id: str) -> list[BudgetResponse]:
             spent_query = spent_query.where(Transaction.category_id == budget.category_id)
 
         spent_result = await db.execute(spent_query)
-        spent = float(spent_result.scalar())
+        spent = to_decimal(spent_result.scalar())
 
         responses.append(
             BudgetResponse(
@@ -74,8 +76,8 @@ async def list_budgets(db: AsyncSession, user_id: str) -> list[BudgetResponse]:
                 start_date=budget.start_date,
                 end_date=budget.end_date,
                 spent=spent,
-                remaining=max(budget.amount - spent, 0),
-                pct_used=(spent / budget.amount * 100) if budget.amount else 0,
+                remaining=max(budget.amount - spent, ZERO),
+                pct_used=quantize_to(spent / budget.amount * 100, "0.01") if budget.amount else ZERO,
             )
         )
     return responses
@@ -94,9 +96,9 @@ async def create_budget(db: AsyncSession, user_id: str, body: BudgetCreate) -> B
         period=budget.period,
         start_date=budget.start_date,
         end_date=budget.end_date,
-        spent=0,
+        spent=ZERO,
         remaining=budget.amount,
-        pct_used=0,
+        pct_used=ZERO,
     )
 
 

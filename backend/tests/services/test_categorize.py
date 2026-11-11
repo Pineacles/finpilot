@@ -10,6 +10,7 @@ the category tree + merchant DB, and no network calls anywhere.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -163,7 +164,7 @@ async def test_history_fallback_reuses_prior_categorization(db, user_id):
         account_id=bank.id,
         date=date(2026, 2, 1),
         merchant="Acme Freelance Client",
-        amount=750.0,
+        amount=Decimal("750.0"),
         currency="CHF",
         category_id=side_income.id,
     )

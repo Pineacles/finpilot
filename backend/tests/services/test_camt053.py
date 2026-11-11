@@ -10,8 +10,7 @@ salary (RCDT/SALA).
 from __future__ import annotations
 
 from datetime import date
-
-import pytest
+from decimal import Decimal
 
 from app.services.camt053 import parse_camt053
 
@@ -148,7 +147,7 @@ def test_card_payment_merchant_extracted_without_date_or_card_suffix():
     assert card["merchant"] == "Migros Zuerich"
     assert "Karten" not in card["merchant"]
     assert "15.03.2026" not in card["merchant"]
-    assert card["amount"] == pytest.approx(-25.90)
+    assert card["amount"] == Decimal("-25.90")
     assert card["date"] == date(2026, 3, 15)
     assert card["payment_type"] == "CCRD"
 
@@ -160,7 +159,7 @@ def test_twint_else_branch_strips_twint_prefix_and_reference_digits():
     # leaving just the real merchant name.
     assert twint["merchant"] == "Coop Bern"
     assert "TWINT" not in twint["merchant"]
-    assert twint["amount"] == pytest.approx(-42.50)
+    assert twint["amount"] == Decimal("-42.50")
     assert twint["date"] == date(2026, 3, 16)
 
 
@@ -168,7 +167,7 @@ def test_icdt_standing_order_uses_creditor_name_as_merchant():
     txns = parse_camt053(_camt053_doc())
     icdt = txns[2]
     assert icdt["merchant"] == "Swisscom AG"
-    assert icdt["amount"] == pytest.approx(-89.00)
+    assert icdt["amount"] == Decimal("-89.00")
     assert icdt["payment_type"] == "ICDT"
     assert icdt["date"] == date(2026, 3, 20)
 
@@ -177,7 +176,7 @@ def test_rcdt_salary_uses_debtor_name_and_is_positive():
     txns = parse_camt053(_camt053_doc())
     sala = txns[3]
     assert sala["merchant"] == "Acme Corp AG"
-    assert sala["amount"] == pytest.approx(6500.00)
+    assert sala["amount"] == Decimal("6500.00")
     assert sala["payment_type"] == "RCDT"
     assert sala["payment_subtype"] == "SALA"
     assert sala["date"] == date(2026, 3, 25)

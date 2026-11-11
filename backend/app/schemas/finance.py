@@ -1,7 +1,10 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.core.money import MoneyIn, MoneyOut, default_currency
 
 
 # --- Categories ---
@@ -29,9 +32,9 @@ class TransactionCreate(BaseModel):
     account_id: str
     date: date
     merchant: str
-    amount: float
-    currency: str = "CHF"
-    original_amount: float | None = None
+    amount: MoneyIn
+    currency: str = Field(default_factory=default_currency)
+    original_amount: MoneyIn | None = None
     original_currency: str | None = None
     category_id: str | None = None
     notes: str | None = None
@@ -42,9 +45,9 @@ class TransactionResponse(BaseModel):
     account_id: str
     date: date
     merchant: str
-    amount: float
+    amount: MoneyOut
     currency: str
-    original_amount: float | None
+    original_amount: MoneyOut | None
     original_currency: str | None
     category_id: str | None
     category_name: str | None = None
@@ -69,7 +72,7 @@ class TransactionUpdate(BaseModel):
 class BudgetCreate(BaseModel):
     name: str
     category_id: str | None = None
-    amount: float
+    amount: MoneyIn
     period: Literal["weekly", "monthly", "yearly"] = "monthly"
     start_date: date
     end_date: date | None = None
@@ -80,13 +83,13 @@ class BudgetResponse(BaseModel):
     name: str
     category_id: str | None
     category_name: str | None = None
-    amount: float
+    amount: MoneyOut
     period: str
     start_date: date
     end_date: date | None
-    spent: float = 0.0
-    remaining: float = 0.0
-    pct_used: float = 0.0
+    spent: MoneyOut = Decimal(0)
+    remaining: MoneyOut = Decimal(0)
+    pct_used: MoneyOut = Decimal(0)
 
     model_config = {"from_attributes": True}
 
@@ -94,15 +97,15 @@ class BudgetResponse(BaseModel):
 # --- Savings Goals ---
 class SavingsGoalCreate(BaseModel):
     name: str
-    target_amount: float
-    current_amount: float = 0.0
+    target_amount: MoneyIn
+    current_amount: MoneyIn = Decimal(0)
     target_date: date | None = None
-    currency: str = "CHF"
+    currency: str = Field(default_factory=default_currency)
 
 
 class SavingsGoalUpdate(BaseModel):
-    current_amount: float | None = None
-    target_amount: float | None = None
+    current_amount: MoneyIn | None = None
+    target_amount: MoneyIn | None = None
     target_date: date | None = None
     name: str | None = None
 
@@ -110,11 +113,11 @@ class SavingsGoalUpdate(BaseModel):
 class SavingsGoalResponse(BaseModel):
     id: str
     name: str
-    target_amount: float
-    current_amount: float
+    target_amount: MoneyOut
+    current_amount: MoneyOut
     target_date: date | None
     currency: str
-    progress_pct: float = 0.0
+    progress_pct: MoneyOut = Decimal(0)
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -125,8 +128,8 @@ class MilestoneCreate(BaseModel):
     name: str
     description: str | None = None
     target_date: date | None = None
-    target_net_worth: float | None = None
-    target_savings: float | None = None
+    target_net_worth: MoneyIn | None = None
+    target_savings: MoneyIn | None = None
 
 
 class MilestoneResponse(BaseModel):
@@ -134,8 +137,8 @@ class MilestoneResponse(BaseModel):
     name: str
     description: str | None
     target_date: date | None
-    target_net_worth: float | None
-    target_savings: float | None
+    target_net_worth: MoneyOut | None
+    target_savings: MoneyOut | None
     achieved: bool
     achieved_at: datetime | None
 
@@ -145,8 +148,8 @@ class MilestoneResponse(BaseModel):
 # --- Recurring Expenses ---
 class RecurringExpenseCreate(BaseModel):
     name: str
-    amount: float
-    currency: str = "CHF"
+    amount: MoneyIn
+    currency: str = Field(default_factory=default_currency)
     frequency: Literal["weekly", "monthly", "quarterly", "yearly"] = "monthly"
     next_due_date: date
     category_id: str | None = None
@@ -155,7 +158,7 @@ class RecurringExpenseCreate(BaseModel):
 class RecurringExpenseResponse(BaseModel):
     id: str
     name: str
-    amount: float
+    amount: MoneyOut
     currency: str
     frequency: str
     next_due_date: date
@@ -168,7 +171,7 @@ class RecurringExpenseResponse(BaseModel):
 
 class RecurringExpenseUpdate(BaseModel):
     name: str | None = None
-    amount: float | None = None
+    amount: MoneyIn | None = None
     currency: str | None = None
     frequency: Literal["weekly", "monthly", "quarterly", "yearly"] | None = None
     next_due_date: date | None = None
@@ -179,7 +182,7 @@ class RecurringExpenseUpdate(BaseModel):
 # --- Recurring detection (auto-suggested from transaction history) ---
 class RecurringSuggestionResponse(BaseModel):
     merchant: str
-    amount: float
+    amount: MoneyOut
     currency: str
     frequency: str
     next_due_date: date
@@ -190,6 +193,6 @@ class RecurringSuggestionResponse(BaseModel):
 # --- Cash Flow ---
 class CashFlowMonth(BaseModel):
     month: str
-    income: float
-    expenses: float
-    net: float
+    income: MoneyOut
+    expenses: MoneyOut
+    net: MoneyOut

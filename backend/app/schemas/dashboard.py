@@ -1,4 +1,8 @@
+from decimal import Decimal
+
 from pydantic import BaseModel
+
+from app.core.money import MoneyIn, MoneyOut
 
 
 class AccountBalance(BaseModel):
@@ -6,7 +10,7 @@ class AccountBalance(BaseModel):
     name: str
     type: str
     currency: str
-    balance: float | None = 0.0
+    balance: MoneyOut | None = Decimal(0)
 
     model_config = {"from_attributes": True}
 
@@ -15,7 +19,7 @@ class RecentTransaction(BaseModel):
     id: str
     date: str
     merchant: str
-    amount: float
+    amount: MoneyOut
     currency: str
     category_name: str | None = None
 
@@ -24,10 +28,10 @@ class RecentTransaction(BaseModel):
 
 class OverviewResponse(BaseModel):
     display_name: str
-    net_worth: float
-    portfolio_value: float
-    portfolio_pnl: float
-    portfolio_pnl_pct: float
+    net_worth: MoneyOut
+    portfolio_value: MoneyOut
+    portfolio_pnl: MoneyOut
+    portfolio_pnl_pct: MoneyOut
     accounts: list[AccountBalance]
     recent_transactions: list[RecentTransaction]
     budget_health: list[dict]
@@ -44,19 +48,19 @@ class AccountOut(BaseModel):
     name: str
     type: str
     currency: str
-    balance: float
+    balance: MoneyOut
     balance_date: str | None = None
     settlement_patterns: list[str] | None = None
 
 
 class SetBalanceRequest(BaseModel):
-    balance: float
+    balance: MoneyIn
 
 
 class SetBalanceResponse(BaseModel):
     status: str
-    previous_balance: float | None
-    new_balance: float
+    previous_balance: MoneyOut | None
+    new_balance: MoneyOut
     balance_date: str
 
 

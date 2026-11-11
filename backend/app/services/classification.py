@@ -13,12 +13,12 @@ Classification sources, in order of authority:
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 
 import httpx
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import utcnow
 from app.models.portfolio import SymbolClassification
 
 logger = logging.getLogger(__name__)
@@ -178,7 +178,7 @@ async def set_classification(
             return existing
         existing.asset_type = asset_type
         existing.source = source
-        existing.updated_at = datetime.now(UTC)
+        existing.updated_at = utcnow()
         await db.commit()
         return existing
 

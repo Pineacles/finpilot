@@ -4,14 +4,16 @@ recommendations."""
 
 from pydantic import BaseModel
 
+from app.core.money import MoneyOut
+
 
 class WatchlistItemOut(BaseModel):
     id: str
     symbol: str
     added_at: str | None
-    price: float | None
-    change: float | None
-    change_pct: float | None
+    price: MoneyOut | None
+    change: MoneyOut | None
+    change_pct: MoneyOut | None
     currency: str | None
     name: str | None
     quote_unavailable: bool = False

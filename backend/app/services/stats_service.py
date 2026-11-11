@@ -5,17 +5,20 @@ API-key agent router (agent_finance_router.py).
 """
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, case, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.ledger import Transaction
 from app.models.planning import Budget, RecurringExpense
 from app.models.portfolio import PortfolioSnapshot
 from app.services.account_service import api_account_type
+from app.services.user_time import user_today
 
 # Category names that represent internal money movement (not real income/
 # expense) and should be excluded from income/expense/category aggregates.
@@ -59,10 +62,18 @@ async def get_transfer_category_ids(db: AsyncSession, user_id: str) -> set[str]:
     return {r[0] for r in transfer_cats.all()}
 
 
+def _pct(part: Decimal, whole: Decimal) -> Decimal:
+    return quantize_to(part / whole * 100, "0.01") if whole else ZERO
+
+
+def _avg(total: Decimal, count: Decimal | int) -> Decimal:
+    return quantize_to(total / count, "0.01") if count else ZERO
+
+
 async def monthly_stats(
     db: AsyncSession, user_id: str, year: int | None = None, month: int | None = None
 ) -> dict:
-    today = date.today()
+    today = await user_today(db, user_id)
     y = year or today.year
     m = month or today.month
     month_start = date(y, m, 1)
@@ -94,20 +105,24 @@ async def monthly_stats(
             ).where(and_(*conditions))
         )
         row = result.one()
-        return {"income": float(row.income), "expenses": float(row.expenses), "txn_count": int(row.txn_count)}
+        return {
+            "income": to_decimal(row.income),
+            "expenses": to_decimal(row.expenses),
+            "txn_count": int(row.txn_count),
+        }
 
     current = await _period_totals(month_start, month_end)
     previous = await _period_totals(prev_start, prev_end)
 
     current["net"] = current["income"] - current["expenses"]
-    current["savings_rate"] = (current["net"] / current["income"] * 100) if current["income"] else 0
+    current["savings_rate"] = _pct(current["net"], current["income"])
     days_elapsed = min((today - month_start).days + 1, (month_end - month_start).days + 1)
-    current["avg_daily_spend"] = current["expenses"] / days_elapsed if days_elapsed else 0
+    current["avg_daily_spend"] = _avg(current["expenses"], days_elapsed)
 
     # Month-over-month change
     mom = {}
     for key in ["income", "expenses", "net"]:
-        prev_val = previous.get(key, previous["income"] - previous["expenses"] if key == "net" else 0)
+        prev_val = previous.get(key, previous["income"] - previous["expenses"] if key == "net" else ZERO)
         if key == "net":
             prev_val = previous["income"] - previous["expenses"]
         curr_val = current[key]
@@ -115,7 +130,7 @@ async def monthly_stats(
             "current": curr_val,
             "previous": prev_val,
             "change": curr_val - prev_val,
-            "change_pct": ((curr_val - prev_val) / prev_val * 100) if prev_val else 0,
+            "change_pct": _pct(curr_val - prev_val, prev_val),
         }
 
     # Spending by category
@@ -145,7 +160,7 @@ async def monthly_stats(
             "id": r.id,
             "name": r.name or "Uncategorized",
             "color": r.color,
-            "total": float(r.total),
+            "total": to_decimal(r.total),
             "count": int(r.count),
         }
         for r in cat_result.all()
@@ -171,7 +186,7 @@ async def monthly_stats(
         .limit(10)
     )
     top_merchants = [
-        {"merchant": r.merchant, "total": float(r.total), "count": int(r.count)}
+        {"merchant": r.merchant, "total": to_decimal(r.total), "count": int(r.count)}
         for r in merchant_result.all()
     ]
 
@@ -192,11 +207,11 @@ async def monthly_stats(
         .group_by(Transaction.date)
         .order_by(Transaction.date)
     )
-    daily_spend = [{"date": r.date.isoformat(), "amount": float(r.total)} for r in daily_result.all()]
+    daily_spend = [{"date": r.date.isoformat(), "amount": to_decimal(r.total)} for r in daily_result.all()]
 
     # Cumulative spending (for velocity curve)
     cumulative = []
-    running = 0
+    running = ZERO
     for d in daily_spend:
         running += d["amount"]
         cumulative.append({"date": d["date"], "cumulative": running})
@@ -219,15 +234,15 @@ async def monthly_stats(
         )
         if budget.category_id:
             spent_q = spent_q.where(Transaction.category_id == budget.category_id)
-        spent = float((await db.execute(spent_q)).scalar())
+        spent = to_decimal((await db.execute(spent_q)).scalar())
         budget_vs_actual.append(
             {
                 "name": budget.name,
                 "category": cat.name if cat else "All",
                 "budget": budget.amount,
                 "spent": spent,
-                "remaining": max(budget.amount - spent, 0),
-                "pct": (spent / budget.amount * 100) if budget.amount else 0,
+                "remaining": max(budget.amount - spent, ZERO),
+                "pct": _pct(spent, budget.amount),
             }
         )
 
@@ -237,7 +252,7 @@ async def monthly_stats(
             and_(RecurringExpense.user_id == user_id, RecurringExpense.active == True)
         )
     )
-    recurring_total = float(rec_result.scalar())
+    recurring_total = to_decimal(rec_result.scalar())
 
     # Spending by account (bank vs credit card)
     acct_result = await db.execute(
@@ -260,7 +275,12 @@ async def monthly_stats(
         .group_by(Account.name, Account.kind)
     )
     account_breakdown = [
-        {"name": r.name, "type": api_account_type(r.kind), "total": float(r.total), "count": int(r.count)}
+        {
+            "name": r.name,
+            "type": api_account_type(r.kind),
+            "total": to_decimal(r.total),
+            "count": int(r.count),
+        }
         for r in acct_result.all()
     ]
 
@@ -275,14 +295,15 @@ async def monthly_stats(
         "budget_vs_actual": budget_vs_actual,
         "recurring_vs_discretionary": {
             "recurring": recurring_total,
-            "discretionary": max(current["expenses"] - recurring_total, 0),
+            "discretionary": max(current["expenses"] - recurring_total, ZERO),
         },
         "account_breakdown": account_breakdown,
     }
 
 
 async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) -> dict:
-    y = year or date.today().year
+    today = await user_today(db, user_id)
+    y = year or today.year
     year_start = date(y, 1, 1)
     year_end = date(y, 12, 31)
     prev_year_start = date(y - 1, 1, 1)
@@ -311,16 +332,20 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             ).where(and_(*conditions))
         )
         row = result.one()
-        return {"income": float(row.income), "expenses": float(row.expenses), "txn_count": int(row.txn_count)}
+        return {
+            "income": to_decimal(row.income),
+            "expenses": to_decimal(row.expenses),
+            "txn_count": int(row.txn_count),
+        }
 
     current = await _year_totals(year_start, year_end)
     previous = await _year_totals(prev_year_start, prev_year_end)
 
     current["net"] = current["income"] - current["expenses"]
-    current["savings_rate"] = (current["net"] / current["income"] * 100) if current["income"] else 0
-    months_elapsed = min((date.today() - year_start).days / 30.44, 12)
-    current["avg_monthly_spend"] = current["expenses"] / months_elapsed if months_elapsed else 0
-    current["avg_monthly_income"] = current["income"] / months_elapsed if months_elapsed else 0
+    current["savings_rate"] = _pct(current["net"], current["income"])
+    months_elapsed = min(Decimal((today - year_start).days) / Decimal("30.44"), Decimal(12))
+    current["avg_monthly_spend"] = _avg(current["expenses"], months_elapsed)
+    current["avg_monthly_income"] = _avg(current["income"], months_elapsed)
 
     # YoY change
     yoy = {}
@@ -331,14 +356,14 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             "current": curr_val,
             "previous": prev_val,
             "change": curr_val - prev_val,
-            "change_pct": ((curr_val - prev_val) / prev_val * 100) if prev_val else 0,
+            "change_pct": _pct(curr_val - prev_val, prev_val),
         }
     prev_net = previous["income"] - previous["expenses"]
     yoy["net"] = {
         "current": current["net"],
         "previous": prev_net,
         "change": current["net"] - prev_net,
-        "change_pct": ((current["net"] - prev_net) / abs(prev_net) * 100) if prev_net else 0,
+        "change_pct": _pct(current["net"] - prev_net, abs(prev_net)),
     }
 
     # Monthly breakdown for the year
@@ -361,9 +386,9 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
     monthly = [
         {
             "month": int(r.month),
-            "income": float(r.income),
-            "expenses": float(r.expenses),
-            "net": float(r.income) - float(r.expenses),
+            "income": to_decimal(r.income),
+            "expenses": to_decimal(r.expenses),
+            "net": to_decimal(r.income) - to_decimal(r.expenses),
         }
         for r in monthly_result.all()
     ]
@@ -394,7 +419,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             "id": r.id,
             "name": r.name or "Uncategorized",
             "color": r.color,
-            "total": float(r.total),
+            "total": to_decimal(r.total),
             "count": int(r.count),
         }
         for r in cat_result.all()
@@ -424,7 +449,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             .order_by("month")
         )
         for r in trend_result.all():
-            category_trends.append({"month": int(r.month), "category": r.name, "total": float(r.total)})
+            category_trends.append({"month": int(r.month), "category": r.name, "total": to_decimal(r.total)})
 
     # Net worth change (portfolio snapshots)
     snapshots_result = await db.execute(
@@ -457,7 +482,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
         .limit(10)
     )
     top_merchants = [
-        {"merchant": r.merchant, "total": float(r.total), "count": int(r.count)}
+        {"merchant": r.merchant, "total": to_decimal(r.total), "count": int(r.count)}
         for r in merchant_result.all()
     ]
 

@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel
 
+from app.core.money import MoneyOut
+
 
 class StatsPeriod(BaseModel):
     year: int
@@ -11,65 +13,65 @@ class StatsPeriod(BaseModel):
 
 
 class PeriodTotals(BaseModel):
-    income: float
-    expenses: float
+    income: MoneyOut
+    expenses: MoneyOut
     txn_count: int
-    net: float | None = None
-    savings_rate: float | None = None
-    avg_daily_spend: float | None = None
-    avg_monthly_spend: float | None = None
-    avg_monthly_income: float | None = None
+    net: MoneyOut | None = None
+    savings_rate: MoneyOut | None = None
+    avg_daily_spend: MoneyOut | None = None
+    avg_monthly_spend: MoneyOut | None = None
+    avg_monthly_income: MoneyOut | None = None
 
 
 class ComparisonEntry(BaseModel):
-    current: float
-    previous: float
-    change: float
-    change_pct: float
+    current: MoneyOut
+    previous: MoneyOut
+    change: MoneyOut
+    change_pct: MoneyOut
 
 
 class CategoryTotal(BaseModel):
     id: str | None
     name: str
     color: str | None
-    total: float
+    total: MoneyOut
     count: int
 
 
 class MerchantTotal(BaseModel):
     merchant: str
-    total: float
+    total: MoneyOut
     count: int
 
 
 class DailySpend(BaseModel):
     date: str
-    amount: float
+    amount: MoneyOut
 
 
 class CumulativeSpend(BaseModel):
     date: str
-    cumulative: float
+    cumulative: MoneyOut
 
 
 class BudgetVsActual(BaseModel):
     name: str
     category: str
-    budget: float
-    spent: float
-    remaining: float
-    pct: float
+    budget: MoneyOut
+    spent: MoneyOut
+    remaining: MoneyOut
+    pct: MoneyOut
 
 
 class RecurringVsDiscretionary(BaseModel):
-    recurring: float
-    discretionary: float
+    recurring: MoneyOut
+    discretionary: MoneyOut
 
 
 class AccountBreakdown(BaseModel):
     name: str
     type: str
-    total: float
+    total: MoneyOut
     count: int
 
 
@@ -88,21 +90,21 @@ class MonthlyStatsResponse(BaseModel):
 
 class MonthlyBreakdown(BaseModel):
     month: int
-    income: float
-    expenses: float
-    net: float
+    income: MoneyOut
+    expenses: MoneyOut
+    net: MoneyOut
 
 
 class CategoryTrend(BaseModel):
     month: int
     category: str | None
-    total: float
+    total: MoneyOut
 
 
 class NetWorthPoint(BaseModel):
     date: str
-    value: float
-    pnl: float
+    value: MoneyOut
+    pnl: MoneyOut
 
 
 class YearlyStatsResponse(BaseModel):

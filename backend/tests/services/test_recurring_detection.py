@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 from app.models.account import Account
 from app.models.ledger import Transaction
@@ -46,7 +47,7 @@ def test_monthly_recurring_detected():
     assert s.merchant == "Netflix"
     assert s.frequency == "monthly"
     assert s.occurrences == 4
-    assert abs(s.amount - 15.90) < 0.01
+    assert s.amount == Decimal("15.90")
     assert s.next_due_date == date(2026, 5, 15)
 
 
@@ -166,7 +167,7 @@ async def test_detect_recurring_expenses_excludes_tracked_and_scopes_by_user(db,
         RecurringExpense(
             user_id=user_id,
             name="Netflix",
-            amount=15.90,
+            amount=Decimal("15.90"),
             currency="CHF",
             frequency="monthly",
             next_due_date=date(2026, 5, 15),

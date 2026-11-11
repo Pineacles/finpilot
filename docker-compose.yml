@@ -25,6 +25,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finpilot}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-finpilot}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-CHF}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Zurich}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3010}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANALYSIS_MODEL: ${ANALYSIS_MODEL:-claude-haiku-4-5-20251001}

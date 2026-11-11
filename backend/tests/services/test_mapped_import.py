@@ -5,6 +5,7 @@ the shared pipeline (dedup + settlement all apply identically)."""
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
@@ -21,29 +22,29 @@ from app.services.seed_merchants import seed_merchants
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        ("1'234.50", 1234.50),
-        ("1234.50", 1234.50),
-        ("-1'234.50", -1234.50),
-        ("(123.45)", -123.45),
-        ("123.45-", -123.45),
-        ("+50.00", 50.00),
+        ("1'234.50", Decimal("1234.50")),
+        ("1234.50", Decimal("1234.50")),
+        ("-1'234.50", Decimal("-1234.50")),
+        ("(123.45)", Decimal("-123.45")),
+        ("123.45-", Decimal("-123.45")),
+        ("+50.00", Decimal("50.00")),
     ],
 )
 def test_parse_swiss_amount_dot_decimal(raw, expected):
-    assert mapped_import.parse_swiss_amount(raw, ".") == pytest.approx(expected)
+    assert mapped_import.parse_swiss_amount(raw, ".") == expected
 
 
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        ("1'234,50", 1234.50),
-        ("1.234,50", 1234.50),
-        ("-1'234,50", -1234.50),
-        ("(1.234,50)", -1234.50),
+        ("1'234,50", Decimal("1234.50")),
+        ("1.234,50", Decimal("1234.50")),
+        ("-1'234,50", Decimal("-1234.50")),
+        ("(1.234,50)", Decimal("-1234.50")),
     ],
 )
 def test_parse_swiss_amount_comma_decimal(raw, expected):
-    assert mapped_import.parse_swiss_amount(raw, ",") == pytest.approx(expected)
+    assert mapped_import.parse_swiss_amount(raw, ",") == expected
 
 
 def test_parse_swiss_amount_empty_raises():
@@ -91,9 +92,9 @@ def test_parse_mapped_csv_single_amount_column():
     txns = mapped_import.parse_mapped_csv(content, mapping)
     assert len(txns) == 2
     assert txns[0]["date"] == date(2026, 3, 15)
-    assert txns[0]["amount"] == pytest.approx(-1234.50)
+    assert txns[0]["amount"] == Decimal("-1234.50")
     assert txns[0]["merchant"] == "Kreditkartenabrechnung Cumulus"
-    assert txns[1]["amount"] == pytest.approx(250.0)
+    assert txns[1]["amount"] == Decimal("250.0")
 
 
 def test_parse_mapped_csv_debit_credit_split_and_invert():
@@ -106,8 +107,8 @@ def test_parse_mapped_csv_debit_credit_split_and_invert():
         date_format="%d.%m.%Y",
     )
     txns = mapped_import.parse_mapped_csv(content, mapping)
-    assert txns[0]["amount"] == pytest.approx(-120.0)  # debit -> negative
-    assert txns[1]["amount"] == pytest.approx(500.0)  # credit -> positive
+    assert txns[0]["amount"] == Decimal("-120.0")  # debit -> negative
+    assert txns[1]["amount"] == Decimal("500.0")  # credit -> positive
 
     inverted_mapping = mapped_import.ColumnMapping(
         date_col="Date",
@@ -118,8 +119,8 @@ def test_parse_mapped_csv_debit_credit_split_and_invert():
         invert_amount=True,
     )
     inverted = mapped_import.parse_mapped_csv(content, inverted_mapping)
-    assert inverted[0]["amount"] == pytest.approx(120.0)
-    assert inverted[1]["amount"] == pytest.approx(-500.0)
+    assert inverted[0]["amount"] == Decimal("120.0")
+    assert inverted[1]["amount"] == Decimal("-500.0")
 
 
 def test_parse_mapped_csv_requires_amount_or_debit_credit():

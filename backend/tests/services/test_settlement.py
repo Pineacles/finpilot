@@ -10,8 +10,8 @@ there (piggybacking on its existing dedup) rather than called directly.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
-import pytest
 from sqlalchemy import and_, select
 
 from app.models.account import Account
@@ -98,7 +98,7 @@ async def test_settlement_detected_from_camt053_import(db, user_id):
     assert len(result["settlements"]) == 1
     settle = result["settlements"][0]
     assert settle["skipped"] is False
-    assert settle["settled_amount"] == pytest.approx(1000.0)
+    assert settle["settled_amount"] == Decimal("1000.0")
     assert settle["card_account_id"] == card.id
 
     # Import log surfaces the human-readable settlement line
@@ -124,7 +124,7 @@ async def test_settlement_detected_from_camt053_import(db, user_id):
             )
         )
     ).scalar_one()
-    assert offset.amount == pytest.approx(1000.0)
+    assert offset.amount == Decimal("1000.0")
     assert offset.date == date(2026, 1, 31)
     assert offset.category_id == transfer_cat.id
 
@@ -145,7 +145,7 @@ async def test_two_consecutive_settlement_cycles_with_purchases_between(db, user
     r1 = await import_transactions(
         db, user_id, bank.id, _camt053("1000.00", "2026-01-31", "REF-JAN"), use_ai=False
     )
-    assert r1["settlements"][0]["settled_amount"] == pytest.approx(1000.0)
+    assert r1["settlements"][0]["settled_amount"] == Decimal("1000.0")
     await db.refresh(card)
     assert await account_service.compute_account_balance(db, user_id, card) == 0
 
@@ -153,12 +153,12 @@ async def test_two_consecutive_settlement_cycles_with_purchases_between(db, user
     await _add_card_purchase(db, user_id, card.id, date(2026, 2, 3), -200)
     await _add_card_purchase(db, user_id, card.id, date(2026, 2, 18), -150)
     await db.refresh(card)
-    assert await account_service.compute_account_balance(db, user_id, card) == pytest.approx(-350)
+    assert await account_service.compute_account_balance(db, user_id, card) == Decimal("-350")
 
     r2 = await import_transactions(
         db, user_id, bank.id, _camt053("350.00", "2026-02-28", "REF-FEB"), use_ai=False
     )
-    assert r2["settlements"][0]["settled_amount"] == pytest.approx(350.0)
+    assert r2["settlements"][0]["settled_amount"] == Decimal("350.0")
 
     await db.refresh(card)
     balance_after_2 = await account_service.compute_account_balance(db, user_id, card)
@@ -267,7 +267,7 @@ async def test_custom_settlement_patterns_used_when_configured(db, user_id):
     xml_custom = _camt053("500.00", "2026-02-01", "REF-2", creditor="MyCard Issuer Co")
     result2 = await import_transactions(db, user_id, bank.id, xml_custom, use_ai=False)
     assert len(result2["settlements"]) == 1
-    assert result2["settlements"][0]["settled_amount"] == pytest.approx(500.0)
+    assert result2["settlements"][0]["settled_amount"] == Decimal("500.0")
 
 
 async def test_settlement_transactions_excluded_from_stats(db, user_id):
@@ -284,5 +284,5 @@ async def test_settlement_transactions_excluded_from_stats(db, user_id):
     # Only the original CHF 1000 card purchase counts as a real expense:
     # neither the CHF 1000 bank payment (Transfer) nor the CHF 1000 card
     # offset (Transfer) should add to expenses/income.
-    assert stats["summary"]["expenses"] == pytest.approx(1000.0)
-    assert stats["summary"]["income"] == pytest.approx(0.0)
+    assert stats["summary"]["expenses"] == Decimal("1000.0")
+    assert stats["summary"]["income"] == Decimal("0.0")

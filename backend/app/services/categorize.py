@@ -14,6 +14,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from thefuzz import fuzz
 
+from app.core.money import default_currency
 from app.models.categorization import Category, Merchant
 from app.models.ledger import Transaction
 from app.services import classifier
@@ -158,7 +160,7 @@ async def categorize_transaction(
     db: AsyncSession,
     user_id: str,
     description: str,
-    amount: float,
+    amount: Decimal,
     counterparty: str = "",
     payment_method: str = "",
 ) -> tuple[str | None, str, str, float]:
@@ -394,7 +396,10 @@ def _build_prompt(
     user steer a one-off AI categorization run); it takes priority over the
     built-in rules.
     """
-    txn_lines = "\n".join(f"{i + 1}. {t['merchant']} | CHF {t['amount']}" for i, t in enumerate(chunk))
+    txn_lines = "\n".join(
+        f"{i + 1}. {t['merchant']} | {t.get('currency') or default_currency()} {t['amount']}"
+        for i, t in enumerate(chunk)
+    )
 
     custom_block = (
         f"\nUser rules (follow these with priority over the rules below):\n{custom_rules}\n"
