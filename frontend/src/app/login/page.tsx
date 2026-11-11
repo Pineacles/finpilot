@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { api, ApiError } from "@/lib/api";
 import { motion } from "motion/react";
 import { useAuth } from "@/lib/auth";
 import { TrendingUp, Loader2, Sun, Moon } from "lucide-react";
@@ -11,7 +13,25 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [dark, setDark] = useState(false);
-  const { login } = useAuth();
+  const [step, setStep] = useState<"password" | "totp">("password");
+  const [code, setCode] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const { login, verifyTotp } = useAuth();
+  const router = useRouter();
+
+  // Only same-site relative paths; anything else goes to the dashboard.
+  const goNext = () => {
+    const next = new URLSearchParams(window.location.search).get("next") || "/";
+    router.push(next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/");
+  };
+
+  // The session cookie is SameSite=Strict, so a first navigation from another
+  // site arrives without it and lands here; the same-origin call below does
+  // carry it. Already signed in: continue to the page that was asked for.
+  useEffect(() => {
+    api.me().then(goNext).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const stored = localStorage.getItem("theme");
@@ -29,14 +49,39 @@ export default function LoginPage() {
     localStorage.setItem("theme", next ? "dark" : "light");
   };
 
+  const failureMessage = (err: unknown, generic: string) => {
+    if (err instanceof ApiError && err.status === 429) {
+      return "Too many attempts. Please wait a few minutes and try again.";
+    }
+    // Wrong password, unknown user and a locked account all look the same.
+    return generic;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      await login(email, password);
+      if (step === "password") {
+        const result = await login(email, password);
+        if (result === "totp_required") {
+          setPassword("");
+          setStep("totp");
+        } else {
+          goNext();
+        }
+      } else {
+        const value = code.trim();
+        await verifyTotp(useRecovery ? { recovery_code: value } : { code: value });
+        goNext();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(
+        failureMessage(
+          err,
+          step === "password" ? "Sign in failed. Check your details and try again." : "That code was not accepted.",
+        ),
+      );
     } finally {
       setLoading(false);
     }
@@ -82,32 +127,71 @@ export default function LoginPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
-                Username
-              </label>
-              <input
-                type="text"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full h-12 rounded-xl bg-accent px-4 text-[14px] border-0 outline-none focus:ring-2 focus:ring-primary/40 transition-all placeholder:text-muted-foreground"
-                placeholder="Enter username"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
-                Password
-              </label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full h-12 rounded-xl bg-accent px-4 text-[14px] border-0 outline-none focus:ring-2 focus:ring-primary/40 transition-all placeholder:text-muted-foreground"
-                placeholder="Enter password"
-                required
-              />
-            </div>
+            {step === "password" ? (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+                    E-mail
+                  </label>
+                  <input
+                    type="email"
+                    autoComplete="username"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full h-12 rounded-xl bg-accent px-4 text-[14px] border-0 outline-none focus:ring-2 focus:ring-primary/40 transition-all placeholder:text-muted-foreground"
+                    placeholder="you@example.com"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+                    Password
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full h-12 rounded-xl bg-accent px-4 text-[14px] border-0 outline-none focus:ring-2 focus:ring-primary/40 transition-all placeholder:text-muted-foreground"
+                    placeholder="Enter password"
+                    required
+                  />
+                </div>
+              </>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+                  {useRecovery ? "Recovery code" : "Authentication code"}
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  autoComplete="one-time-code"
+                  inputMode={useRecovery ? "text" : "numeric"}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  className="w-full h-12 rounded-xl bg-accent px-4 text-[14px] border-0 outline-none focus:ring-2 focus:ring-primary/40 transition-all placeholder:text-muted-foreground"
+                  placeholder={useRecovery ? "XXXX-XXXX-XXXX-XXXX" : "6-digit code"}
+                  required
+                />
+                <div className="mt-3 flex justify-between text-[12px] text-muted-foreground">
+                  <button
+                    type="button"
+                    className="underline cursor-pointer"
+                    onClick={() => { setUseRecovery(!useRecovery); setCode(""); setError(""); }}
+                  >
+                    {useRecovery ? "Use an authentication code" : "Use a recovery code"}
+                  </button>
+                  <button
+                    type="button"
+                    className="underline cursor-pointer"
+                    onClick={() => { setStep("password"); setCode(""); setUseRecovery(false); setError(""); }}
+                  >
+                    Back
+                  </button>
+                </div>
+              </div>
+            )}
 
             {error && (
               <motion.p
@@ -126,7 +210,7 @@ export default function LoginPage() {
               style={{ boxShadow: "0 12px 28px -10px rgba(59,130,246,0.55)" }}
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {loading ? "Signing in…" : "Sign In"}
+              {loading ? "Signing in…" : step === "password" ? "Sign In" : "Verify"}
             </button>
           </form>
         </div>

@@ -1,77 +1,89 @@
 "use client";
 
-import { createContext, useContext, useSyncExternalStore, ReactNode } from "react";
-import { useRouter } from "next/navigation";
-import { api } from "./api";
+import { createContext, useContext, useEffect, ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePathname, useRouter } from "next/navigation";
+import { api, ApiError, type Me } from "./api";
 
+// The session lives in an HttpOnly cookie that only the backend sets and
+// clears. The signed-in state is whatever GET /api/auth/me says.
 interface AuthCtx {
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
+  isLoading: boolean;
+  user: Me | null;
+  login: (email: string, password: string) => Promise<"ok" | "totp_required">;
+  verifyTotp: (input: { code: string } | { recovery_code: string }) => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthCtx>({
   isAuthenticated: false,
-  login: async () => {},
-  logout: () => {},
+  isLoading: true,
+  user: null,
+  login: async () => "ok",
+  verifyTotp: async () => {},
+  logout: async () => {},
 });
 
-// Auth state lives in localStorage, outside React. We read it via
-// useSyncExternalStore rather than mirroring it into useState + an effect:
-// that would mean calling setState synchronously in an effect body
-// (react-hooks/set-state-in-effect) and briefly render the wrong value on
-// every mount. useSyncExternalStore instead renders `getServerSnapshot`
-// (unauthenticated) during SSR/first paint, then swaps in the real
-// `getSnapshot` value as soon as the client can read localStorage, with no
-// hydration-mismatch warning, which is exactly what it's designed for.
-type AuthListener = () => void;
-let authListeners: AuthListener[] = [];
-
-function notifyAuthChange() {
-  authListeners.forEach((listener) => listener());
-}
-
-function subscribeAuth(callback: AuthListener) {
-  authListeners.push(callback);
-  window.addEventListener("storage", callback);
-  return () => {
-    authListeners = authListeners.filter((l) => l !== callback);
-    window.removeEventListener("storage", callback);
-  };
-}
-
-function getAuthSnapshot() {
-  return !!localStorage.getItem("token");
-}
-
-function getAuthServerSnapshot() {
-  return false;
-}
+export const ME_KEY = ["me"] as const;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const isAuthenticated = useSyncExternalStore(subscribeAuth, getAuthSnapshot, getAuthServerSnapshot);
   const router = useRouter();
+  const pathname = usePathname();
+  const queryClient = useQueryClient();
 
-  const login = async (email: string, password: string) => {
-    const data = await api.login(email, password);
-    localStorage.setItem("token", data.access_token);
-    localStorage.setItem("refreshToken", data.refresh_token);
-    // Set cookie for middleware auth check
-    document.cookie = `token=${data.access_token}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`;
-    notifyAuthChange();
-    router.push("/");
+  const { data, isLoading } = useQuery({
+    queryKey: ME_KEY,
+    queryFn: async () => {
+      try {
+        return await api.me();
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return null;
+        throw err;
+      }
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  // A cookie that is present but no longer valid (expired, revoked, signed out
+  // elsewhere): the proxy only checks for presence, so send the user to /login.
+  useEffect(() => {
+    if (!isLoading && !data && pathname !== "/login") {
+      const here = window.location.pathname + window.location.search;
+      router.replace(here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`);
+    }
+  }, [isLoading, data, pathname, router]);
+
+  const finishLogin = async () => {
+    await queryClient.invalidateQueries({ queryKey: ME_KEY });
   };
 
-  const logout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("refreshToken");
-    document.cookie = "token=; path=/; max-age=0";
-    notifyAuthChange();
-    router.push("/login");
+  const login = async (email: string, password: string) => {
+    const { status } = await api.login(email, password);
+    if (status === "ok") await finishLogin();
+    return status;
+  };
+
+  const verifyTotp = async (input: { code: string } | { recovery_code: string }) => {
+    await api.totp(input);
+    await finishLogin();
+  };
+
+  const logout = async () => {
+    try {
+      await api.logout();
+    } finally {
+      // Drop every cached answer of the previous user before showing /login.
+      queryClient.clear();
+      router.push("/login");
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ isAuthenticated, login, logout }}>
+    <AuthContext.Provider
+      value={{ isAuthenticated: !!data, isLoading, user: data ?? null, login, verifyTotp, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

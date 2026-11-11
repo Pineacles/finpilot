@@ -15,6 +15,10 @@ const jetbrains = JetBrains_Mono({
   weight: ["400", "500"],
 });
 
+// The CSP nonce is generated per request, so pages must be rendered per
+// request: a prerendered page could not carry it.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "FinPilot",
   description: "Finance & Stock Dashboard",

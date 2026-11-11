@@ -197,3 +197,36 @@ export interface AiTestResult {
   results: { merchant: string; category: string; confidence: number }[];
 }
 
+
+// Auth and agent keys (backend/app/schemas/auth.py)
+export interface Me {
+  id: string;
+  email: string;
+  display_name: string;
+  base_currency: string;
+  timezone: string;
+  totp_enabled: boolean;
+}
+
+export interface TotpSetup {
+  secret: string;
+  otpauth_uri: string;
+}
+
+export type AgentScope = "read" | "write" | "ingest";
+
+export interface AgentKey {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: AgentScope;
+  ingest_source: string | null;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface AgentKeyCreated extends AgentKey {
+  key: string;
+}

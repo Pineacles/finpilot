@@ -12,7 +12,7 @@ import type {
   SymbolClassification, AssetType, WatchlistItem,
   CreditCardAccount, ColumnMapping, CsvPreview, ImportProfile,
   RecurringExpense, CreateRecurringExpense, RecurringSuggestion,
-  AiTestResult,
+  AiTestResult, Me, TotpSetup, AgentKey, AgentKeyCreated, AgentScope,
 } from "@/lib/types";
 
 // Structured 422 detail from a currency mismatch on POST .../trade: see
@@ -33,60 +33,117 @@ export interface CurrencyMismatchDetail {
 // re-parsing `.message`.
 export class ApiError extends Error {
   detail: unknown;
-  constructor(message: string, detail: unknown) {
+  status: number;
+  retryAfter: number | null;
+  constructor(message: string, detail: unknown, status = 0, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.detail = detail;
+    this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+interface RequestOptions extends RequestInit {
+  // Calls where the backend answers 401 for a wrong password or code (login,
+  // second factor, re-authentication) must not bounce the user to /login.
+  noAuthRedirect?: boolean;
+}
+
+// A 401 means there is no valid session: go to the login page and come back
+// afterwards. A 403 (forbidden, or a refused Origin) never logs anyone out.
+function redirectToLogin() {
+  if (typeof window === "undefined" || window.location.pathname === "/login") return;
+  const win = window as Window & { __redirecting?: boolean };
+  if (win.__redirecting) return; // prevent multiple concurrent redirects
+  win.__redirecting = true;
+  const here = window.location.pathname + window.location.search;
+  window.location.href = here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`;
+}
+
+async function failure(res: Response): Promise<ApiError> {
+  const body = await res.json().catch(() => ({}));
+  const detail = body.detail;
+  const message =
+    typeof detail === "string"
+      ? detail
+      : detail && typeof detail === "object" && "message" in detail
+      ? String((detail as { message: unknown }).message)
+      : res.statusText;
+  const retry = Number(res.headers.get("retry-after"));
+  return new ApiError(message, detail, res.status, Number.isFinite(retry) && retry > 0 ? retry : null);
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { noAuthRedirect, ...init } = options;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
+    ...(init.headers as Record<string, string>),
   };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, { ...init, headers, credentials: "same-origin" });
 
-  if (res.status === 401 || res.status === 403) {
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-      localStorage.removeItem("token");
-      localStorage.removeItem("refreshToken");
-      document.cookie = "token=; path=/; max-age=0";
-      // Prevent multiple concurrent redirects
-      const win = window as Window & { __redirecting?: boolean };
-      if (!win.__redirecting) {
-        win.__redirecting = true;
-        window.location.href = "/login";
-      }
-    }
-    throw new Error("Session expired");
+  if (res.status === 401 && !noAuthRedirect) {
+    redirectToLogin();
+    throw new ApiError("Session expired", null, 401);
   }
 
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const detail = body.detail;
-    const message =
-      typeof detail === "string"
-        ? detail
-        : detail && typeof detail === "object" && "message" in detail
-        ? String((detail as { message: unknown }).message)
-        : res.statusText;
-    throw new ApiError(message, detail);
-  }
+  if (!res.ok) throw await failure(res);
 
+  if (res.status === 204) return undefined as T;
   return res.json();
 }
 
+// Multipart uploads: the browser sets the Content-Type with its boundary.
+async function upload<T>(path: string, form: FormData, fallback: string): Promise<T> {
+  const res = await fetch(path, { method: "POST", body: form, credentials: "same-origin" });
+  if (res.status === 401) {
+    redirectToLogin();
+    throw new ApiError("Session expired", null, 401);
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : fallback);
+  }
+  return res.json() as Promise<T>;
+}
+
 export const api = {
-  // Auth
+  // Auth (cookie session, set and cleared by the backend)
   login: (email: string, password: string) =>
-    request<{ access_token: string; refresh_token: string }>("/api/auth/login", {
+    request<{ status: "ok" | "totp_required" }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
+      noAuthRedirect: true,
     }),
+  totp: (code: { code: string } | { recovery_code: string }) =>
+    request<{ status: "ok" }>("/api/auth/totp", {
+      method: "POST",
+      body: JSON.stringify(code),
+      noAuthRedirect: true,
+    }),
+  me: () => request<Me>("/api/auth/me", { noAuthRedirect: true }),
+  logout: () => request<void>("/api/auth/logout", { method: "POST", noAuthRedirect: true }),
+  logoutAll: () => request<void>("/api/auth/logout-all", { method: "POST" }),
+  totpSetup: (password: string) =>
+    request<TotpSetup>("/api/auth/totp/setup", {
+      method: "POST", body: JSON.stringify({ password }), noAuthRedirect: true,
+    }),
+  totpEnable: (code: string) =>
+    request<{ recovery_codes: string[] }>("/api/auth/totp/enable", {
+      method: "POST", body: JSON.stringify({ code }), noAuthRedirect: true,
+    }),
+  totpDisable: (password: string, code: string) =>
+    request<void>("/api/auth/totp/disable", {
+      method: "POST", body: JSON.stringify({ password, code }), noAuthRedirect: true,
+    }),
+
+  // Agent keys (session auth only; the key itself is shown once on create)
+  agentKeys: () => request<AgentKey[]>("/api/agent-keys"),
+  createAgentKey: (data: { name: string; scope: AgentScope; ingest_source?: string; expires_days?: number }) =>
+    request<AgentKeyCreated>("/api/agent-keys", { method: "POST", body: JSON.stringify(data) }),
+  revokeAgentKey: (id: string) =>
+    request<void>(`/api/agent-keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // Dashboard
   overview: () => request<Overview>("/api/dashboard/overview"),
@@ -203,58 +260,28 @@ export const api = {
 
   // Import
   importFile: async (file: File, useAi = true) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
     const form = new FormData();
     form.append("file", file);
     form.append("use_ai", String(useAi));
-    const res = await fetch("/api/import/csv", {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.detail || "Import failed");
-    }
-    return res.json() as Promise<ImportResult>;
+    return upload<ImportResult>("/api/import/csv", form, "Import failed");
   },
 
   // Generic CSV column-mapper (fallback for unrecognized formats, e.g. Cumulus exports)
   csvPreview: async (file: File) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch("/api/import/csv/preview", {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.detail || "Preview failed");
-    }
-    return res.json() as Promise<CsvPreview>;
+    return upload<CsvPreview>("/api/import/csv/preview", form, "Preview failed");
   },
   csvMappedImport: async (
     file: File, accountId: string, mapping: ColumnMapping, useAi = true, saveAsProfileName?: string,
   ) => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
     const form = new FormData();
     form.append("file", file);
     form.append("account_id", accountId);
     form.append("mapping", JSON.stringify(mapping));
     form.append("use_ai", String(useAi));
     if (saveAsProfileName) form.append("save_as_profile_name", saveAsProfileName);
-    const res = await fetch("/api/import/csv/mapped", {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.detail || "Import failed");
-    }
-    return res.json() as Promise<ImportResult>;
+    return upload<ImportResult>("/api/import/csv/mapped", form, "Import failed");
   },
   importProfiles: () => request<ImportProfile[]>("/api/import/profiles"),
   createImportProfile: (data: { name: string; account_id?: string; mapping: ColumnMapping }) =>
@@ -280,11 +307,9 @@ export const api = {
     request<YearlyStats>(`/api/dashboard/stats/yearly${year ? `?year=${year}` : ""}`),
 
   // Settings
-  getSettings: () => request<{ settings: Record<string, string>; groups: Record<string, { label: string; keys: string[] }>; api_key?: string }>("/api/settings"),
+  getSettings: () => request<{ settings: Record<string, string>; groups: Record<string, { label: string; keys: string[] }> }>("/api/settings"),
   updateSettings: (settings: Record<string, string>) =>
     request<{ status: string; updated: string[] }>("/api/settings", { method: "PUT", body: JSON.stringify({ settings }) }),
-  regenerateApiKey: () =>
-    request<{ api_key: string; message: string }>("/api/settings/api-key/regenerate", { method: "POST" }),
   testAiCategorization: () =>
     request<AiTestResult>("/api/settings/ai/test", { method: "POST" }),
 
