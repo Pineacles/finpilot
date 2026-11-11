@@ -7,23 +7,34 @@ with `actor_kind = 'cli'`. Commands are thin: the logic lives in `app.services`.
 
 import argparse
 import asyncio
+import sys
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
-from app.cli import demo, jobs, keys, totp, users
-from app.cli.context import CliError, Context
-from app.services.auth.admin import AdminError
+if TYPE_CHECKING:
+    from app.cli.context import Context
+
+CHECK_CONFIG = "check-config"
 
 
 def build_parser() -> argparse.ArgumentParser:
+    # Imported here, not at module level: `check-config` must run (and report) even when the
+    # configuration is so broken that importing the app's settings fails.
+    from app.cli import demo, jobs, keys, totp, users
+
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="FinPilot operator commands")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     for module in (users, totp, keys, demo, jobs):
         module.register(sub)
+    sub.add_parser(CHECK_CONFIG, help="validate the environment as startup does (no database needed)")
     return parser
 
 
-async def execute(ctx: Context, args: argparse.Namespace) -> int:
+async def execute(ctx: "Context", args: argparse.Namespace) -> int:
     """Run one parsed command on `ctx` and commit. Errors roll back and return exit code 1."""
+    from app.cli.context import CliError
+    from app.services.auth.admin import AdminError
+
     try:
         code: int = await args.handler(ctx, args)
         await ctx.db.commit()
@@ -35,6 +46,7 @@ async def execute(ctx: Context, args: argparse.Namespace) -> int:
 
 
 async def _run(args: argparse.Namespace) -> int:
+    from app.cli.context import Context
     from app.core.database import async_session, engine
 
     try:
@@ -45,5 +57,10 @@ async def _run(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words[:1] == [CHECK_CONFIG]:
+        from app.cli.check_config import check
+
+        return check()
+    args = build_parser().parse_args(words)
     return asyncio.run(_run(args))

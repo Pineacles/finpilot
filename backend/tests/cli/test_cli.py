@@ -396,7 +396,9 @@ async def test_every_command_writes_audit(db):
         a for a in cli.build_parser()._actions if isinstance(a, argparse._SubParsersAction)
     ).choices
     covered = {c[0] for c in commands} | {"delete-user"}
+    # check-config never opens the database, so it writes no audit row (see test_check_config.py)
     assert set(registered) - covered == {
+        "check-config",
         "enable-totp",
         "disable-totp",
         "new-recovery-codes",

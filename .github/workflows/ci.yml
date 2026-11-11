@@ -5,6 +5,9 @@ on:
     branches: [master, main, revival]
   pull_request:
     branches: [master, main, revival]
+  schedule:
+    # Weekly: new advisories appear without any commit, so the dependency audits run on their own.
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -14,6 +17,7 @@ env:
 
 jobs:
   backend-lint:
+    if: github.event_name != 'schedule'
     name: Backend (ruff + mypy)
     runs-on: ubuntu-latest
 
@@ -45,6 +49,7 @@ jobs:
         run: uv run mypy app
 
   backend-test:
+    if: github.event_name != 'schedule'
     name: Backend (pytest)
     runs-on: ubuntu-latest
 
@@ -117,6 +122,7 @@ jobs:
         run: uv run pip-audit -r req.txt --require-hashes --disable-pip --strict
 
   frontend:
+    if: github.event_name != 'schedule'
     name: Frontend (lint + build + audit)
     runs-on: ubuntu-latest
 
@@ -146,5 +152,53 @@ jobs:
       - name: Build
         run: npm run build
 
+  frontend-audit:
+    name: Frontend (npm audit)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Audit
         run: npm audit --omit=dev --audit-level=high
+
+  docker-build:
+    if: github.event_name != 'schedule'
+    name: Docker build (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend, backup]
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build ${{ matrix.image }} image
+        run: docker build -t finpilot-${{ matrix.image }}:ci ${{ matrix.image }}
+
+  smoke:
+    if: github.event_name != 'schedule'
+    name: Smoke test (fresh install)
+    needs: [backend-lint, backend-test, frontend, docker-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Generates a throwaway .env, builds and starts the stack under its own compose project,
+      # drives it through the web port, checks the backup service and removes everything again.
+      - name: Smoke test
+        run: bash scripts/smoke.sh

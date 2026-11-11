@@ -77,6 +77,28 @@ Routes: `/` (widget dashboard), `/portfolio`, `/transactions`, `/stats`, `/budge
 `/p/[token]` for the public portfolio view. Server state goes through TanStack Query hooks in
 `src/hooks/queries.ts`.
 
+## Deployment
+
+`docker compose` runs three services (plus an optional fourth), all on one private network:
+
+| service | image | notes |
+|---|---|---|
+| `db` | `postgres:17-alpine` (pinned by digest) | no host port; data in the `pgdata` volume |
+| `api` | `backend/Dockerfile` (python 3.12-slim, digest pinned) | `docker/entrypoint.sh` runs `alembic upgrade head`, then `exec uvicorn` with **one** worker (the rate limiter and jobs are in process); non-root uid 10001 |
+| `web` | `frontend/Dockerfile` (node 22-alpine, digest pinned, Next.js `output: "standalone"`) | `node server.js` as user `node`; `src/proxy.ts` sets the per-request CSP nonce and headers at runtime; forwards `/api/*` to `api` |
+| `backup` (profile `backup`) | `backup/Dockerfile` | scheduled `pg_dump`, encrypted with an age public key, daily/weekly/monthly retention, own `backups` volume |
+
+Every service runs with `no-new-privileges`, all capabilities dropped (`db` adds back the five its
+entrypoint needs), a read-only root filesystem, tmpfs for `/tmp` and named volumes only where it
+must write (`pgdata`, `classifier_models`, `backups`), and CPU and memory limits. Published ports
+(`API_PORT`, `WEB_PORT`) bind to `BIND_HOST`, default `127.0.0.1`; the web port is the only one a
+browser or reverse proxy needs, the API port exists for local tools such as the agent. Containers
+have health checks and `depends_on` waits for them (`db` then `api` then `web`).
+
+`scripts/smoke.sh` is the fresh-install test: it generates a `.env`, starts the stack under a
+throwaway compose project on loopback ports 18120 and 13120, drives it through the web port and
+removes everything again. CI runs it as the `smoke` job.
+
 ## Security notes
 
 Ports bind to loopback by default, login and sensitive routes are rate limited using a

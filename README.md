@@ -40,11 +40,11 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
 |---|---|
 | Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, TanStack Query, Recharts |
 | Backend | FastAPI, Python 3.12, async SQLAlchemy 2, Alembic, slowapi rate limiting |
-| Database | PostgreSQL 16 (SQLite in tests) |
+| Database | PostgreSQL 17 |
 | Auth | server-side sessions in an HttpOnly cookie for the UI (argon2id, optional TOTP), scoped per-user API keys for the agent API |
 | ML | scikit-learn, thefuzz |
 | External | Yahoo Finance, Anthropic / OpenAI-compatible LLM, Gmail IMAP |
-| Infra | Docker Compose, GitHub Actions (pytest, tsc, eslint, build) |
+| Infra | Docker Compose, GitHub Actions (ruff, mypy, pytest, tsc, eslint, build, audits, smoke test) |
 
 Login lockout: five failed password or TOTP attempts lock new logins for that account for 15 minutes (the lock never grows; failures are forgotten after 24 hours; signed-in sessions are unaffected). To end a lock at once run `python -m app.cli unlock-user --email you@example.com` (the CLI ships with the user lifecycle package).
 
@@ -52,40 +52,117 @@ Privacy: AI categorization sends merchant names, amounts and descriptions to the
 
 Architecture, data model and integrations are described in [docs/architecture.md](docs/architecture.md).
 
-## Run it locally
+## Install
+
+Requirements: Docker Engine with Compose v2, `git`, and `python3` (standard library only, used to
+generate secrets). About 2 GB of free RAM. For anything beyond trying it on one computer you also
+need a domain with HTTPS in front of it (see [Behind a reverse proxy](#behind-a-reverse-proxy-or-tunnel)).
 
 ```bash
-cp .env.example .env        # set POSTGRES_PASSWORD, TOKEN_ENCRYPTION_KEY, APP_ORIGINS (see below)
-docker compose up -d        # web on :3010, api on :8001
-# create your user: the password is prompted for (twice), never passed as an argument
+git clone https://github.com/Pineacles/finpilot.git && cd finpilot
+
+# 1. Configuration: creates .env with fresh random secrets. APP_ORIGINS is the address you will
+#    open in the browser (https, no path).
+./scripts/init-env.sh --origin https://finpilot.example.com
+#    To try it on this computer over plain http instead (never on a public host):
+#    ./scripts/init-env.sh --origin http://localhost:3010 --set ENVIRONMENT=development --set COOKIE_SECURE=false
+
+# 2. Build, validate the configuration, start.
+docker compose build
+docker compose run --rm --no-deps api python -m app.cli check-config
+docker compose up -d
+
+# 3. Create the first user (prompts for the password twice; 12 to 1024 characters).
 docker compose exec api python -m app.cli create-user --email you@example.com --display-name "Your Name"
-# non-interactive: docker compose exec -T api python -m app.cli create-user ... --password-stdin < password.txt
 ```
 
-Passwords need 12 to 1024 characters. Other operator commands (run `python -m app.cli --help`):
-`delete-user`, `reset-password`, `unlock-user`, `list-users`, `enable-totp`, `disable-totp`,
-`new-recovery-codes`, `create-agent-key` (the key is printed once; scopes `read`, `write`, `ingest`,
-and `--ingest-source` for ingest keys), `list-agent-keys`, `revoke-agent-key`.
+Open the web port (`http://127.0.0.1:3010` by default; published on loopback only) and sign in.
+`docker compose ps` shows all three services `healthy`. `.env` is created with mode 600; back up
+`TOKEN_ENCRYPTION_KEY` from it (stored Gmail, AI and agent credentials cannot be decrypted without
+it). `check-config` prints every problem with its variable name and exits non-zero, so it is safe to
+run again after editing `.env`.
 
-To look around with invented data, add it to a fresh user (it refuses a user that already has
-transactions unless `--force`; never use it on a real account):
+Useful operator commands (`python -m app.cli --help` lists all): `create-user --password-stdin`
+(non-interactive: `printf '%s\n' "$PASSWORD" | docker compose exec -T api python -m app.cli
+create-user ... --password-stdin`), `reset-password`, `unlock-user`, `list-users`,
+`create-agent-key`, `revoke-agent-key`, and `demo-data` to look around with invented data (refuses a
+user that already has transactions; never use it on a real account).
+
+### Two-factor login (TOTP)
 
 ```bash
-docker compose exec api python -m app.cli demo-data --email you@example.com
+docker compose exec api python -m app.cli enable-totp --email you@example.com
 ```
 
-## Configuration
+It prints an authenticator URI and secret, asks for the current 6-digit code and then prints one-time
+recovery codes: store them, they are shown once. From then on sign-in asks for a code.
+`disable-totp` and `new-recovery-codes` are the matching commands.
 
-All settings live in `.env` (documented in [.env.example](.env.example)). The defaults are
-production values: with `ENVIRONMENT=production` (the default) the API refuses to start unless
-`TOKEN_ENCRYPTION_KEY` is a valid Fernet key, `APP_ORIGINS` lists https origins and
-`COOKIE_SECURE` is true, and it serves no `/docs`, `/redoc` or `/openapi.json`. To try it on
-`http://localhost` set `ENVIRONMENT=development`, `COOKIE_SECURE=false` and
-`APP_ORIGINS=http://localhost:3010` (never on a public host). Enable `TRUST_PROXY_HEADERS` only
-when a trusted reverse proxy is the only path to the app and the ports are bound to loopback.
-Rate limits are kept in memory, so the API must run with one uvicorn worker.
+### Backups
 
-Tests run offline: `cd backend && pytest tests -q`, and `cd frontend && npx tsc --noEmit`.
+```bash
+age-keygen -o finpilot-backup.key          # on your own computer; keep the key file OFF the server
+# put the public key in .env:  BACKUP_AGE_RECIPIENT=age1...
+docker compose --profile backup up -d      # daily encrypted dump, 14 daily / 8 weekly / 12 monthly
+```
+
+The server holds only the public key. [backup/README.md](backup/README.md) has the settings and the
+restore procedure; test a restore once before you rely on it.
+
+### Upgrading
+
+```bash
+git pull
+docker compose build
+docker compose up -d          # database migrations run automatically when the api starts
+```
+
+Take a backup first. A rollback is restoring the backup on the previous version.
+
+### Behind a reverse proxy or tunnel
+
+The containers publish on `BIND_HOST` (default `127.0.0.1`). Point your proxy or tunnel at the **web**
+port only (`127.0.0.1:3010`), never at the API port, and let the proxy terminate TLS.
+
+- `APP_ORIGINS` must be exactly the origin browsers use (`https://finpilot.example.com`). Writes
+  from any other origin get 403.
+- `TRUST_PROXY_HEADERS=true` makes the rate limiter use `CF-Connecting-IP` / `X-Forwarded-For`.
+  Set it only when the proxy is the only way to reach the app, it overwrites those headers, and
+  `BIND_HOST` stays `127.0.0.1`; otherwise anyone can pick their own rate-limit bucket. Leave it
+  `false` when you connect directly.
+- `HSTS_ENABLED=true` adds `Strict-Transport-Security` once the site really works over HTTPS.
+- Do not publish the ports on `0.0.0.0` instead of using a proxy.
+
+Rate limits are kept in memory, so the API runs exactly one worker (the image enforces this).
+
+### Verifying an install
+
+`bash scripts/smoke.sh` is the proof that the steps above work: from a generated `.env` it builds the
+images, starts a separate compose project on loopback ports 18120 and 13120, signs in through the web
+port, imports a synthetic statement, checks headers, CSP, 404s for `/docs`, session end, and a backup
+restore, then removes everything it created. It touches nothing outside its own project.
+
+## Development
+
+```bash
+# backend (Python 3.12, uv)
+docker compose -f docker-compose.test.yml up -d       # throwaway Postgres on 127.0.0.1:55432
+export TEST_DATABASE_URL=postgresql+asyncpg://finpilot_test:finpilot_test@127.0.0.1:55432/finpilot_test
+cd backend && uv sync --frozen
+uv run ruff check . && uv run ruff format --check . && uv run mypy app && uv run pytest tests -q
+
+# frontend (Node 22)
+cd frontend && npm ci && npx tsc --noEmit && npx eslint src && npm run build
+```
+
+To run the API outside Docker set `ENVIRONMENT=development`, `COOKIE_SECURE=false`,
+`APP_ORIGINS=http://localhost:3010` and a `DATABASE_URL` in `backend/.env`, run
+`uv run alembic upgrade head` and `uv run uvicorn app.main:app --port 8001`, then `npm run dev` in
+`frontend` (it proxies `/api` to `http://localhost:8001`, see `API_URL`). Development also serves
+`/docs`. Settings are documented in [.env.example](.env.example). With `ENVIRONMENT=production` (the
+default) the API refuses to start unless `TOKEN_ENCRYPTION_KEY` is a valid Fernet key, `APP_ORIGINS`
+lists https origins, `COOKIE_SECURE` is true and the database password is not a placeholder, and it
+serves no `/docs`, `/redoc` or `/openapi.json`.
 
 ## License
 
