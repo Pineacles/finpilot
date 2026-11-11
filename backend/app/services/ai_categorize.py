@@ -18,7 +18,7 @@ from typing import Any
 
 import anthropic
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import default_currency
@@ -433,6 +433,9 @@ def _parse_json_text(text: str) -> list[dict]:
 MIN_IMPORT_CONFIDENCE = 0.6
 
 
+PROTECTED_CATEGORY_SOURCES = ("user", "agent")
+
+
 async def apply_results(
     db: AsyncSession,
     user_id: str,
@@ -440,12 +443,18 @@ async def apply_results(
     *,
     allowed_ids: Iterable[str] | None = None,
     min_confidence: float = 0.0,
+    only_uncategorized: bool = False,
 ) -> list[str]:
     """Write AI category answers onto transactions; returns the ids that changed.
 
     The answer is untrusted: a row is only touched when it belongs to `user_id` (and is in
     `allowed_ids` when given), and a category only when it belongs to `user_id`. An existing
     subcategory is never replaced by its own parent, which models sometimes answer with.
+
+    Each write is ONE conditional UPDATE that looks at the row as it is when the statement runs
+    (an AI call takes seconds, the row may have changed meanwhile, and a session keeps stale copies):
+    a void or deleted row, or a category a user or an agent set, is never touched, and with
+    `only_uncategorized` (the import step) neither is a row that already has a category.
     """
     allowed = set(allowed_ids) if allowed_ids is not None else None
     cats = (
@@ -463,17 +472,34 @@ async def apply_results(
             continue
         if allowed is not None and txn_id not in allowed:
             continue
-        row = (
-            await db.execute(
-                select(Transaction).where(Transaction.id == txn_id, Transaction.user_id == user_id)
+        conditions = [
+            Transaction.id == txn_id,
+            Transaction.user_id == user_id,
+            Transaction.status != "void",
+            func.coalesce(Transaction.category_source, "").not_in(PROTECTED_CATEGORY_SOURCES),
+        ]
+        if only_uncategorized:
+            conditions.append(Transaction.category_id.is_(None))
+        else:
+            children = [cid for cid, parent in parent_of.items() if parent == cat_id]
+            if children:
+                conditions.append(
+                    or_(Transaction.category_id.is_(None), Transaction.category_id.not_in(children))
+                )
+        result_row = await db.execute(
+            update(Transaction)
+            .where(*conditions)
+            .values(
+                category_id=cat_id,
+                category_source="ai",
+                category_confidence=Decimal(str(round(min(max(confidence, 0.0), 1.0), 3))),
             )
-        ).scalar_one_or_none()
-        if row is None:
-            continue
-        if row.category_id and parent_of.get(row.category_id) == cat_id:
-            continue
-        row.category_id = cat_id
-        row.category_source = "ai"
-        row.category_confidence = Decimal(str(round(min(max(confidence, 0.0), 1.0), 3)))
-        changed.append(row.id)
+            .execution_options(synchronize_session=False)
+        )
+        if result_row.rowcount:
+            changed.append(txn_id)
+    if changed:  # copies of these rows the session already holds must show what the UPDATE wrote
+        await db.execute(
+            select(Transaction).where(Transaction.id.in_(changed)).execution_options(populate_existing=True)
+        )
     return changed

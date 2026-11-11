@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import current_actor
 from app.core.database import get_db
+from app.core.money import MoneyIn
 from app.ingest import live
 from app.models.ledger import Notification
 from app.schemas.imports import ReviewQueue
@@ -24,6 +25,16 @@ async def get_review_queue(
     return await review.get_queue(db, actor.user_id)
 
 
+class RestoreRequest(BaseModel):
+    # restore even though a booked row for the same payment exists; both rows are flagged
+    confirm_duplicate: bool = False
+
+
+class AcceptDifferenceRequest(BaseModel):
+    reason: str
+    amount: MoneyIn | None = None  # the difference the screen showed; refused when it changed meanwhile
+
+
 class SwapRequest(BaseModel):
     with_id: str | None = None  # the other transaction; default: the competitor the merge log recorded
 
@@ -31,12 +42,54 @@ class SwapRequest(BaseModel):
 @router.post("/transactions/{transaction_id}/restore")
 async def restore_transaction(
     transaction_id: str,
+    body: RestoreRequest | None = None,
     actor: Actor = Depends(current_actor),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
-    """Bring a voided transaction back (not in a statement, expired, or deleted by the user)."""
-    row = await review.restore_transaction(db, actor.user_id, transaction_id)
+    """Bring a voided transaction back (not in a statement, expired, or deleted by the user).
+    Refused with 409 when a booked row for the same payment exists, unless `confirm_duplicate`."""
+    row = await review.restore_transaction(
+        db, actor.user_id, transaction_id, confirm_duplicate=bool(body and body.confirm_duplicate)
+    )
     return {"id": row.id, "status": row.status}
+
+
+@router.post("/transactions/{transaction_id}/dismiss")
+async def dismiss_flag(
+    transaction_id: str,
+    actor: Actor = Depends(current_actor),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Clear a `possible_duplicate` or `ambiguous_match` flag the user has looked at."""
+    row = await review.dismiss_flag(db, actor, transaction_id)
+    return {"id": row.id}
+
+
+@router.post("/transactions/{transaction_id}/move-to-booked")
+async def move_to_booked(
+    transaction_id: str,
+    actor: Actor = Depends(current_actor),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Move the notes and category of a voided, edited pending row onto its booked row."""
+    row, target = await review.move_to_booked(db, actor, transaction_id)
+    return {"id": row.id, "booked_id": target.id}
+
+
+@router.post("/batches/{batch_id}/accept-difference")
+async def accept_difference(
+    batch_id: str,
+    body: AcceptDifferenceRequest,
+    actor: Actor = Depends(current_actor),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str | None]:
+    """Accept the difference of a `mismatch` statement so the chain continues (ledger rows unchanged)."""
+    batch = await review.accept_difference(db, actor, batch_id, body.reason, body.amount)
+    return {
+        "id": batch.id,
+        "reconciliation": batch.reconciliation,
+        "adjustment": str(batch.adjustment_amount) if batch.adjustment_amount is not None else None,
+    }
 
 
 @router.post("/transactions/{transaction_id}/swap-match")

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingest.report import LogEntry
@@ -89,6 +89,8 @@ async def run_ai(db: AsyncSession, user_id: str, row_ids: Sequence[str]) -> int:
                         Transaction.user_id == user_id,
                         Transaction.id.in_(list(row_ids)),
                         Transaction.category_id.is_(None),
+                        Transaction.status != "void",
+                        func.coalesce(Transaction.category_source, "").not_in(tuple(PROTECTED_SOURCES)),
                     )
                 )
             )
@@ -135,6 +137,7 @@ async def run_ai(db: AsyncSession, user_id: str, row_ids: Sequence[str]) -> int:
             expanded,
             allowed_ids=[r.id for r in rows],
             min_confidence=ai_categorize.MIN_IMPORT_CONFIDENCE,
+            only_uncategorized=True,
         )
         await db.commit()
         return len(changed)

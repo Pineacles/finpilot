@@ -8,15 +8,36 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import case, func, or_, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import MatchPolicy
 from app.core import clock
-from app.models.ledger import Transaction
+from app.ingest import batches
+from app.models.ledger import NEVER_EXPIRES_SOURCE, Transaction
 
 NOT_IN_STATEMENT = "not_in_statement"
 EXPIRED = "expired"
+DELETED_BY_USER = "deleted_by_user"
+# Who counts as "a person" when deciding whether a row was edited: provenance, never "notes exist".
+PERSON_SOURCES = ("user", "agent")
+
+
+def edited_by_person(row: Transaction) -> bool:
+    """A user or an agent set the category or wrote the notes. Notes an automatic source wrote
+    (`notes_source = 'system'`, or none) do not count."""
+    return row.category_source in PERSON_SOURCES or row.notes_source in PERSON_SOURCES
+
+
+def void_not_in_statement(row: Transaction) -> None:
+    """Put a row in the state statement authority leaves a pending row in: void, with the review
+    flag only when a person edited it (so the edit can be restored or moved)."""
+    edited = edited_by_person(row)
+    row.status = "void"
+    row.void_reason = NOT_IN_STATEMENT
+    row.pending_expires_at = None
+    row.needs_review = edited
+    row.review_reason = NOT_IN_STATEMENT if edited else None
 
 
 async def apply_statement_authority(
@@ -43,13 +64,14 @@ async def apply_statement_authority(
         Transaction.user_id == user_id,
         Transaction.account_id == account_id,
         Transaction.status == "pending",
+        Transaction.source != NEVER_EXPIRES_SOURCE,  # the card stand-in credit waits for its payment
         Transaction.date >= period_start,
         Transaction.date <= last,
     )
-    # coalesce: a NULL category source or note must read as "not edited", never as NULL in the NOT below
+    # coalesce: a NULL source must read as "not edited", never as NULL in the NOT below
     edited = or_(
-        func.coalesce(Transaction.category_source, "").in_(("user", "agent")),
-        func.coalesce(Transaction.notes, "") != "",
+        func.coalesce(Transaction.category_source, "").in_(PERSON_SOURCES),
+        func.coalesce(Transaction.notes_source, "").in_(PERSON_SOURCES),
     )
     # A row the user or an agent has edited is voided like any other (leaving it pending would
     # count it twice: the statement's own line is inserted too) but is also flagged for review.
@@ -73,15 +95,26 @@ async def apply_statement_authority(
 async def expire_pending(
     db: AsyncSession, now: dt.datetime | None = None, *, user_id: str | None = None
 ) -> int:
-    """B.5: pending rows past `pending_expires_at` become `void / expired` (for the daily job)."""
+    """B.5: pending rows past `pending_expires_at` become `void / expired` (for the daily job).
+
+    The accounts involved are locked first (sorted, the order every writer uses), so the update
+    cannot interleave with an import merging one of these rows: a row merged in the meantime is
+    booked by the time the update looks at it and is left alone."""
     moment = now or clock.utcnow()
+    due = (
+        Transaction.status == "pending",
+        Transaction.source != NEVER_EXPIRES_SOURCE,
+        Transaction.pending_expires_at.is_not(None),
+        Transaction.pending_expires_at < moment,
+    )
+    find = select(Transaction.account_id).where(*due).distinct()
+    if user_id is not None:
+        find = find.where(Transaction.user_id == user_id)
+    for account_id in sorted((await db.execute(find)).scalars().all()):
+        await batches.lock_account(db, account_id)
     stmt = (
         update(Transaction)
-        .where(
-            Transaction.status == "pending",
-            Transaction.pending_expires_at.is_not(None),
-            Transaction.pending_expires_at < moment,
-        )
+        .where(*due)
         .values(status="void", void_reason=EXPIRED, updated_at=moment)
         .execution_options(synchronize_session="fetch")
     )

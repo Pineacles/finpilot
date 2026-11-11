@@ -235,10 +235,10 @@ class Categorizer:
                 account_id=account_id,
             )
             hit = await asyncio.to_thread(rules.first_match, self._rules, data, timed_out)
-        for slow in timed_out:  # too slow: off, and out of this run
-            rules.disable_slow(slow)
-            self._rules = [r for r in self._rules if r is not slow]
-            logger.warning("categorization rule disabled after a timeout")
+        for slow in timed_out:  # skipped for this line; off, and out of this run, after repeated timeouts
+            if rules.register_timeout(slow):
+                self._rules = [r for r in self._rules if r is not slow]
+                logger.warning("categorization rule disabled after repeated timeouts")
         if hit is not None and (hit.category_id is not None or hit.set_kind is not None):
             self.hits.append(hit)
             return Categorization(hit.category_id, merchant_name, "rule", 1.0, kind=hit.set_kind)

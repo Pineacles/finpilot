@@ -79,11 +79,14 @@ class PendingView:
     source: str = ""
     category_source: str | None = None
     notes: str | None = None
+    notes_source: str | None = None  # who wrote `notes`; only user or agent notes are an edit
     status: str = "pending"
 
     @property
     def has_user_edits(self) -> bool:
-        return self.category_source in USER_CATEGORY_SOURCES or bool((self.notes or "").strip())
+        """Edited by a person: decided by provenance, not by notes being present (a notification
+        source writes notes too)."""
+        return self.category_source in USER_CATEGORY_SOURCES or self.notes_source in USER_CATEGORY_SOURCES
 
 
 class LineView(Protocol):
@@ -224,6 +227,15 @@ def similarity_percent(a: str, b: str) -> int:
     if not a or not b:
         return 0
     return int(fuzz.token_set_ratio(a, b))
+
+
+def strict_similarity_percent(a: str, b: str) -> int:
+    """The lower of the token-set and the token-sort similarity: the first alone calls "coop pronto
+    zurich" and "coop city zurich" 81 % alike (the shared words win), the second sees the different
+    shop. For decisions that DROP a line as a repeat; scoring pending rows keeps `similarity_percent`."""
+    if not a or not b:
+        return 0
+    return int(min(fuzz.token_set_ratio(a, b), fuzz.token_sort_ratio(a, b)))
 
 
 def merchant_score(pending_merchant: str | None, line_merchant: str | None) -> Decimal:
@@ -593,6 +605,7 @@ def _view(row: Transaction) -> PendingView:
         source=row.source,
         category_source=row.category_source,
         notes=row.notes,
+        notes_source=row.notes_source,
         status=row.status,
     )
 

@@ -70,10 +70,15 @@ def upgrade() -> None:
         sa.Column("settlement_match", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("opening_balance", sa.Numeric(precision=14, scale=2), nullable=True),
         sa.Column("opening_balance_date", sa.Date(), nullable=True),
+        sa.Column("opening_balance_source", sa.String(length=8), nullable=True),
         sa.Column("reconciled_through", sa.Date(), nullable=True),
         sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.CheckConstraint("kind IN ('bank', 'card', 'broker', 'cash')", name=op.f("ck_accounts_kind")),
+        sa.CheckConstraint(
+            "opening_balance_source IS NULL OR opening_balance_source IN ('manual', 'derived')",
+            name=op.f("ck_accounts_opening_balance_source"),
+        ),
         sa.CheckConstraint(
             "settlement_account_id IS NULL OR kind = 'card'", name=op.f("ck_accounts_settlement_card_only")
         ),
@@ -384,6 +389,9 @@ def upgrade() -> None:
         sa.Column("rows_failed", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("reconciliation", sa.String(length=16), server_default="not_applicable", nullable=False),
         sa.Column("reconciliation_diff", sa.Numeric(precision=14, scale=2), nullable=True),
+        sa.Column("adjustment_amount", sa.Numeric(precision=14, scale=2), nullable=True),
+        sa.Column("adjustment_reason", sa.String(length=255), nullable=True),
+        sa.Column("adjusted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "report",
             postgresql.JSONB(astext_type=sa.Text()),
@@ -718,6 +726,7 @@ def upgrade() -> None:
         sa.Column("category_source", sa.String(length=12), nullable=True),
         sa.Column("category_confidence", sa.Numeric(precision=4, scale=3), nullable=True),
         sa.Column("notes", sa.String(length=1000), nullable=True),
+        sa.Column("notes_source", sa.String(length=8), nullable=True),
         sa.Column("source", sa.String(length=32), nullable=False),
         sa.Column("external_ref", sa.String(length=128), nullable=True),
         sa.Column("dedup_key", sa.CHAR(length=64), nullable=True),
@@ -753,6 +762,14 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "status <> 'booked' OR booking_date IS NOT NULL",
             name=op.f("ck_transactions_booked_has_booking_date"),
+        ),
+        sa.CheckConstraint(
+            "notes_source IS NULL OR notes_source IN ('user', 'agent', 'system')",
+            name=op.f("ck_transactions_notes_source"),
+        ),
+        sa.CheckConstraint(
+            "status <> 'pending' OR pending_expires_at IS NOT NULL OR source = 'derived'",
+            name=op.f("ck_transactions_pending_has_expiry"),
         ),
         sa.CheckConstraint("status IN ('pending', 'booked', 'void')", name=op.f("ck_transactions_status")),
         sa.CheckConstraint(

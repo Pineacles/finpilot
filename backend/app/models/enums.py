@@ -59,6 +59,21 @@ class CategorySource(StrEnum):
     USER = "user"
 
 
+class NotesSource(StrEnum):
+    """Who wrote a transaction's notes. Only `user` and `agent` count as an edit by a person."""
+
+    USER = "user"
+    AGENT = "agent"
+    SYSTEM = "system"
+
+
+class OpeningBalanceSource(StrEnum):
+    """Where an account's opening balance came from: a person set it, or a statement implied it."""
+
+    MANUAL = "manual"
+    DERIVED = "derived"
+
+
 class BatchStatus(StrEnum):
     RECEIVED = "received"
     COMMITTED = "committed"

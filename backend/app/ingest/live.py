@@ -47,7 +47,8 @@ from app.connectors.viseca_notification import content_id
 from app.core import clock
 from app.core.crypto import decrypt_value, encrypt_value
 from app.core.errors import Invalid
-from app.ingest import batches, categorize_step, live_routing, matching
+from app.ingest import batches, categorize_step, live_routing, matching, settle
+from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account, BalanceObservation
 from app.models.enums import NotificationStatus as Status
 from app.models.enums import ObservationSource
@@ -349,7 +350,7 @@ async def _settle(
             return
         account = route.account
     note.account_id = account.id
-    await batches.lock_account(db, account.id)
+    await settle.lock_with_linked(db, [account.id])  # sorted, like every other writer of the ledger
     await _book(db, user_id, account, connector, note, event)
 
 
@@ -371,6 +372,12 @@ async def _book(
     booked = await _find_booked(db, user_id, account, connector, event, local_day, amount, currency)
     if booked is not None:
         note.transaction_id, note.status = booked.id, Status.LINKED_BOOKED.value
+    elif await _find_booked(
+        db, user_id, account, connector, event, local_day, amount, currency, deleted=True
+    ):
+        # The user deleted the booked row of this payment: it is known. Nothing is linked or created
+        # (the notification would bring the deleted payment back as a pending row); status `ignored`.
+        note.transaction_id, note.status = None, Status.IGNORED.value
     else:
         other = await _find_second_channel(db, user_id, account, event, amount, currency)
         if other is not None:
@@ -415,6 +422,12 @@ def _new_pending(
 # --------------------------------------------------------------------------- B.4 step 3 and 4
 
 
+def _booked_or_deleted(deleted: bool) -> tuple[Any, ...]:
+    if deleted:
+        return (Transaction.status == "void", Transaction.void_reason == DELETED_BY_USER)
+    return (Transaction.status == "booked",)
+
+
 def _row_view(row: Transaction) -> matching.PendingView:
     return matching.PendingView(
         id=UUID(row.id),
@@ -429,6 +442,7 @@ def _row_view(row: Transaction) -> matching.PendingView:
         source=row.source,
         category_source=row.category_source,
         notes=row.notes,
+        notes_source=row.notes_source,
         status=row.status,
     )
 
@@ -442,6 +456,8 @@ async def _find_booked(
     local_day: dt.date,
     amount: Decimal,
     currency: str,
+    *,
+    deleted: bool = False,
 ) -> Transaction | None:
     """B.4.3: a booked row of the same payment that no notification owns yet (the statement came
     first). The match policy window is mirrored: for a pending row the line is the later side, here
@@ -477,7 +493,7 @@ async def _find_booked(
                 select(Transaction).where(
                     Transaction.user_id == user_id,
                     Transaction.account_id == account.id,
-                    Transaction.status == "booked",
+                    *_booked_or_deleted(deleted),
                     Transaction.kind == "regular",
                     Transaction.date >= window[0],
                     Transaction.date <= window[1],

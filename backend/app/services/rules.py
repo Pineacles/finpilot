@@ -9,19 +9,20 @@ Regular expressions come from users and agents, so they are limited: at most 100
 back references and no nested quantifiers such as `(a+)+`, and they run against at most 500
 characters of the field. The static checks cannot catch every catastrophic pattern, so the real
 guard is a hard time limit on every match (the `regex` module's timeout): a rule that exceeds it
-is switched off (`enabled = false`, `disabled_reason = 'regex_timeout'`) and shows in the review
-queue. Evaluation runs in a worker thread, never on the event loop.
+is switched off after repeated timeouts (`enabled = false`, `disabled_reason = 'regex_timeout'`) and
+shows in the review queue. Evaluation runs in a worker thread, never on the event loop.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
 import regex
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
@@ -130,10 +131,49 @@ def first_match(
     return None
 
 
+REGEX_TIMEOUT_STRIKES = 3  # timeouts inside the window that switch a rule off
+STRIKE_WINDOW_S = 3600.0
+_strikes: dict[str, list[float]] = {}
+_disabled_ids: set[str] = set()
+
+
+def register_timeout(rule: CategorizationRule, now: float | None = None) -> bool:
+    """Count one timeout of `rule`; at `REGEX_TIMEOUT_STRIKES` within `STRIKE_WINDOW_S` the rule is
+    switched off (`disable_slow`) and True is returned. A single slow match, for example on a busy
+    machine, does not cost the user a rule."""
+    moment = time.monotonic() if now is None else now
+    strikes = [t for t in _strikes.get(rule.id, []) if moment - t <= STRIKE_WINDOW_S]
+    strikes.append(moment)
+    _strikes[rule.id] = strikes
+    if len(strikes) < REGEX_TIMEOUT_STRIKES:
+        return False
+    disable_slow(rule)
+    return True
+
+
 def disable_slow(rule: CategorizationRule) -> None:
-    """Switch a rule off after a timeout; the review queue lists it."""
+    """Switch a rule off after repeated timeouts; the review queue lists it. The id is remembered
+    process-wide so `persist_disabled` can write it again after a rolled-back savepoint."""
     rule.enabled = False
     rule.disabled_reason = TIMEOUT_REASON
+    _disabled_ids.add(rule.id)
+
+
+async def persist_disabled(db: AsyncSession) -> int:
+    """Write every disable decided so far with its own UPDATE. The attribute change made by
+    `disable_slow` lives in the session and is undone when the savepoint it happened in rolls back
+    (a failed statement of an import); calling this after the savepoint keeps the decision."""
+    if not _disabled_ids:
+        return 0
+    ids = sorted(_disabled_ids)
+    result = await db.execute(
+        update(CategorizationRule)
+        .where(CategorizationRule.id.in_(ids), CategorizationRule.enabled.is_(True))
+        .values(enabled=False, disabled_reason=TIMEOUT_REASON)
+        .execution_options(synchronize_session="fetch")
+    )
+    _disabled_ids.difference_update(ids)
+    return int(result.rowcount or 0)
 
 
 async def list_rules(

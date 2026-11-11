@@ -332,6 +332,9 @@ async def test_slow_regex_is_cut_off_disabled_and_flagged(db, user_id, pattern):
         assert rule.enabled  # finished at once, nothing to switch off
         return
     assert ticks >= 2  # evaluation ran off the event loop
+    assert rule.enabled  # one timeout is not enough: the rule gets more chances
+    for _ in range(2):
+        await categorizer.categorize(db, description="a" * 40 + "!", amount=Decimal("-5"), account_id=bank.id)
     assert rule.enabled is False and rule.disabled_reason == "regex_timeout"
     again = await Categorizer.load(db, user_id)
     assert rule not in again._rules  # a disabled rule is not loaded again

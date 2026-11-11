@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
@@ -166,8 +166,10 @@ def apply_facts(row: Transaction, facts: dict[str, Any]) -> None:
     row.status = "booked"
 
 
-def _snapshot(row: Transaction) -> dict[str, Any]:
-    """Everything a merge changes on a pending row, so it can be restored."""
+def _snapshot(row: Transaction, notification: tuple[str, str] | None = None) -> dict[str, Any]:
+    """Everything a merge (and the categorization that follows it) can change on a pending row, so
+    `restore_snapshot` gives the exact row back: booking facts, state, display name, category,
+    review flags, the bill link, and the linked notification's id and status (`notification`)."""
     return {
         **row_facts(row),
         "status": row.status,
@@ -177,11 +179,36 @@ def _snapshot(row: Transaction) -> dict[str, Any]:
         "match_confidence": str(row.match_confidence) if row.match_confidence is not None else None,
         "pending_expires_at": row.pending_expires_at.isoformat() if row.pending_expires_at else None,
         "void_reason": row.void_reason,
+        "merchant": row.merchant,
+        "merchant_id": row.merchant_id,
+        "category_id": row.category_id,
+        "category_source": row.category_source,
+        "category_confidence": str(row.category_confidence) if row.category_confidence is not None else None,
+        "needs_review": row.needs_review,
+        "review_reason": row.review_reason,
+        "card_statement_id": row.card_statement_id,
+        "transfer_peer_id": row.transfer_peer_id,
+        "source_refs": dict(row.source_refs or {}),
+        "notification_id": notification[0] if notification else None,
+        "notification_status": notification[1] if notification else None,
     }
 
 
+_SNAPSHOT_PLAIN_FIELDS = (
+    "merchant",
+    "merchant_id",
+    "category_id",
+    "category_source",
+    "needs_review",
+    "review_reason",
+    "card_statement_id",
+    "transfer_peer_id",
+)
+
+
 def restore_snapshot(row: Transaction, snap: dict[str, Any]) -> None:
-    """Put a row back to what `_snapshot` recorded (the pending state before a merge)."""
+    """Put a row back to what `_snapshot` recorded (the pending state before a merge).
+    Fields an older snapshot did not record are left as they are."""
     _set_facts(row, snap)
     row.status = snap["status"]
     row.kind = snap["kind"]
@@ -192,16 +219,49 @@ def restore_snapshot(row: Transaction, snap: dict[str, Any]) -> None:
         dt.datetime.fromisoformat(snap["pending_expires_at"]) if snap["pending_expires_at"] else None
     )
     row.void_reason = snap["void_reason"]
-    row.needs_review = False
-    row.review_reason = None
+    for name in _SNAPSHOT_PLAIN_FIELDS:
+        if name in snap:
+            setattr(row, name, snap[name])
+    if "source_refs" in snap:
+        row.source_refs = dict(snap["source_refs"])
+    if "category_confidence" in snap:
+        confidence = snap["category_confidence"]
+        row.category_confidence = Decimal(confidence) if confidence is not None else None
+    if "needs_review" not in snap:
+        row.needs_review = False
+        row.review_reason = None
 
 
-def _merge_into(row: Transaction, line: NormalizedLine, match: Match, *, source: str, batch_id: str) -> None:
+async def restore_notification(db: AsyncSession, user_id: str, snap: dict[str, Any]) -> None:
+    """Give the notification linked to a restored row the status it had before the merge."""
+    notification_id, status = snap.get("notification_id"), snap.get("notification_status")
+    if notification_id is None or status is None:
+        return
+    await db.execute(
+        update(Notification)
+        .where(
+            Notification.user_id == user_id,
+            Notification.id == notification_id,
+            Notification.status == NotificationStatus.MATCHED.value,
+        )
+        .values(status=status)
+    )
+
+
+def _merge_into(
+    row: Transaction,
+    line: NormalizedLine,
+    match: Match,
+    *,
+    source: str,
+    batch_id: str,
+    notification: tuple[str, str] | None = None,
+) -> None:
     """Upgrade a pending (or revived expired) row with the booked facts of `line`, and log it."""
     entry: dict[str, Any] = {
         "at": clock.utcnow().isoformat(),
         "batch_id": batch_id,
-        "previous": _snapshot(row),
+        "previous": _snapshot(row, notification),
         "applied": line_facts(line),
         "match": {
             "score": str(match.score),
@@ -226,7 +286,26 @@ def _merge_into(row: Transaction, line: NormalizedLine, match: Match, *, source:
     row.merge_log = [*row.merge_log, entry]
 
 
-async def _mark_notifications_matched(db: AsyncSession, user_id: str, transaction_ids: Sequence[str]) -> None:
+async def _linked_notifications(
+    db: AsyncSession, user_id: str, transaction_ids: Sequence[object]
+) -> dict[str, tuple[str, str]]:
+    """`transaction id -> (notification id, status)` of the notification a merge of these rows marks matched."""
+    ids = [str(i) for i in transaction_ids]
+    if not ids:
+        return {}
+    found = await db.execute(
+        select(Notification.transaction_id, Notification.id, Notification.status)
+        .where(
+            Notification.user_id == user_id,
+            Notification.transaction_id.in_(ids),
+            Notification.status == NotificationStatus.PENDING_CREATED.value,  # the one a merge flips
+        )
+        .order_by(Notification.created_at, Notification.id)
+    )
+    return {str(txn_id): (str(nid), status) for txn_id, nid, status in found.all() if txn_id is not None}
+
+
+async def mark_notifications_matched(db: AsyncSession, user_id: str, transaction_ids: Sequence[str]) -> None:
     if not transaction_ids:
         return
     await db.execute(
@@ -253,11 +332,14 @@ async def apply(
     """Merge the matched lines into their pending rows and insert every other line as a booked row."""
     result = ApplyResult()
     by_index = {line.index: line for line in lines}
+    linked = await _linked_notifications(db, user_id, [m.pending_id for m in matches.assignment.matches])
     merged_line_indexes: set[int] = set()
     for match in matches.assignment.matches:
         row = matches.rows[str(match.pending_id)]
         line = by_index[match.line_index]
-        _merge_into(row, line, match, source=source, batch_id=batch_id)
+        _merge_into(
+            row, line, match, source=source, batch_id=batch_id, notification=linked.get(str(match.pending_id))
+        )
         merged_line_indexes.add(match.line_index)
         result.merged.append(row)
         result.notes.append(
@@ -279,5 +361,5 @@ async def apply(
         result.inserted_by_index[line.index] = new_row
     db.add_all(result.inserted)
     await db.flush()
-    await _mark_notifications_matched(db, user_id, [r.id for r in result.merged])
+    await mark_notifications_matched(db, user_id, [r.id for r in result.merged])
     return result

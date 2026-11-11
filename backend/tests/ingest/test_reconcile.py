@@ -81,7 +81,8 @@ async def test_gap_detected(db, user_id):
     assert statement.reconciliation == "gap"
     assert statement.status == "committed" and statement.rows_inserted == 1  # lines are kept
     assert statement.needs_review
-    assert (await _account(db, user_id)).reconciled_through == date(2026, 3, 31)
+    # March alone is unverified: an unrelated statement elsewhere in time confirms nothing
+    assert (await _account(db, user_id)).reconciled_through is None
     from app.services import review
 
     queue = await review.get_queue(db, user_id)

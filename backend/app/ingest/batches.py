@@ -113,6 +113,8 @@ def stored_statement(row: ImportBatch) -> StatementReport:
     report.status = row.status
     report.reconciliation = row.reconciliation
     report.reconciliation_diff = row.reconciliation_diff
+    report.adjustment = row.adjustment_amount
+    report.adjustment_reason = row.adjustment_reason
     return report
 
 
@@ -275,6 +277,13 @@ async def commit_part(
     batch.error = None
     report.status = "committed"
     report.batch_id = batch.id
+    await store_report(db, batch, report, parts_total)
+
+
+async def store_report(
+    db: AsyncSession, batch: ImportBatch, report: StatementReport, parts_total: int
+) -> None:
+    """Save the statement report with the batch (again after the chain refresh settled its status)."""
     batch.report = {**report.model_dump(mode="json"), "parts_total": parts_total}
     await db.flush()
 

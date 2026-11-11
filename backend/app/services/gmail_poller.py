@@ -13,11 +13,13 @@ import email.utils
 import imaplib
 import logging
 import re
+from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.clock import local_date, today
 from app.core.money import parse_amount
 from app.models.account import Account
@@ -26,6 +28,8 @@ from app.services.settings import get_setting
 from app.services.user_time import get_base_currency, user_timezone
 
 logger = logging.getLogger(__name__)
+
+PENDING_TTL_DAYS = 10  # the bank policy's time to live (this module is replaced by the live ingest)
 
 # Pattern to parse Valiant notifications
 VALIANT_PATTERN = re.compile(
@@ -278,6 +282,8 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
                 merchant="Pending",
                 amount=amount,
                 currency=account.currency,
+                pending_expires_at=clock.utcnow() + timedelta(days=PENDING_TTL_DAYS),
+                notes_source="system",  # the poller's own note: not an edit by a person
                 notes=(
                     f"Email notification | {parsed['type']} {account.currency} {parsed['amount']} "
                     f"| Balance: {account.currency} {parsed['balance']}"
