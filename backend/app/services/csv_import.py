@@ -15,6 +15,7 @@ import re
 from decimal import Decimal
 
 from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import parse_date
@@ -25,6 +26,7 @@ from app.services import classifier
 from app.services import settlement as settlement_service
 from app.services.camt053 import parse_camt053, parse_statement_period
 from app.services.categorize import batch_categorize_with_ai, categorize_transaction
+from app.services.ownership import get_owned
 
 _SOURCE_BY_FORMAT = {
     "camt053": "valiant_camt053",
@@ -326,6 +328,11 @@ def detect_format(content: str) -> str:
     return "unknown"
 
 
+def _is_duplicate_reference(error: DBAPIError) -> bool:
+    """True for a unique violation (the same bank reference imported twice)."""
+    return getattr(error.orig, "sqlstate", None) == "23505"
+
+
 async def import_transactions(
     db: AsyncSession,
     user_id: str,
@@ -338,9 +345,8 @@ async def import_transactions(
 ) -> dict:
     """Import transactions from CSV, PDF, or camt.053 with auto-categorization."""
     log: list[dict] = []
-    account_currency = (
-        await db.execute(select(Account.currency).where(Account.id == account_id))
-    ).scalar_one_or_none() or default_currency()
+    account = await get_owned(db, Account, user_id, account_id)
+    account_currency = account.currency or default_currency()
 
     def _log(msg: str, detail: str = ""):
         log.append({"msg": msg, "detail": detail})
@@ -400,6 +406,7 @@ async def import_transactions(
 
     imported = 0
     skipped = 0
+    failed = 0
     uncategorized_txns = []
     imported_txns = []
 
@@ -514,45 +521,51 @@ async def import_transactions(
         )
         pending_txn = pending_result.scalar_one_or_none()
 
-        txn = None
-        if pending_txn:
-            # Upgrade pending transaction with real details
-            pending_txn.status = "booked"
-            pending_txn.booking_date = raw["date"]
-            pending_txn.source = tx_source
-            pending_txn.merchant = merchant_name
-            pending_txn.category_id = cat_id
-            pending_txn.external_ref = ref if has_ref else None
-            pending_txn.notes = notes
-            txn = pending_txn
-            imported += 1
-            imported_txns.append(pending_txn)
-            method_counts["upgraded"] = method_counts.get("upgraded", 0) + 1
-        else:
-            txn = Transaction(
-                user_id=user_id,
-                account_id=account_id,
-                date=raw["date"],
-                merchant=merchant_name,
-                source=tx_source,
-                amount=raw["amount"],
-                currency=raw.get("currency") or account_currency,
-                original_amount=raw.get("original_amount"),
-                original_currency=raw.get("original_currency"),
-                category_id=cat_id,
-                external_ref=ref if has_ref else None,
-                notes=notes,
-            )
-            db.add(txn)
-            try:
+        # One savepoint per row: a failing row is reported and the rest of the batch survives.
+        txn: Transaction | None = None
+        try:
+            async with db.begin_nested():
+                if pending_txn:
+                    # Upgrade pending transaction with real details
+                    pending_txn.status = "booked"
+                    pending_txn.booking_date = raw["date"]
+                    pending_txn.source = tx_source
+                    pending_txn.merchant = merchant_name
+                    pending_txn.category_id = cat_id
+                    pending_txn.external_ref = ref if has_ref else None
+                    pending_txn.notes = notes
+                    txn = pending_txn
+                else:
+                    txn = Transaction(
+                        user_id=user_id,
+                        account_id=account_id,
+                        date=raw["date"],
+                        merchant=merchant_name,
+                        source=tx_source,
+                        amount=raw["amount"],
+                        currency=raw.get("currency") or account_currency,
+                        original_amount=raw.get("original_amount"),
+                        original_currency=raw.get("original_currency"),
+                        category_id=cat_id,
+                        external_ref=ref if has_ref else None,
+                        notes=notes,
+                    )
+                    db.add(txn)
                 await db.flush()
-            except Exception:
-                # Duplicate reference: skip gracefully
-                await db.rollback()
+        except DBAPIError as e:
+            txn = None
+            if _is_duplicate_reference(e):
                 skipped += 1
-                continue
-            imported += 1
-            imported_txns.append(txn)
+            else:
+                failed += 1
+                logger.warning("Import row failed: %s", e.orig)
+                _log(f"Row failed: {desc[:60]}", f"{type(e.orig).__name__}: {e.orig}")
+            continue
+
+        imported += 1
+        imported_txns.append(txn)
+        if pending_txn:
+            method_counts["upgraded"] = method_counts.get("upgraded", 0) + 1
 
         if not cat_id and txn:
             uncategorized_txns.append(
@@ -617,6 +630,8 @@ async def import_transactions(
 
     if skipped:
         _log(f"Skipped {skipped} duplicate transactions")
+    if failed:
+        _log(f"{failed} rows failed and were not imported", "error")
 
     _log(f"Imported {imported} transactions")
 
@@ -670,7 +685,9 @@ async def import_transactions(
         for t in uncategorized_txns:
             r = merchant_cat_map.get(t["merchant"].lower())
             if r:
-                result = await db.execute(select(Transaction).where(Transaction.id == t["id"]))
+                result = await db.execute(
+                    select(Transaction).where(Transaction.id == t["id"], Transaction.user_id == user_id)
+                )
                 txn = result.scalar_one_or_none()
                 if txn:
                     txn.category_id = r["category_id"]
@@ -704,8 +721,7 @@ async def import_transactions(
     # too (nothing new to settle).
     settlement_results: list[dict] = []
     if imported_txns:
-        account_result = await db.execute(select(Account).where(Account.id == account_id))
-        source_account = account_result.scalar_one_or_none()
+        source_account = account
         if source_account is not None:
             settlement_results = await settlement_service.detect_and_settle(
                 db,
@@ -753,6 +769,7 @@ async def import_transactions(
         "format": fmt,
         "imported": imported,
         "skipped": skipped,
+        "failed": failed,
         "categorized": categorized,
         "uncategorized": still_uncategorized,
         "pruned": pruned,

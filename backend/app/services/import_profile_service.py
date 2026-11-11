@@ -3,7 +3,9 @@
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.account import Account
 from app.models.import_profile import ImportProfile
+from app.services.ownership import check_owned
 
 
 class ImportProfileNotFoundError(Exception):
@@ -22,6 +24,7 @@ async def list_profiles(db: AsyncSession, user_id: str) -> list[ImportProfile]:
 async def create_profile(
     db: AsyncSession, user_id: str, name: str, account_id: str | None, mapping: dict
 ) -> ImportProfile:
+    await check_owned(db, Account, user_id, account_id)
     profile = ImportProfile(user_id=user_id, name=name, account_id=account_id, mapping=mapping)
     db.add(profile)
     await db.commit()

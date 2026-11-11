@@ -25,6 +25,7 @@ from app.schemas.import_profile import ColumnMappingSchema, CsvPreviewResponse, 
 from app.schemas.portfolio import PortfolioResponse
 from app.schemas.watchlist import WatchlistItemOut
 from app.services import import_profile_service, mapped_import, portfolio_service, watchlist_service
+from app.services.ownership import get_owned
 from app.services.portfolio_service import (
     CurrencyMismatchError,
     FxRateUnavailableError,
@@ -311,11 +312,7 @@ async def agent_import_mapped_csv(
     except (json.JSONDecodeError, TypeError, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Invalid mapping: {e}")
 
-    acct_result = await db.execute(
-        select(Account).where(and_(Account.id == account_id, Account.user_id == user.id))
-    )
-    if not acct_result.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Account not found")
+    await get_owned(db, Account, user.id, account_id)
 
     raw = await read_upload(file)
     try:

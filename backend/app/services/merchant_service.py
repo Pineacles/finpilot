@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.categorization import Category, Merchant
 from app.schemas.merchants import MerchantCreate, MerchantResponse, MerchantUpdate
 from app.services.merchant_patterns import load_patterns, set_patterns, split_patterns
+from app.services.ownership import check_owned
 
 
 class MerchantNotFoundError(Exception):
@@ -46,6 +47,7 @@ def _response(m: Merchant, patterns: list[str]) -> MerchantResponse:
 
 
 async def create_merchant(db: AsyncSession, user_id: str, body: MerchantCreate) -> MerchantResponse:
+    await check_owned(db, Category, user_id, body.default_category_id)
     m = Merchant(
         user_id=user_id,
         name=body.name,
@@ -74,6 +76,7 @@ async def update_merchant(
 ) -> MerchantResponse:
     m = await _get_owned(db, user_id, merchant_id)
     changes = body.model_dump(exclude_unset=True)
+    await check_owned(db, Category, user_id, changes.get("default_category_id"))
     patterns_text = changes.pop("patterns", None)
     for field, value in changes.items():
         setattr(m, field, value)
@@ -85,7 +88,9 @@ async def update_merchant(
 
     cat_name = None
     if m.default_category_id:
-        cat_result = await db.execute(select(Category).where(Category.id == m.default_category_id))
+        cat_result = await db.execute(
+            select(Category).where(Category.id == m.default_category_id, Category.user_id == user_id)
+        )
         cat = cat_result.scalar_one_or_none()
         cat_name = cat.name if cat else None
 

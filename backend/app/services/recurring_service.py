@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.categorization import Category
 from app.models.planning import RecurringExpense
 from app.schemas.finance import RecurringExpenseCreate, RecurringExpenseResponse, RecurringExpenseUpdate
+from app.services.ownership import check_owned
 
 
 class RecurringNotFoundError(Exception):
@@ -41,6 +42,7 @@ async def list_recurring(db: AsyncSession, user_id: str) -> list[RecurringExpens
 async def create_recurring(
     db: AsyncSession, user_id: str, body: RecurringExpenseCreate
 ) -> RecurringExpenseResponse:
+    await check_owned(db, Category, user_id, body.category_id)
     rec = RecurringExpense(user_id=user_id, **body.model_dump())
     db.add(rec)
     await db.commit()
@@ -64,6 +66,7 @@ async def update_recurring(
     db: AsyncSession, user_id: str, recurring_id: str, body: RecurringExpenseUpdate
 ) -> RecurringExpenseResponse:
     rec = await _get_owned(db, user_id, recurring_id)
+    await check_owned(db, Category, user_id, body.category_id)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(rec, field, value)
     await db.commit()
@@ -71,7 +74,9 @@ async def update_recurring(
 
     cat_name = None
     if rec.category_id:
-        cat_result = await db.execute(select(Category).where(Category.id == rec.category_id))
+        cat_result = await db.execute(
+            select(Category).where(Category.id == rec.category_id, Category.user_id == user_id)
+        )
         cat = cat_result.scalar_one_or_none()
         cat_name = cat.name if cat else None
     r = RecurringExpenseResponse.model_validate(rec)

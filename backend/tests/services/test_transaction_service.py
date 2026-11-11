@@ -11,6 +11,7 @@ from app.models.account import Account
 from app.models.categorization import Category, Merchant
 from app.schemas.finance import TransactionCreate, TransactionUpdate
 from app.services import transaction_service
+from app.services.ownership import NotOwnedError
 from app.services.transaction_service import TransactionNotFoundError
 from tests.fixtures.users import ensure_user
 
@@ -274,10 +275,12 @@ async def test_bulk_delete_transactions_scoped_to_owner(db, user_id):
         ),
     )
 
-    ids_to_delete = [t.id for t in mine] + [theirs.id]
-    deleted_count = await transaction_service.bulk_delete_transactions(db, user_id, ids_to_delete)
+    # A foreign id in the list is a 404 for the whole request and nothing is deleted.
+    with pytest.raises(NotOwnedError):
+        await transaction_service.bulk_delete_transactions(db, user_id, [t.id for t in mine] + [theirs.id])
+    assert len(await transaction_service.list_transactions(db, user_id)) == 3
 
-    # Only the 3 owned by user_id were deleted; the other user's row is untouched.
+    deleted_count = await transaction_service.bulk_delete_transactions(db, user_id, [t.id for t in mine])
     assert deleted_count == 3
     assert await transaction_service.list_transactions(db, user_id) == []
     assert len(await transaction_service.list_transactions(db, "00000000-0000-4000-8000-000000000002")) == 1
