@@ -98,6 +98,19 @@ def require_ingest(source: str) -> Callable[..., Awaitable[AgentKey]]:
     return dependency
 
 
+async def require_ingest_key(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> AgentKey:
+    """Ingest routes whose source is bound to the key itself: any valid `ingest` key (a read or
+    write key is refused). The route checks the key's `ingest_source` against what it serves."""
+    row = await _key_from_header(request, db, x_api_key)
+    if row.scope != AgentScope.INGEST or row.ingest_source is None:
+        raise HTTPException(status_code=403, detail="API key scope does not allow this request")
+    return row
+
+
 async def get_user_by_api_key(
     request: Request,
     x_api_key: str | None = Header(default=None),

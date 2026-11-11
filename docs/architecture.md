@@ -31,10 +31,11 @@ dashboard routes and the agent routes call, so the two cannot drift. A backgroun
   rule chain, `rules`, `ai_categorize`, `classifier`, `merchant_service`, `defaults`), `review`,
   `accounts` (balances), `stats`, `recurring_detection`, `portfolio`, `market`, `budget_service`,
   `gmail_poller`, `url_guard`, `settings`.
-- `ingest/`: the statement pipeline (see below).
+- `ingest/`: the statement pipeline and the live notification ingest (see below).
 - `connectors/`: pure statement parsers (no database, network or clock) behind one contract in
   `base.py`: `valiant_camt053`, `valiant_csv`, `viseca_csv`, `postfinance_csv`, `postfinance_pdf`,
-  `generic_csv`. `registry.py` sniffs the connector from file content and hides the ones listed in
+  `generic_csv`, plus the live notification parsers `valiant_mail` and `viseca_notification`
+  (text in, `LiveEvent` out). `registry.py` sniffs the connector from file content and hides the ones listed in
   `CONNECTORS_DISABLED`.
 - `cli/`: `python -m app.cli`, the operator commands (create, delete and unlock users, reset
   passwords, TOTP, agent keys, optional `demo-data`). Thin wrappers: the logic is in
@@ -116,6 +117,32 @@ Schema changes go through Alembic (`backend/alembic/versions`, notes in
 Balances are computed, never stored: booked = opening balance + booked rows, available = booked +
 pending rows, card owed = minus the available balance. Statistics count only `regular`, non-`void`
 rows (pending rows count on their event date).
+
+## Live notification ingest (`ingest/live.py`)
+
+A bank notification (mail text) or a card push forwarded from the phone becomes a `pending` ledger
+row within minutes; the statement import later upgrades it in place (see "Merging" above). The
+phone posts to `POST /api/ingest/notifications` with an `ingest` key bound to one source; the
+payload contract and the forwarder setup are in [notification-ingest.md](notification-ingest.md).
+
+1. **Idempotency.** `(user, source, external_id)` is unique; the id is the forwarder's event id, the
+   mail `Message-ID`, or a hash of the content. An advisory lock per id serialises overlapping
+   retries; a known notification returns its first outcome and changes nothing.
+2. **Every request is recorded** in `notifications` with a status: `pending_created`, `matched`
+   (the statement upgraded its row), `linked_booked`, `duplicate`, `unparsed`, `unrouted`,
+   `ignored`. The raw text is stored encrypted and cleared by the raw purge job.
+3. **Routing** (`live_routing.py`): card digits, then the account label, then the single account of
+   the connector's institution and kind. Anything ambiguous or unknown is `unrouted` (review queue:
+   assign an account or dismiss). A foreign currency is not converted: it is `unrouted` too.
+4. **Booking** under the account's advisory lock (the one statement imports hold): link to a booked
+   row of the same payment that no notification owns yet, else link to the row another channel
+   (push and mail) made for it within 30 minutes, else create the pending row with the connector's
+   time to live and run the rule chain (no AI inline).
+5. **Balances.** A balance in a notification is stored as a `balance_observations` row and compared
+   with the ledger; it never changes the ledger. A difference shows in the review queue.
+6. **Unparsed text** stays encrypted for review; `POST /api/review/notifications/reparse` runs the
+   parsers again after a pattern was added (a notification becomes a row once). Declined card
+   payments are `ignored` and create nothing.
 
 ## Categorization
 
