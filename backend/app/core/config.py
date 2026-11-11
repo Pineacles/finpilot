@@ -128,6 +128,10 @@ class Settings(BaseSettings):
     # Disabled connectors are not offered by the API and are never picked when sniffing files.
     CONNECTORS_DISABLED: str = ""
 
+    # Keep the encrypted original of every imported file (needs TOKEN_ENCRYPTION_KEY), so a statement
+    # can be parsed again after a parser fix. Set false to store no raw files.
+    IMPORT_KEEP_RAW: bool = True
+
     # --- Background jobs (P2-05) ---
     # Run the in-process job runner (snapshots, quotes, cleanup, backup check). On in the api
     # container; tests turn it off. Only one runner executes at a time (Postgres advisory lock).

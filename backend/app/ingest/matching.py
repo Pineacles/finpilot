@@ -18,9 +18,14 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from thefuzz import fuzz
 
+from app.connectors.base import MatchPolicy
+from app.core import clock
 from app.ingest.normalize import normalize_merchant
+from app.models.ledger import Transaction
 
 # --------------------------------------------------------------------------- constants
 
@@ -39,34 +44,19 @@ USER_CATEGORY_SOURCES = frozenset({"user", "agent"})
 
 # --------------------------------------------------------------------------- policy
 
+# Subtracted from the score of a `void` (expired) candidate that a late statement revives (B.5).
+REVIVED_PENALTY = Decimal("0.1")
+_HUNDRED = Decimal(100)
 
-@dataclass(frozen=True, slots=True)
-class MatchPolicy:
-    """Per-connector matching rules (plan B.1 table).
 
-    `amount_tolerance_pct` is a fraction (0.05 is 5 %). The allowed amount difference is
-    `max(amount_tolerance_abs, amount_tolerance_pct * max(|pending|, |line|))`.
-    `merchant_threshold` is a fraction (0.80 is "similarity >= 80").
-    `revived_penalty` is subtracted from the score of a `void` (expired) candidate (B.5).
-    """
+def tolerance_for(policy: MatchPolicy, a: Decimal, b: Decimal) -> Decimal:
+    """Allowed amount difference: `max(abs tolerance, pct tolerance of the larger amount)`."""
+    return max(policy.amount_tolerance_abs, policy.amount_tolerance_pct / _HUNDRED * max(abs(a), abs(b)))
 
-    window_before_days: int
-    window_after_days: int
-    amount_tolerance_abs: Decimal = Decimal("0.00")
-    amount_tolerance_pct: Decimal = Decimal(0)
-    match_on_original_amount: bool = False
-    pending_ttl_days: int = 10
-    merchant_required_for_tolerance: bool = False
-    merchant_threshold: Decimal = Decimal("0.80")
-    revived_penalty: Decimal = Decimal("0.1")
 
-    def __post_init__(self) -> None:
-        if self.window_before_days < 0 or self.window_after_days < 0:
-            raise ValueError("match windows must be >= 0")
-        if self.amount_tolerance_abs < 0 or self.amount_tolerance_pct < 0:
-            raise ValueError("amount tolerances must be >= 0")
-        if self.pending_ttl_days < 0:
-            raise ValueError("pending_ttl_days must be >= 0")
+def merchant_threshold(policy: MatchPolicy) -> Decimal:
+    """`merchant_min_similarity` as a fraction (80 becomes 0.80)."""
+    return Decimal(policy.merchant_min_similarity) / _HUNDRED
 
 
 # --------------------------------------------------------------------------- views
@@ -305,22 +295,19 @@ def evaluate(pending: PendingView, line: LineView, policy: MatchPolicy) -> PairS
         if exact:
             amount_score = _ONE
         else:
-            allowed = max(
-                policy.amount_tolerance_abs,
-                policy.amount_tolerance_pct * max(abs(pending.amount), abs(line.amount)),
-            )
+            allowed = tolerance_for(policy, pending.amount, line.amount)
             if gap > allowed:
                 return Rejection.AMOUNT_OUTSIDE_TOLERANCE
             amount_score = _q(_ONE - gap / allowed)
 
     m_score = merchant_score(pending.merchant_raw, line.merchant_raw)
-    if not exact and policy.merchant_required_for_tolerance and m_score < policy.merchant_threshold:
+    if not exact and policy.merchant_required_for_tolerance and m_score < merchant_threshold(policy):
         return Rejection.MERCHANT_BELOW_THRESHOLD
 
     value = W_AMOUNT * amount_score + W_DATE * date_score + W_MERCHANT * m_score
     revived = pending.status == "void"
     if revived:
-        value = max(_ZERO, value - policy.revived_penalty)
+        value = max(_ZERO, value - REVIVED_PENALTY)
     return PairScore(
         value=_q(value),
         day_delta=day_delta,
@@ -439,11 +426,7 @@ def _tolerance_exceeded(pair: PairScore, pending: PendingView, line: LineView, p
     Original-amount matches are never flagged: the booked amount legitimately differs there."""
     if pair.amount_basis == "original":
         return False
-    allowed = max(
-        policy.amount_tolerance_abs,
-        policy.amount_tolerance_pct * max(abs(pending.amount), abs(line.amount)),
-    )
-    return abs(pair.amount_difference) > allowed
+    return abs(pair.amount_difference) > tolerance_for(policy, pending.amount, line.amount)
 
 
 def _build_match(chosen: _Pair, competitors: list[_Pair], policy: MatchPolicy) -> Match:
@@ -581,3 +564,72 @@ def pick_second_channel(candidates: Sequence[PendingView], event: EventView) -> 
     if not fits:
         return None
     return min(fits, key=lambda c: (abs(c.created_at - event.event_at), c.created_at, c.id))
+
+
+# --------------------------------------------------------------------------- database wrapper
+
+REVIVE_EXPIRED_DAYS = 30
+
+
+@dataclass(frozen=True, slots=True)
+class PendingMatches:
+    """`assign` result plus the ledger rows it refers to (by id string)."""
+
+    assignment: Assignment
+    rows: dict[str, Transaction]
+
+
+def _view(row: Transaction) -> PendingView:
+    return PendingView(
+        id=UUID(row.id),
+        created_at=row.created_at,
+        date=row.date,
+        amount=row.amount,
+        currency=row.currency,
+        original_amount=row.original_amount,
+        original_currency=row.original_currency,
+        merchant_raw=row.merchant_raw,
+        card_last4=row.card_last4,
+        source=row.source,
+        category_source=row.category_source,
+        notes=row.notes,
+        status=row.status,
+    )
+
+
+async def load_candidates(
+    db: AsyncSession, user_id: str, account_id: str, lines: Sequence[LineView], policy: MatchPolicy
+) -> list[Transaction]:
+    """Plan B.3.1: pending rows in the date window, plus `void/expired` rows younger than 30 days
+    (B.5), which a very late statement may still revive."""
+    window = candidate_date_range(lines, policy)
+    if window is None:
+        return []
+    first, last = window
+    revive_after = clock.utcnow() - timedelta(days=REVIVE_EXPIRED_DAYS)
+    result = await db.execute(
+        select(Transaction).where(
+            Transaction.user_id == user_id,
+            Transaction.account_id == account_id,
+            Transaction.date >= first,
+            Transaction.date <= last,
+            or_(
+                Transaction.status == "pending",
+                and_(
+                    Transaction.status == "void",
+                    Transaction.void_reason == "expired",
+                    Transaction.updated_at >= revive_after,
+                ),
+            ),
+        )
+    )
+    return list(result.scalars().all())
+
+
+async def match_against_pending(
+    db: AsyncSession, user_id: str, account_id: str, lines: Sequence[LineView], policy: MatchPolicy
+) -> PendingMatches:
+    """Plan B.3.1 to B.3.4 for one account: load the candidates and assign lines to them."""
+    rows = await load_candidates(db, user_id, account_id, lines, policy)
+    assignment = assign([_view(r) for r in rows], lines, policy)
+    return PendingMatches(assignment=assignment, rows={r.id: r for r in rows})

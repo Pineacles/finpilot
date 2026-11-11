@@ -24,6 +24,7 @@ JOB_MODULES = (
     "app.jobs.classifier_train",
     "app.jobs.session_cleanup",
     "app.jobs.raw_purge",
+    "app.jobs.pending_expiry",
     "app.jobs.backup_check",
 )
 

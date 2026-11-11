@@ -1,6 +1,5 @@
 """Agent sub-router: API key auth for AI assistant integration."""
 
-import json
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -15,23 +14,23 @@ from app.core.clock import month_bounds, utcnow
 from app.core.database import get_db
 from app.core.money import ZERO, MoneyIn, PriceIn, QtyIn, quantize_to, to_decimal
 from app.core.uploads import read_upload
-from app.models.account import Account
 from app.models.categorization import Category
+from app.models.enums import ActorKind
 from app.models.ledger import Transaction
 from app.models.planning import Budget, Milestone, SavingsGoal
 from app.models.portfolio import StockPosition
 from app.models.user import User
-from app.schemas.import_profile import ColumnMappingSchema, CsvPreviewResponse, ImportProfileResponse
+from app.schemas.import_profile import CsvPreviewResponse, ImportProfileResponse
 from app.schemas.portfolio import PortfolioResponse
 from app.schemas.watchlist import WatchlistItemOut
-from app.services import import_profile_service, mapped_import
+from app.services import import_profile_service, imports
+from app.services.actor import Actor
 from app.services.market import watchlist as watchlist_service
 from app.services.market.watchlist import (
     WatchlistDuplicateError,
     WatchlistInvalidSymbolError,
     WatchlistItemNotFoundError,
 )
-from app.services.ownership import get_owned
 from app.services.portfolio import positions as position_svc
 from app.services.portfolio import trade_log
 from app.services.portfolio import trades as trade_svc
@@ -46,6 +45,11 @@ from app.services.portfolio.errors import (
     suggest_ticker_suffix,
 )
 from app.services.user_time import user_today
+
+
+def _agent_actor(user: User) -> Actor:
+    return Actor(kind=ActorKind.AGENT, user_id=user.id)
+
 
 router = APIRouter(tags=["agent"])
 
@@ -236,48 +240,18 @@ async def agent_import_file(
     Same as /api/import/csv but with API key auth for agent use."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
-
-    ext = file.filename.rsplit(".", 1)[-1].lower()
-    if ext not in ("csv", "xml", "tsv"):
-        raise HTTPException(status_code=400, detail="File must be .csv, .tsv, or .xml")
-
+    imports.check_legacy_extension(file.filename)
     raw = await read_upload(file)
-    for encoding in ("utf-8-sig", "utf-8", "iso-8859-1", "cp1252"):
-        try:
-            content = raw.decode(encoding)
-            break
-        except (UnicodeDecodeError, ValueError):
-            continue
-    else:
-        raise HTTPException(status_code=400, detail="Could not decode file")
-
-    from app.services.csv_import import detect_format, import_transactions
-    from app.services.seed_merchants import seed_merchants
-
-    fmt = detect_format(content)
-    is_credit_card = fmt == "viseca"
-
-    acct_kind = "card" if is_credit_card else "bank"
-    acct_name = "Viseca Credit Card" if is_credit_card else "Valiant Bank"
-    result = await db.execute(
-        select(Account).where(and_(Account.user_id == user.id, Account.kind == acct_kind))
+    report = await imports.import_file(
+        db, _agent_actor(user), filename=file.filename, data=raw, use_ai=use_ai
     )
-    account = result.scalar_one_or_none()
-    if not account:
-        account = Account(user_id=user.id, name=acct_name, kind=acct_kind, currency=user.base_currency)
-        db.add(account)
-        await db.flush()
-
-    await seed_merchants(db, user.id)
-    result = await import_transactions(db, user.id, account.id, content, use_ai=use_ai)
-    return result
+    return imports.legacy_result(report)
 
 
 # ── Generic CSV column-mapper import ──────────────────────────────
-# For formats detect_format() doesn't recognize (e.g. a Cumulus/Cembra card
-# export): preview the columns, then import with an explicit mapping.
-# Same pipeline as /api/import/csv/preview + /api/import/csv/mapped
-# (dashboard surface) via app.services.mapped_import.
+# For formats without their own connector (e.g. a Cumulus/Cembra card export): preview the
+# columns, then import with an explicit mapping. Same pipeline as /api/import/csv/preview +
+# /api/import/csv/mapped (dashboard surface).
 
 
 @router.post(
@@ -291,11 +265,7 @@ async def agent_preview_csv(
 ):
     """Sniff delimiter/encoding and return the header + first ~10 rows so a
     column mapping can be constructed for /import/mapped."""
-    raw = await read_upload(file)
-    try:
-        return mapped_import.preview_csv(raw)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    return imports.preview_csv(await read_upload(file))
 
 
 @router.post("/import/mapped", summary="Import a CSV using an explicit column mapping")
@@ -308,48 +278,19 @@ async def agent_import_mapped_csv(
     user: User = Depends(get_user_by_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """Import a CSV using a user-supplied column mapping, for any format
-    detect_format() doesn't recognize (e.g. Cumulus/Cembra card exports).
-    Optionally save the mapping as a reusable named profile."""
-    try:
-        mapping_dict = json.loads(mapping)
-        column_mapping = ColumnMappingSchema(**mapping_dict)
-    except (json.JSONDecodeError, TypeError, ValueError) as e:
-        raise HTTPException(status_code=400, detail=f"Invalid mapping: {e}")
-
-    await get_owned(db, Account, user.id, account_id)
-
+    """Import a CSV using a user-supplied column mapping, for any format without its own
+    connector (e.g. Cumulus/Cembra card exports). Optionally save the mapping as a named profile."""
     raw = await read_upload(file)
-    try:
-        internal_mapping = mapped_import.ColumnMapping(**column_mapping.model_dump())
-        raw_transactions = mapped_import.parse_mapped_csv(raw, internal_mapping)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    if not raw_transactions:
-        raise HTTPException(status_code=400, detail="No rows matched the given mapping")
-
-    from app.services.csv_import import import_transactions
-    from app.services.seed_merchants import seed_merchants
-
-    await seed_merchants(db, user.id)
-    result = await import_transactions(
+    return await imports.import_mapped(
         db,
-        user.id,
-        account_id,
-        "",
+        _agent_actor(user),
+        filename=file.filename or "mapped.csv",
+        data=raw,
+        account_id=account_id,
+        mapping_json=mapping,
         use_ai=use_ai,
-        pre_parsed=raw_transactions,
-        source_format="mapped_csv",
+        save_as_profile_name=save_as_profile_name,
     )
-
-    if save_as_profile_name:
-        await import_profile_service.create_profile(
-            db, user.id, save_as_profile_name, account_id, column_mapping.model_dump()
-        )
-        result["saved_profile"] = save_as_profile_name
-
-    return result
 
 
 @router.get(

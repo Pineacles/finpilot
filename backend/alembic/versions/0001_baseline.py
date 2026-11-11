@@ -395,7 +395,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("committed_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
-            "reconciliation IN ('not_applicable', 'balanced', 'mismatch', 'gap')",
+            "reconciliation IN ('not_applicable', 'unverified', 'balanced', 'mismatch', 'gap')",
             name=op.f("ck_import_batches_reconciliation"),
         ),
         sa.CheckConstraint(
@@ -608,6 +608,8 @@ def upgrade() -> None:
         sa.Column("created_by", sa.String(length=8), nullable=False),
         sa.Column("hit_count", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("last_hit_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.Column("disabled_reason", sa.String(length=32), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.CheckConstraint(
             "created_by IN ('user', 'agent', 'system')", name=op.f("ck_categorization_rules_created_by")
@@ -727,6 +729,18 @@ def upgrade() -> None:
         sa.Column("review_reason", sa.String(length=64), nullable=True),
         sa.Column("pending_expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("void_reason", sa.String(length=32), nullable=True),
+        sa.Column(
+            "source_refs",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "merge_log",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.CheckConstraint(

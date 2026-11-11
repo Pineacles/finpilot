@@ -64,3 +64,21 @@ def decrypt_value(value: str) -> str:
     except InvalidToken:
         logger.error("Could not decrypt a stored setting (wrong TOKEN_ENCRYPTION_KEY?)")
         return ""
+
+
+def encrypt_bytes(data: bytes) -> bytes | None:
+    """Fernet token for raw bytes, or None when no key is configured (callers then store nothing)."""
+    f = _fernet()
+    return f.encrypt(data) if f is not None else None
+
+
+def decrypt_bytes(token: bytes) -> bytes | None:
+    """The plain bytes for a token from `encrypt_bytes`, or None when it cannot be decrypted."""
+    f = _fernet()
+    if f is None:
+        return None
+    try:
+        return f.decrypt(token)
+    except InvalidToken:
+        logger.error("Could not decrypt a stored file (wrong TOKEN_ENCRYPTION_KEY?)")
+        return None

@@ -25,6 +25,7 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "pyotp>=2.10.0",
     "tzdata>=2026.6",
+    "regex>=2026.11.9",
 ]
 
 [project.optional-dependencies]
@@ -118,19 +119,15 @@ no_implicit_reexport = true
 module = [
     "app.api.endpoints.agent_finance_router",
     "app.api.endpoints.agent_portfolio_router",
-    "app.api.endpoints.csv_import",
     "app.api.endpoints.dashboard",
     "app.api.endpoints.portfolio_sharing",
     "app.core.client_ip",
     "app.core.database",
     "app.main",
-    "app.services.categorize",
-    "app.services.csv_import",
     "app.services.gmail_poller",
-    "app.services.mapped_import",
     "app.services.defaults",
     "app.services.seed_merchants",
-    "app.services.stats_service",
+    "app.services.stats",
     "app.services.transaction_service",
 ]
 ignore_errors = true

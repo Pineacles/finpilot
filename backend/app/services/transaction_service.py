@@ -9,7 +9,6 @@ this module, shape the response.
 from datetime import date
 
 from sqlalchemy import and_, desc, select
-from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -40,8 +39,10 @@ async def list_transactions(
     search: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    include_void: bool = False,
 ) -> list[TransactionResponse]:
-    """List transactions for a user, with optional filters.
+    """List transactions for a user, with optional filters. Void rows (expired or contradicted
+    pending rows, kept for audit) are hidden unless `include_void`.
 
     `category_id` (exact id match) and `category_name` (join on Category.name)
     are both supported since the dashboard surface filters by id and the agent
@@ -54,6 +55,8 @@ async def list_transactions(
         .outerjoin(ParentCat, Category.parent_id == ParentCat.id)
         .where(Transaction.user_id == user_id)
     )
+    if not include_void:
+        query = query.where(Transaction.status != "void")
     if category_id:
         query = query.where(Transaction.category_id == category_id)
     if category_name:
@@ -88,8 +91,15 @@ async def create_transaction(db: AsyncSession, user_id: str, body: TransactionCr
 
 
 async def update_transaction(
-    db: AsyncSession, user_id: str, transaction_id: str, body: TransactionUpdate
+    db: AsyncSession,
+    user_id: str,
+    transaction_id: str,
+    body: TransactionUpdate,
+    *,
+    source: str = "user",
 ) -> TransactionResponse:
+    """Edit a transaction. A category set here is recorded as `category_source = source` (`user` or
+    `agent`), which makes later imports keep it when they merge a statement line into the row."""
     result = await db.execute(
         select(Transaction).where(and_(Transaction.id == transaction_id, Transaction.user_id == user_id))
     )
@@ -107,6 +117,9 @@ async def update_transaction(
         value = getattr(body, field, None)
         if value is not None:
             setattr(txn, field, value)
+    if body.category_id is not None:
+        txn.category_source = source
+        txn.category_confidence = None
 
     merchant_changed = body.merchant and body.merchant != old_merchant
     category_changed = body.category_id and body.category_id != old_category_id
@@ -131,6 +144,8 @@ async def update_transaction(
                 other.merchant = body.merchant
             if should_bulk_category:
                 other.category_id = body.category_id
+                other.category_source = source
+                other.category_confidence = None
 
     # Upsert Merchant DB rule so future imports auto-categorize correctly
     final_merchant = body.merchant or old_merchant
@@ -151,20 +166,34 @@ async def update_transaction(
     return TransactionResponse.model_validate(txn)
 
 
+DELETED_BY_USER = "deleted_by_user"
+
+
+def _soft_delete(txn: Transaction) -> None:
+    """Void instead of delete: the row keeps its reference and key, so re-importing an overlapping
+    statement does not bring it back. It is hidden from lists and stats and can be restored from
+    the review queue."""
+    txn.status = "void"
+    txn.void_reason = DELETED_BY_USER
+    txn.pending_expires_at = None
+    txn.needs_review = False
+    txn.review_reason = None
+
+
 async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> None:
-    """Delete a single transaction. Scoped to the owning user."""
+    """Delete a single transaction (soft: see `_soft_delete`). Scoped to the owning user."""
     result = await db.execute(
         select(Transaction).where(and_(Transaction.id == transaction_id, Transaction.user_id == user_id))
     )
     txn = result.scalar_one_or_none()
     if not txn:
         raise TransactionNotFoundError(transaction_id)
-    await db.delete(txn)
+    _soft_delete(txn)
     await db.commit()
 
 
 async def bulk_categorize(
-    db: AsyncSession, user_id: str, transaction_ids: list[str], category_id: str
+    db: AsyncSession, user_id: str, transaction_ids: list[str], category_id: str, *, source: str = "user"
 ) -> int:
     """Set category_id on every listed transaction.
 
@@ -178,6 +207,8 @@ async def bulk_categorize(
     txns = await get_owned_many(db, Transaction, user_id, transaction_ids)
     for txn in txns:
         txn.category_id = category_id
+        txn.category_source = source
+        txn.category_confidence = None
     await db.commit()
     if txns:
         from app.services import classifier
@@ -187,21 +218,18 @@ async def bulk_categorize(
 
 
 async def bulk_delete_transactions(db: AsyncSession, user_id: str, transaction_ids: list[str]) -> int:
-    """Delete every transaction in the list.
+    """Delete (soft) every transaction in the list.
 
-    Every id must belong to user_id (NotOwnedError otherwise, nothing is
-    deleted). Returns the number of rows deleted.
+    Every id must belong to user_id (NotOwnedError otherwise, nothing is deleted). Returns the
+    number of rows deleted.
     """
     if not transaction_ids:
         return 0
     txns = await get_owned_many(db, Transaction, user_id, transaction_ids)
-    result = await db.execute(
-        sa_delete(Transaction).where(
-            and_(Transaction.user_id == user_id, Transaction.id.in_([t.id for t in txns]))
-        )
-    )
+    for txn in txns:
+        _soft_delete(txn)
     await db.commit()
-    return result.rowcount or 0
+    return len(txns)
 
 
 async def upsert_merchant_rule(

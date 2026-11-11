@@ -37,21 +37,21 @@ from app.schemas.finance import (
 )
 from app.schemas.merchants import MerchantCreate, MerchantResponse, MerchantUpdate
 from app.schemas.stats import MonthlyStatsResponse, YearlyStatsResponse
+from app.services import accounts as account_service
 from app.services import (
-    account_service,
     budget_service,
     merchant_service,
     recurring_detection,
     recurring_service,
-    stats_service,
     transaction_service,
 )
-from app.services.account_service import AccountNotFoundError
+from app.services import stats as stats_service
+from app.services.accounts import AccountNotFoundError
 from app.services.budget_service import BudgetNotFoundError
 from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.merchant_service import MerchantNotFoundError
 from app.services.recurring_service import RecurringNotFoundError
-from app.services.stats_service import exclude_transfer_category, get_transfer_category_ids
+from app.services.stats import counts_in_flow
 from app.services.transaction_service import TransactionNotFoundError
 from app.services.user_time import user_today
 
@@ -69,16 +69,11 @@ async def financial_summary(
     today = await user_today(db, user.id)
     month_start = today.replace(day=1)
 
-    # Transfer-categorized rows (Viseca/Cembra settlements etc.) are internal
-    # money movement, not real income/expense: exclude them from every
-    # aggregate below, same as the dashboard stats (stats_service). Account
-    # balances further down deliberately keep transfers, since a transfer
-    # really does move money in or out of that account.
-    transfer_cat_ids = await get_transfer_category_ids(db, user.id)
-
-    conditions = [Transaction.user_id == user.id, Transaction.date >= month_start]
-    if transfer_cat_ids:
-        conditions.append(exclude_transfer_category(transfer_cat_ids))
+    # Transfers, settlements and void rows are not real income/expense: every aggregate below
+    # uses the same condition as the dashboard stats (`stats.counts_in_flow`). Account balances
+    # further down deliberately keep transfers, since a transfer really does move money in or
+    # out of that account.
+    conditions = [Transaction.user_id == user.id, Transaction.date >= month_start, counts_in_flow()]
 
     result = await db.execute(
         select(
@@ -103,7 +98,7 @@ async def financial_summary(
                 Transaction.user_id == user.id,
                 Transaction.date >= month_start,
                 Transaction.amount < 0,
-                exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
+                counts_in_flow(),
             )
         )
         .group_by(Category.name)
@@ -121,11 +116,10 @@ async def financial_summary(
             Transaction.user_id == user.id,
             Transaction.date >= month_start,
             Transaction.amount < 0,
+            counts_in_flow(),
         ]
         if b.category_id:
             spent_conditions.append(Transaction.category_id == b.category_id)
-        elif transfer_cat_ids:
-            spent_conditions.append(exclude_transfer_category(transfer_cat_ids))
         spent_result = await db.execute(
             select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(and_(*spent_conditions))
         )
@@ -158,15 +152,7 @@ async def financial_summary(
     acct_result = await db.execute(select(Account).where(Account.user_id == user.id))
     account_balances = []
     for acct in acct_result.scalars().all():
-        bal_result = await db.execute(
-            select(func.coalesce(func.sum(Transaction.amount), 0)).where(
-                and_(
-                    Transaction.user_id == user.id,
-                    Transaction.account_id == acct.id,
-                )
-            )
-        )
-        balance = to_decimal(bal_result.scalar())
+        balance = await account_service.compute_account_balance(db, user.id, acct)
         account_balances.append(
             {"name": acct.name, "type": account_service.api_account_type(acct.kind), "balance": balance}
         )
@@ -319,7 +305,7 @@ async def agent_update_transaction(
     optionally narrowed by description_filter): the primary "fix a data
     mistake everywhere at once" tool. Same behavior as the dashboard PATCH."""
     try:
-        return await transaction_service.update_transaction(db, user.id, transaction_id, body)
+        return await transaction_service.update_transaction(db, user.id, transaction_id, body, source="agent")
     except TransactionNotFoundError:
         raise HTTPException(status_code=404, detail="Transaction not found")
 
@@ -405,6 +391,8 @@ async def agent_categorize(
         original_merchant = txn.merchant
 
         txn.category_id = cat.id
+        txn.category_source = "agent"
+        txn.category_confidence = None
         if new_merchant:
             txn.merchant = new_merchant
             renamed += 1
@@ -423,6 +411,8 @@ async def agent_categorize(
             others = await db.execute(select(Transaction).where(and_(*conditions)))
             for other in others.scalars().all():
                 other.category_id = cat.id
+                other.category_source = "agent"
+                other.category_confidence = None
                 updated += 1
                 if new_merchant:
                     other.merchant = new_merchant
@@ -440,6 +430,8 @@ async def agent_categorize(
         result = await db.execute(select(Transaction).where(and_(*conditions)))
         for txn in result.scalars().all():
             txn.category_id = cat.id
+            txn.category_source = "agent"
+            txn.category_confidence = None
             updated += 1
             if new_merchant:
                 txn.merchant = new_merchant
@@ -493,7 +485,9 @@ async def agent_bulk_categorize(
     if not cat:
         raise HTTPException(status_code=404, detail=f"Category '{body.category_name}' not found")
 
-    updated = await transaction_service.bulk_categorize(db, user.id, body.transaction_ids, cat.id)
+    updated = await transaction_service.bulk_categorize(
+        db, user.id, body.transaction_ids, cat.id, source="agent"
+    )
     return {"status": "ok", "updated": updated, "category": body.category_name}
 
 
@@ -710,7 +704,7 @@ async def agent_list_credit_card_accounts(
 ):
     """Credit-card accounts with their configured settlement-match patterns.
     Empty/None means the account falls back to
-    services.settlement.DEFAULT_SETTLEMENT_PATTERNS."""
+    the card connector's default patterns."""
     return await account_service.get_credit_card_accounts(db, user.id)
 
 
@@ -751,7 +745,7 @@ async def agent_update_settlement_patterns(
     db: AsyncSession = Depends(get_db),
 ):
     """Configure the issuer-match keywords used to detect this credit card's
-    settlement payment on bank import (services/settlement.py): fixes a
+    settlement payment on bank import (card settlement package): fixes a
     card that isn't auto-resetting to zero after the statement is paid."""
     try:
         return await account_service.update_settlement_patterns(db, user.id, account_id, body.patterns)

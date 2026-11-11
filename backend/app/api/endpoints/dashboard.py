@@ -21,8 +21,8 @@ from app.schemas.dashboard import (
     SetBalanceResponse,
     SettlementPatternsRequest,
 )
-from app.services import account_service
-from app.services.account_service import AccountNotFoundError
+from app.services import accounts as account_service
+from app.services.accounts import AccountNotFoundError
 from app.services.market.quote_store import last_price_major, load_quotes
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -158,7 +158,7 @@ async def list_credit_card_accounts(
 ):
     """Credit-card accounts with their configured settlement-match patterns
     (for the Settings > Accounts UI). Empty/None patterns means the account
-    falls back to services.settlement.DEFAULT_SETTLEMENT_PATTERNS."""
+    falls back to the card connector's default patterns (card settlement package)."""
     return await account_service.get_credit_card_accounts(db, user.id)
 
 
@@ -170,7 +170,7 @@ async def update_settlement_patterns(
     db: AsyncSession = Depends(get_db),
 ):
     """Configure the issuer-match keywords used to detect this credit card's
-    settlement payment on bank import (services/settlement.py)."""
+    settlement payment on bank import (card settlement package)."""
     try:
         return await account_service.update_settlement_patterns(db, user.id, account_id, body.patterns)
     except AccountNotFoundError:

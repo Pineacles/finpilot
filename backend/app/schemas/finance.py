@@ -55,6 +55,9 @@ class TransactionResponse(BaseModel):
     notes: str | None
     external_ref: str | None
     created_at: datetime
+    status: str = "booked"  # pending | booked | void
+    kind: str = "regular"  # regular | transfer | settlement | adjustment
+    needs_review: bool = False
 
     model_config = {"from_attributes": True}
 

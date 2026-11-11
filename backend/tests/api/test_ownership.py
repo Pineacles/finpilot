@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import text
 
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
@@ -555,52 +555,3 @@ async def test_own_ids_still_work(db, auth_client):
     )
     assert resp.status_code == 200
     assert resp.json()["deleted"] == 2
-
-
-async def test_import_row_failure_keeps_the_rest_of_the_batch(db, auth_client, monkeypatch):
-    """One failing row is reported and skipped; the other rows are still imported."""
-    from app.services import csv_import
-
-    mine = await _world(db, auth_client.user.id)
-    rows = [
-        {
-            "date": date(2026, 5, d),
-            "amount": Decimal(f"-{d}.00"),
-            "description": f"Row {d}",
-            "reference": f"REF-{d}",
-        }
-        for d in (1, 2, 3)
-    ]
-    real = csv_import.categorize_transaction
-
-    async def bad_category(db_, user_id, desc, *args, **kwargs):
-        result = await real(db_, user_id, desc, *args, **kwargs)
-        if desc == "Row 2":
-            # A category of another user violates the composite foreign key at flush.
-            other = Category(user_id=(await _other_user_id(db_)), name="Foreign", type="expense")
-            db_.add(other)
-            await db_.flush()
-            return other.id, result[1], result[2], result[3]
-        return result
-
-    async def _other_user_id(db_):
-        from tests.fixtures.users import ensure_user
-
-        return (await ensure_user(db_, "00000000-0000-4000-8000-000000000009")).id
-
-    monkeypatch.setattr(csv_import, "categorize_transaction", bad_category)
-    result = await csv_import.import_transactions(
-        db,
-        auth_client.user.id,
-        mine["account"],
-        "",
-        use_ai=False,
-        pre_parsed=rows,
-        source_format="mapped_csv",
-    )
-    assert result["imported"] == 2
-    assert result["failed"] == 1
-    refs = (
-        await db.execute(select(Transaction.external_ref).where(Transaction.user_id == auth_client.user.id))
-    ).scalars()
-    assert {"REF-1", "REF-3"} <= set(refs)

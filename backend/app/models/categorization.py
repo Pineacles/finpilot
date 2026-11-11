@@ -12,6 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import CHAR
 from sqlalchemy.orm import Mapped, mapped_column
@@ -97,6 +98,9 @@ class CategorizationRule(Base):
     created_by: Mapped[str] = mapped_column(String(8), nullable=False)
     hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     last_hit_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A rule that timed out is switched off and says why (a regular expression that is too slow).
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    disabled_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )

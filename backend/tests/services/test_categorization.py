@@ -1,0 +1,349 @@
+"""The categorization rule chain: explicit rules, merchant DB, keywords, history.
+
+Real ORM rows via Account/Transaction/Category, `seed_merchants(db, user_id)` for the category tree
+and merchant DB, and no network calls anywhere.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import and_, select
+
+from app.models.account import Account
+from app.models.categorization import Category
+from app.models.ledger import Transaction
+from app.services.categorization import Categorizer, categorize_transaction
+from app.services.seed_merchants import seed_merchants
+
+
+async def _category(db, user_id, name: str) -> Category:
+    result = await db.execute(
+        select(Category).where(and_(Category.user_id == user_id, Category.name == name))
+    )
+    return result.scalar_one()
+
+
+async def test_direct_keyword_match_resolves_rent(db, user_id):
+    await seed_merchants(db, user_id)
+
+    cat_id, merchant_name, method, confidence = await categorize_transaction(
+        db,
+        user_id,
+        "Miete Wohnung Oktober",
+        -1800.0,
+    )
+
+    rent = await _category(db, user_id, "Rent")
+    assert method == "keyword"
+    assert cat_id == rent.id
+    assert confidence == pytest.approx(1.0)
+
+
+async def test_merchant_db_fuzzy_match_resolves_migros(db, user_id):
+    await seed_merchants(db, user_id)
+
+    # Misspelled merchant name (typo: "Migeos"), must not match any
+    # DIRECT_CATEGORY_MAP keyword, only the fuzzy merchant-DB pass.
+    cat_id, merchant_name, method, confidence = await categorize_transaction(
+        db,
+        user_id,
+        "Migeos Zuerich Hauptbahnhof",
+        -15.30,
+    )
+
+    supermarket = await _category(db, user_id, "Supermarket")
+    assert method == "merchant_db"
+    assert cat_id == supermarket.id
+    assert merchant_name == "Migros"  # canonical seeded merchant name, not the raw text
+
+
+async def test_positive_amount_defaults_to_income(db, user_id):
+    """An ordinary positive amount from a business (not a person, not a
+    salary/deposit keyword) still defaults to Income. Four words defeats
+    the is_person_name() heuristic (it only accepts up to 3)."""
+    await seed_merchants(db, user_id)
+
+    cat_id, merchant_name, method, confidence = await categorize_transaction(
+        db,
+        user_id,
+        "Quarterly Freelance Invoice Payment",
+        500.0,
+    )
+
+    income = await _category(db, user_id, "Income")
+    assert method == "keyword"
+    assert cat_id == income.id
+    assert merchant_name == "Quarterly Freelance Invoice Payment"
+
+
+async def test_positive_amount_with_gehalt_resolves_salary(db, user_id):
+    await seed_merchants(db, user_id)
+
+    cat_id, merchant_name, method, confidence = await categorize_transaction(
+        db,
+        user_id,
+        "Gehaltszahlung März 2026",
+        6500.0,
+    )
+
+    salary = await _category(db, user_id, "Salary")
+    assert method == "keyword"
+    assert cat_id == salary.id
+
+
+async def test_positive_amount_to_person_name_resolves_transfer(db, user_id):
+    """A positive amount from a counterparty that looks like a person (e.g.
+    a TWINT reimbursement from a friend that wasn't sent via TWINT itself)
+    must land in Transfer, not Income."""
+    await seed_merchants(db, user_id)
+
+    cat_id, merchant_name, method, confidence = await categorize_transaction(
+        db,
+        user_id,
+        "Zahlung - Anna Suter",
+        50.0,
+    )
+
+    transfer = await _category(db, user_id, "Transfer")
+    assert method == "keyword"
+    assert cat_id == transfer.id
+    assert merchant_name == "Anna Suter"
+
+
+async def test_positive_einzahlung_resolves_transfer(db, user_id):
+    """Own cash deposit ("Einzahlung ...") is money moving into the account
+    from the same person, not real income."""
+    await seed_merchants(db, user_id)
+
+    cat_id, merchant_name, method, confidence = await categorize_transaction(
+        db,
+        user_id,
+        "Einzahlung Postomat 4111",
+        200.0,
+    )
+
+    transfer = await _category(db, user_id, "Transfer")
+    assert method == "keyword"
+    assert cat_id == transfer.id
+
+
+async def test_history_fallback_reuses_prior_categorization(db, user_id):
+    await seed_merchants(db, user_id)
+    bank = Account(user_id=user_id, name="Valiant Bank", kind="bank", currency="CHF")
+    db.add(bank)
+    await db.flush()
+
+    side_income = await _category(db, user_id, "Side Income")
+    prior = Transaction(
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 2, 1),
+        merchant="Acme Freelance Client",
+        amount=Decimal("750.0"),
+        currency="CHF",
+        category_id=side_income.id,
+    )
+    db.add(prior)
+    await db.flush()
+    await db.commit()
+
+    # Negative amount and a description that doesn't hit the keyword map or
+    # merchant DB: only the exact merchant-name history match should fire.
+    cat_id, merchant_name, method, confidence = await categorize_transaction(
+        db,
+        user_id,
+        "Payment Acme Freelance Client Invoice 2026-04",
+        -200.0,
+        counterparty="Acme Freelance Client",
+    )
+
+    assert method == "history"
+    assert cat_id == side_income.id
+    assert merchant_name == "Acme Freelance Client"
+
+
+# ── explicit rules (categorization_rules) ──────────────────────────────
+
+
+async def _rule_world(db, user_id):
+    await seed_merchants(db, user_id)
+    bank = Account(user_id=user_id, name="Bank", kind="bank", currency="CHF")
+    db.add(bank)
+    await db.flush()
+    return bank
+
+
+async def test_explicit_rule_beats_the_merchant_database(db, user_id):
+    from app.services import rules
+
+    bank = await _rule_world(db, user_id)
+    fuel = await _category(db, user_id, "Fuel")
+    rule = await rules.create_rule(
+        db,
+        user_id,
+        match_field="description",
+        match_type="contains",
+        pattern="migros tankstelle",
+        category_id=fuel.id,
+    )
+    categorizer = await Categorizer.load(db, user_id)
+    result = await categorizer.categorize(
+        db, description="Zahlung - Migros Tankstelle Bern", amount=Decimal("-60"), account_id=bank.id
+    )
+    assert result.category_id == fuel.id and result.source == "rule"
+    rules.record_hits(categorizer.hits)
+    assert rule.hit_count == 1 and rule.last_hit_at is not None
+
+
+async def test_rule_can_set_the_kind_and_is_limited_by_account_and_amount(db, user_id):
+    from app.services import rules
+
+    bank = await _rule_world(db, user_id)
+    other = Account(user_id=user_id, name="Other", kind="bank", currency="CHF")
+    db.add(other)
+    await db.flush()
+    await rules.create_rule(
+        db,
+        user_id,
+        match_field="counterparty_iban",
+        match_type="equals",
+        pattern="CH1111111111111111111",
+        set_kind="transfer",
+        account_id=bank.id,
+        amount_max=Decimal("0"),
+    )
+    categorizer = await Categorizer.load(db, user_id)
+    hit = await categorizer.categorize(
+        db,
+        description="To savings",
+        amount=Decimal("-100"),
+        counterparty_iban="CH1111111111111111111",
+        account_id=bank.id,
+    )
+    assert hit.kind == "transfer"
+    wrong_account = await categorizer.categorize(
+        db,
+        description="To savings",
+        amount=Decimal("-100"),
+        counterparty_iban="CH1111111111111111111",
+        account_id=other.id,
+    )
+    assert wrong_account.kind is None
+    incoming = await categorizer.categorize(
+        db,
+        description="From savings",
+        amount=Decimal("100"),
+        counterparty_iban="CH1111111111111111111",
+        account_id=bank.id,
+    )
+    assert incoming.kind is None
+
+
+@pytest.mark.parametrize("match_type", ["contains", "equals", "prefix", "regex"])
+async def test_rule_match_types(db, user_id, match_type):
+    from app.models.categorization import CategorizationRule
+    from app.services import rules
+
+    pattern = {"contains": "coffee", "equals": "coffee shop", "prefix": "coffee", "regex": r"^cof+ee\b"}[
+        match_type
+    ]
+    rule = CategorizationRule(
+        user_id=user_id, match_field="description", match_type=match_type, pattern=pattern, created_by="user"
+    )
+    assert rules.rule_matches(rule, rules.RuleInput(description="Coffee Shop"))
+    assert not rules.rule_matches(rule, rules.RuleInput(description="Tea Room"))
+    assert not rules.rule_matches(rule, rules.RuleInput(description=""))
+
+
+@pytest.mark.parametrize("pattern", ["(a+)+b", r"(\w)\1", "(?P<x>a)(?P=x)", "(" * 5, "x" * 300, "   "])
+async def test_unsafe_or_invalid_regex_rules_are_refused(db, user_id, pattern):
+    from app.core.errors import Invalid
+    from app.services import rules
+
+    with pytest.raises(Invalid):
+        await rules.create_rule(
+            db, user_id, match_field="description", match_type="regex", pattern=pattern, set_kind="transfer"
+        )
+
+
+async def test_rule_ids_are_checked_for_ownership(db, user_id):
+    from app.services import rules
+    from app.services.ownership import NotOwnedError
+    from tests.fixtures.users import ensure_user
+
+    other = await ensure_user(db, "00000000-0000-4000-8000-000000000002")
+    foreign = Category(user_id=other.id, name="Foreign", type="expense")
+    db.add(foreign)
+    await db.flush()
+    with pytest.raises(NotOwnedError):
+        await rules.create_rule(
+            db, user_id, match_field="description", match_type="contains", pattern="x", category_id=foreign.id
+        )
+    with pytest.raises(NotOwnedError):
+        await rules.delete_rule(db, user_id, "00000000-0000-4000-8000-0000000000ff")
+
+
+# ── catastrophic regular expressions ─────────────────────────────────────
+
+BAD_PATTERNS = ["(a+)+$", "((a+))+$", "(a|aa)+$", "^(a|a)*$"]
+SLOW_FOR_THE_ENGINE = {"(a|aa)+$", "^(a|a)*$"}  # the regex module short-cuts the first two
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS)
+async def test_slow_regex_is_cut_off_disabled_and_flagged(db, user_id, pattern):
+    import asyncio
+    import time
+
+    from app.models.categorization import CategorizationRule
+    from app.services import review
+
+    bank = await _rule_world(db, user_id)
+    rule = CategorizationRule(
+        user_id=user_id,
+        match_field="description",
+        match_type="regex",
+        pattern=pattern,
+        set_kind="transfer",
+        created_by="user",
+    )
+    db.add(rule)
+    await db.flush()
+    categorizer = await Categorizer.load(db, user_id)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    task = asyncio.create_task(ticker())
+    started = time.monotonic()
+    result = await categorizer.categorize(
+        db, description="a" * 40 + "!", amount=Decimal("-5"), account_id=bank.id
+    )
+    elapsed = time.monotonic() - started
+    task.cancel()
+    assert elapsed < 2 and result.kind is None  # the rule gave up instead of hanging the import
+    if pattern not in SLOW_FOR_THE_ENGINE:
+        assert rule.enabled  # finished at once, nothing to switch off
+        return
+    assert ticks >= 2  # evaluation ran off the event loop
+    assert rule.enabled is False and rule.disabled_reason == "regex_timeout"
+    again = await Categorizer.load(db, user_id)
+    assert rule not in again._rules  # a disabled rule is not loaded again
+    queue = await review.get_queue(db, user_id)
+    assert any(i.kind == "rule" and i.id == rule.id and i.reason == "regex_timeout" for i in queue.items)
+
+
+async def test_long_regex_is_refused(db, user_id):
+    from app.core.errors import Invalid
+    from app.services import rules
+
+    with pytest.raises(Invalid):
+        await rules.create_rule(
+            db, user_id, match_field="description", match_type="regex", pattern="a" * 101, set_kind="transfer"
+        )

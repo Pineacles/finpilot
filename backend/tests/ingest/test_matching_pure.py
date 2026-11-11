@@ -11,11 +11,11 @@ from uuid import UUID
 
 import pytest
 
+from app.connectors.base import MatchPolicy
 from app.ingest.matching import (
     Assignment,
     EventSubject,
     EventView,
-    MatchPolicy,
     MatchStatus,
     PendingView,
     Rejection,
@@ -34,7 +34,7 @@ CARD = MatchPolicy(
     window_before_days=3,
     window_after_days=1,
     amount_tolerance_abs=Decimal("2.00"),
-    amount_tolerance_pct=Decimal("0.05"),
+    amount_tolerance_pct=Decimal(5),
     match_on_original_amount=True,
     pending_ttl_days=40,
     merchant_required_for_tolerance=True,
@@ -429,3 +429,15 @@ def test_sign_and_currency_never_match_random() -> None:
         assert score(p, line(amount=amount), CARD) is None
         assert score(p, line(amount=-amount, currency="USD"), CARD) is None
         assert score(p, line(amount=Decimal(0)), CARD) is None
+
+
+def test_match_policy_is_defined_once():
+    """The connector contract owns `MatchPolicy`; the matcher imports it (percent units, 0..100 similarity)."""
+    from app.connectors import base
+    from app.ingest import matching
+
+    assert matching.MatchPolicy is base.MatchPolicy
+    assert base.CARD_POLICY.amount_tolerance_pct == Decimal(5)
+    assert matching.tolerance_for(base.CARD_POLICY, Decimal("-100"), Decimal("-100")) == Decimal("5.00")
+    assert matching.tolerance_for(base.CARD_POLICY, Decimal("-10"), Decimal("-10")) == Decimal("2.00")
+    assert matching.merchant_threshold(base.CARD_POLICY) == Decimal("0.80")

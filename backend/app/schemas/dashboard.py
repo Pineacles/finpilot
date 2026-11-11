@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.money import MoneyIn, MoneyOut
 
@@ -10,7 +10,10 @@ class AccountBalance(BaseModel):
     name: str
     type: str
     currency: str
-    balance: MoneyOut | None = Decimal(0)
+    balance: MoneyOut | None = Field(
+        default=Decimal(0),
+        description="Available balance: booked plus pending transactions, void rows excluded.",
+    )
 
     model_config = {"from_attributes": True}
 
@@ -41,15 +44,24 @@ class OverviewResponse(BaseModel):
 
 
 class AccountOut(BaseModel):
-    """One account with its computed (anchor-aware) balance, used by both
+    """One account with its computed balance, used by both
     the dashboard account list and the agent's read-only account view."""
 
     id: str
     name: str
     type: str
     currency: str
-    balance: MoneyOut
-    balance_date: str | None = None
+    balance: MoneyOut = Field(
+        description="Available balance: booked plus pending transactions, void rows excluded."
+    )
+    balance_date: str | None = Field(
+        default=None,
+        description="Date of the account's opening balance (the balance before its first known booked transaction), not of `balance`.",
+    )
+    booked_balance: MoneyOut | None = None
+    available_balance: MoneyOut | None = None
+    owed: MoneyOut | None = None  # cards: what is owed (minus the available balance)
+    reconciled_through: str | None = None  # last day proven complete by balanced statements
     settlement_patterns: list[str] | None = None
 
 

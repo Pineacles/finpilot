@@ -11,7 +11,7 @@ import datetime as dt
 from decimal import Decimal
 from typing import ClassVar, Protocol
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.enums import AccountKind
 from app.models.enums import TransactionKind as TxnKind
@@ -55,16 +55,20 @@ class NotSupported(Exception):
 
 
 class MatchPolicy(BaseModel, frozen=True):
-    """How a booked line is matched to a pending row (plan B.1)."""
+    """How a booked line is matched to a pending row (plan B.1).
 
-    window_before_days: int  # line date minus pending date
-    window_after_days: int  # pending dated after the line
-    amount_tolerance_abs: Decimal
-    amount_tolerance_pct: Decimal  # percent, 5 means 5 %
-    match_on_original_amount: bool
-    pending_ttl_days: int
-    merchant_required_for_tolerance: bool
-    merchant_min_similarity: int = 80
+    The single definition: `app.ingest.matching` imports it. `amount_tolerance_pct` is a percent
+    (5 means 5 %), `merchant_min_similarity` is 0..100.
+    """
+
+    window_before_days: int = Field(ge=0)  # line date minus pending date
+    window_after_days: int = Field(ge=0)  # pending dated after the line
+    amount_tolerance_abs: Decimal = Field(default=Decimal("0.00"), ge=0)
+    amount_tolerance_pct: Decimal = Field(default=Decimal(0), ge=0)  # percent, 5 means 5 %
+    match_on_original_amount: bool = False
+    pending_ttl_days: int = Field(default=10, ge=0)
+    merchant_required_for_tolerance: bool = False
+    merchant_min_similarity: int = Field(default=80, ge=0, le=100)
 
 
 BANK_POLICY = MatchPolicy(

@@ -14,7 +14,7 @@ class ImportProfile(Base):
 
     Lets a user teach FinPilot an unknown CSV export once (date/amount/
     description columns, date format, decimal separator, ...) and reuse it
-    for future imports without any code change. See services/mapped_import.py
+    for future imports without any code change. See connectors/generic_csv.py
     and POST /api/import/csv/{preview,mapped}.
     """
 
