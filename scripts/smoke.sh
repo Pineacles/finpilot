@@ -219,7 +219,9 @@ PGDB_="$(grep '^POSTGRES_DB=' "$ENVF" | cut -d= -f2)"
 dc exec -T db psql -U "$PGUSER_" -d postgres -qAt -c 'CREATE DATABASE restore_check' >/dev/null
 AGE_KEY="$(cat "$WORK/age.key")" dc --profile backup run --rm --no-deps -T -e AGE_KEY -e PGDATABASE=restore_check backup \
     --restore-stdin <"$WORK/dump.age" >"$WORK/restore.log" 2>&1 || { cat "$WORK/restore.log" >&2; fail "restore failed"; }
-COUNTS_SQL="SELECT string_agg(relname || '=' || n, ',' ORDER BY relname) FROM (SELECT c.relname, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname = 'public') s"
+# The job runner keeps writing job_runs (and quotes) while the dump is taken, so those two
+# tables are left out of the comparison; every table holding user data is compared.
+COUNTS_SQL="SELECT string_agg(relname || '=' || n, ',' ORDER BY relname) FROM (SELECT c.relname, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname = 'public' AND c.relname NOT IN ('job_runs', 'quotes')) s"
 ORIG="$(dc exec -T db psql -U "$PGUSER_" -d "$PGDB_" -qAt -c "$COUNTS_SQL")"
 REST="$(dc exec -T db psql -U "$PGUSER_" -d restore_check -qAt -c "$COUNTS_SQL")"
 [ -n "$ORIG" ] && [ "$ORIG" = "$REST" ] || fail "row counts differ: original '$ORIG' vs restored '$REST'"
