@@ -27,9 +27,14 @@ dashboard routes and the agent routes call, so the two cannot drift. A backgroun
   `csv_import`, `stats`, `sync`, `user_settings`, `portfolio_sharing`
   (public share), `docs` and the three `agent*` routers.
 - `services/`: import parsers (`csv_import`, `camt053`, `pdf_import`, `mapped_import`),
-  categorization (`categorize`, `classifier`, `merchant_service`, `seed_merchants`), `settlement`,
+  categorization (`categorize`, `classifier`, `merchant_service`, `defaults`), `settlement`,
   `recurring_detection`, `portfolio_service`, `prices`, `currency`, `classification`,
   `stats_service`, `budget_service`, `gmail_poller`, `url_guard`, `settings`.
+- `cli/`: `python -m app.cli`, the operator commands (create, delete and unlock users, reset
+  passwords, TOTP, agent keys, optional `demo-data`). Thin wrappers: the logic is in
+  `services/auth/admin.py` and `services/auth/agent_keys.py`, so a UI can reuse it. Passwords come
+  from a prompt or stdin, never from arguments, and every command writes an audit row with
+  `actor_kind = 'cli'`.
 - `core/`: settings, async DB session, argon2id password hashing, session, CSRF, TOTP and agent-key helpers, Fernet encryption for stored
   secrets, trusted client-IP resolution for rate limiting.
 

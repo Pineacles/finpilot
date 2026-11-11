@@ -78,9 +78,7 @@ ignore = ["S101"]
 ]
 # imaplib is replaced by the mail package.
 "app/services/gmail_poller.py" = ["TID251"]
-"scripts/export_ai_archive.py" = ["ASYNC240", "S608"]
 "alembic/versions/*.py" = ["E501"]
-"seed.py" = ["B007", "F821", "RUF059", "S311"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "datetime.date.today".msg = "use app.core.clock.today()"
@@ -135,6 +133,7 @@ module = [
     "app.services.gmail_poller",
     "app.services.mapped_import",
     "app.services.portfolio_service",
+    "app.services.defaults",
     "app.services.seed_merchants",
     "app.services.settlement",
     "app.services.stats_service",

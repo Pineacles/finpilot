@@ -44,6 +44,17 @@ def _model_path(user_id: str) -> Path:
     return MODEL_DIR / f"classifier_{user_id}.pkl"
 
 
+def remove_model(user_id: str) -> bool:
+    """Delete the user's stored model file and cached copy. True when a file was removed."""
+    _model_cache.pop(user_id, None)
+    path = _model_path(user_id)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 async def train_classifier(db: AsyncSession, user_id: str) -> dict:
     """Train/retrain the classifier on user's categorized transactions.
 
