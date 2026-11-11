@@ -20,32 +20,34 @@ rows but no user_id column, the NOT NULL add will fail loudly: backfill
 user_id manually in that case (no sensible automatic default exists for a
 per-user table).
 """
-from typing import Sequence, Union
 
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
 
-revision: str = 'e7a9c2d41f88'
-down_revision: Union[str, None] = '3f9e1a7c2b4d'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+from alembic import op
+
+revision: str = "e7a9c2d41f88"
+down_revision: str | None = "3f9e1a7c2b4d"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
     inspector = sa.inspect(op.get_bind())
-    columns = {c['name'] for c in inspector.get_columns('merchants')}
-    indexes = {i['name'] for i in inspector.get_indexes('merchants')}
+    columns = {c["name"] for c in inspector.get_columns("merchants")}
+    indexes = {i["name"] for i in inspector.get_indexes("merchants")}
 
-    if 'user_id' not in columns:
-        with op.batch_alter_table('merchants') as batch_op:
+    if "user_id" not in columns:
+        with op.batch_alter_table("merchants") as batch_op:
             batch_op.add_column(
-                sa.Column('user_id', sa.String(length=36), sa.ForeignKey('users.id'), nullable=False)
+                sa.Column("user_id", sa.String(length=36), sa.ForeignKey("users.id"), nullable=False)
             )
-    if 'ix_merchants_user_id' not in indexes:
-        op.create_index(op.f('ix_merchants_user_id'), 'merchants', ['user_id'], unique=False)
+    if "ix_merchants_user_id" not in indexes:
+        op.create_index(op.f("ix_merchants_user_id"), "merchants", ["user_id"], unique=False)
 
 
 def downgrade() -> None:
-    op.drop_index(op.f('ix_merchants_user_id'), table_name='merchants')
-    with op.batch_alter_table('merchants') as batch_op:
-        batch_op.drop_column('user_id')
+    op.drop_index(op.f("ix_merchants_user_id"), table_name="merchants")
+    with op.batch_alter_table("merchants") as batch_op:
+        batch_op.drop_column("user_id")

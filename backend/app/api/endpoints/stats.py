@@ -3,6 +3,7 @@
 Business logic lives in app.services.stats_service; this router just calls
 into it and shapes the HTTP response.
 """
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 

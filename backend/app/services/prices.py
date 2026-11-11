@@ -2,14 +2,15 @@
 
 No API key needed. Supports stocks, ETFs, crypto, indices.
 """
+
+import logging
 import re
 import time
-import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
-from app.services.currency import normalize_price, normalize_currency
+from app.services.currency import normalize_currency, normalize_price
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ _TICKER_RE = re.compile(r"^[A-Za-z0-9^][A-Za-z0-9.^=\-]{0,19}$")
 
 def is_valid_ticker(ticker: str) -> bool:
     return isinstance(ticker, str) and bool(_TICKER_RE.fullmatch(ticker))
+
 
 # In-memory cache: ticker -> {data, fetched_at}
 _price_cache: dict[str, dict] = {}
@@ -65,7 +67,9 @@ async def get_quote(ticker: str, cache_ttl: int | None = None) -> dict | None:
             price, currency = normalize_price(raw_price, raw_ccy)
             prev_close, _ = normalize_price(raw_prev, raw_ccy)
             if raw_ccy != currency:
-                logger.info(f"Normalized {ticker} currency {raw_ccy} -> {currency} (price {raw_price} -> {price})")
+                logger.info(
+                    f"Normalized {ticker} currency {raw_ccy} -> {currency} (price {raw_price} -> {price})"
+                )
 
             data = {
                 "ticker": ticker,
@@ -230,15 +234,17 @@ async def get_history(ticker: str, range: str = "1y", interval: str = "1d") -> l
             _, divisor = normalize_currency(raw_ccy)
 
             # Use richer date format for intraday intervals so multiple points per day are distinct
-            is_intraday = interval.endswith("m") and not interval.endswith("mo") or interval.endswith("h")
+            is_intraday = (interval.endswith("m") and not interval.endswith("mo")) or interval.endswith("h")
             fmt = "%Y-%m-%d %H:%M" if is_intraday else "%Y-%m-%d"
             history = []
             for i, ts in enumerate(timestamps):
                 if i < len(closes) and closes[i] is not None:
-                    history.append({
-                        "date": datetime.fromtimestamp(ts, tz=timezone.utc).strftime(fmt),
-                        "close": round(closes[i] / divisor, 4),
-                    })
+                    history.append(
+                        {
+                            "date": datetime.fromtimestamp(ts, tz=UTC).strftime(fmt),
+                            "close": round(closes[i] / divisor, 4),
+                        }
+                    )
             return history
 
     except Exception as e:

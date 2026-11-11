@@ -1,17 +1,22 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, desc
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.account import Account
-from app.models.finance import Transaction, Category, Budget
+from app.models.finance import Budget, Category, Transaction
 from app.models.stock import StockPosition
 from app.models.user import User
 from app.schemas.dashboard import (
-    OverviewResponse, AccountBalance, RecentTransaction,
-    AccountOut, SetBalanceRequest, SetBalanceResponse,
-    CreditCardAccountResponse, SettlementPatternsRequest,
+    AccountBalance,
+    AccountOut,
+    CreditCardAccountResponse,
+    OverviewResponse,
+    RecentTransaction,
+    SetBalanceRequest,
+    SetBalanceResponse,
+    SettlementPatternsRequest,
 )
 from app.services import account_service
 from app.services.account_service import AccountNotFoundError
@@ -25,9 +30,7 @@ async def get_overview(
     db: AsyncSession = Depends(get_db),
 ):
     # Portfolio
-    result = await db.execute(
-        select(StockPosition).where(StockPosition.user_id == user.id)
-    )
+    result = await db.execute(select(StockPosition).where(StockPosition.user_id == user.id))
     positions = result.scalars().all()
     portfolio_value = sum((p.last_price or p.avg_cost_price) * p.quantity for p in positions)
     portfolio_cost = sum(p.avg_cost_price * p.quantity for p in positions)
@@ -35,9 +38,7 @@ async def get_overview(
     portfolio_pnl_pct = (portfolio_pnl / portfolio_cost * 100) if portfolio_cost else 0
 
     # Accounts with computed balances
-    result = await db.execute(
-        select(Account).where(Account.user_id == user.id)
-    )
+    result = await db.execute(select(Account).where(Account.user_id == user.id))
     raw_accounts = result.scalars().all()
 
     accounts = []
@@ -65,29 +66,31 @@ async def get_overview(
     )
     recent = []
     for txn, cat in result.all():
-        recent.append(RecentTransaction(
-            id=txn.id,
-            date=txn.date.isoformat(),
-            merchant=txn.merchant,
-            amount=txn.amount,
-            currency=txn.currency,
-            category_name=cat.name if cat else None,
-        ))
+        recent.append(
+            RecentTransaction(
+                id=txn.id,
+                date=txn.date.isoformat(),
+                merchant=txn.merchant,
+                amount=txn.amount,
+                currency=txn.currency,
+                category_name=cat.name if cat else None,
+            )
+        )
 
     # Budget health (simple: how much spent vs budget for active budgets)
-    result = await db.execute(
-        select(Budget).where(Budget.user_id == user.id)
-    )
+    result = await db.execute(select(Budget).where(Budget.user_id == user.id))
     budgets = result.scalars().all()
     budget_health = []
     for b in budgets:
-        budget_health.append({
-            "id": b.id,
-            "name": b.name,
-            "amount": b.amount,
-            "period": b.period,
-            "spent": 0,  # Will be computed properly when transactions exist
-        })
+        budget_health.append(
+            {
+                "id": b.id,
+                "name": b.name,
+                "amount": b.amount,
+                "period": b.period,
+                "spent": 0,  # Will be computed properly when transactions exist
+            }
+        )
 
     net_worth = portfolio_value + bank_balance + cc_balance
 

@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, desc
+from fastapi import APIRouter, Depends
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -19,15 +19,18 @@ async def trigger_gmail_poll(
 ):
     """Poll Gmail for new bank notifications."""
     from app.services.gmail_poller import poll_gmail
+
     result = await poll_gmail(db, user.id)
 
-    db.add(SyncLog(
-        user_id=user.id,
-        source="gmail",
-        status="success" if not result["errors"] else "partial",
-        records_synced=result["new_transactions"],
-        error_message="; ".join(result["errors"])[:500] if result["errors"] else None,
-    ))
+    db.add(
+        SyncLog(
+            user_id=user.id,
+            source="gmail",
+            status="success" if not result["errors"] else "partial",
+            records_synced=result["new_transactions"],
+            error_message="; ".join(result["errors"])[:500] if result["errors"] else None,
+        )
+    )
     await db.commit()
 
     return {
@@ -55,11 +58,13 @@ async def get_sync_status(
         if log:
             results.append(log)
         else:
-            results.append(SyncStatusResponse(
-                source=source,
-                status="never",
-                records_synced=0,
-                synced_at=None,
-                error_message=None,
-            ))
+            results.append(
+                SyncStatusResponse(
+                    source=source,
+                    status="never",
+                    records_synced=0,
+                    synced_at=None,
+                    error_message=None,
+                )
+            )
     return results

@@ -8,6 +8,7 @@ Isolation model: one connection per test with an outer transaction, and an
 `commit()`: that only releases a savepoint, and the outer transaction is rolled
 back when the test ends.
 """
+
 from __future__ import annotations
 
 import os
@@ -22,14 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 
 from app.core.config import settings
 from app.core.database import Base
-from app.models import settings as _settings  # noqa: F401, ensure tables are registered
-from app.models import sync as _sync  # noqa: F401
-from app.models import user as _user  # noqa: F401
-from app.models import stock as _stock  # noqa: F401
 from app.models import account as _account  # noqa: F401
 from app.models import finance as _finance  # noqa: F401
-from app.models import merchant as _merchant  # noqa: F401
 from app.models import import_profile as _import_profile  # noqa: F401
+from app.models import merchant as _merchant  # noqa: F401
+from app.models import settings as _settings  # noqa: F401, ensure tables are registered
+from app.models import stock as _stock  # noqa: F401
+from app.models import sync as _sync  # noqa: F401
+from app.models import user as _user  # noqa: F401
 from app.models import watchlist as _watchlist  # noqa: F401
 from app.models.user import User
 from tests.fixtures.users import ensure_user

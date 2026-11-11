@@ -5,6 +5,7 @@ transaction matches pattern X, categorize it as Y" rules, distinct from
 `transaction_service.upsert_merchant_rule`, which is the auto-upsert path
 categorization triggers; this module is the direct user-facing CRUD.
 """
+
 from __future__ import annotations
 
 from sqlalchemy import select
@@ -38,8 +39,11 @@ async def list_merchants(db: AsyncSession, user_id: str) -> list[MerchantRespons
 
 async def create_merchant(db: AsyncSession, user_id: str, body: MerchantCreate) -> MerchantResponse:
     m = Merchant(
-        user_id=user_id, name=body.name, patterns=body.patterns,
-        default_category_id=body.default_category_id, is_system=False,
+        user_id=user_id,
+        name=body.name,
+        patterns=body.patterns,
+        default_category_id=body.default_category_id,
+        is_system=False,
     )
     db.add(m)
     await db.commit()
@@ -48,9 +52,7 @@ async def create_merchant(db: AsyncSession, user_id: str, body: MerchantCreate) 
 
 
 async def _get_owned(db: AsyncSession, user_id: str, merchant_id: str) -> Merchant:
-    result = await db.execute(
-        select(Merchant).where(Merchant.id == merchant_id, Merchant.user_id == user_id)
-    )
+    result = await db.execute(select(Merchant).where(Merchant.id == merchant_id, Merchant.user_id == user_id))
     m = result.scalar_one_or_none()
     if not m:
         raise MerchantNotFoundError(merchant_id)

@@ -3,6 +3,7 @@ add must 409, invalid symbol must 400, delete of unknown symbol must 404.
 Endpoint handlers are called directly (no HTTP transport), like the
 other endpoint tests.
 """
+
 from __future__ import annotations
 
 from unittest.mock import patch
@@ -11,10 +12,10 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.endpoints.watchlist import (
-    get_watchlist,
-    add_to_watchlist,
-    remove_from_watchlist,
     WatchlistAddRequest,
+    add_to_watchlist,
+    get_watchlist,
+    remove_from_watchlist,
 )
 
 _QUOTE = {"price": 250.0, "currency": "USD", "name": "Tesla Inc.", "change": 5.0, "change_pct": 2.0}

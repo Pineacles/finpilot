@@ -8,9 +8,10 @@ These replace the old behavior where:
   - a trade's user-supplied currency was silently overwritten by yfinance's
     quote currency
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -29,13 +30,27 @@ async def _make_brokerage(db, user_id: str) -> Account:
 
 
 async def _make_position(
-    db, user_id: str, account_id: str, *, symbol="AAPL", currency="USD",
-    quantity=10, avg_cost=90.0, last_price=100.0, last_price_at=None,
+    db,
+    user_id: str,
+    account_id: str,
+    *,
+    symbol="AAPL",
+    currency="USD",
+    quantity=10,
+    avg_cost=90.0,
+    last_price=100.0,
+    last_price_at=None,
 ) -> StockPosition:
     pos = StockPosition(
-        user_id=user_id, account_id=account_id, symbol=symbol, name=symbol,
-        quantity=quantity, avg_cost_price=avg_cost, currency=currency,
-        last_price=last_price, last_price_at=last_price_at,
+        user_id=user_id,
+        account_id=account_id,
+        symbol=symbol,
+        name=symbol,
+        quantity=quantity,
+        avg_cost_price=avg_cost,
+        currency=currency,
+        last_price=last_price,
+        last_price_at=last_price_at,
     )
     db.add(pos)
     await db.flush()
@@ -44,14 +59,17 @@ async def _make_position(
 
 # ── Quote fetch failure → warnings + honest staleness ─────────────────────
 
+
 async def test_quote_fetch_failure_populates_warning_and_marks_stale(db, user_id):
     acct = await _make_brokerage(db, user_id)
-    old_time = datetime.now(timezone.utc) - timedelta(minutes=20)
+    old_time = datetime.now(UTC) - timedelta(minutes=20)
     await _make_position(db, user_id, acct.id, last_price_at=old_time)
     await db.commit()
 
-    with patch("app.services.portfolio_service.get_quotes_batch", return_value={}), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=0.9):
+    with (
+        patch("app.services.portfolio_service.get_quotes_batch", return_value={}),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=0.9),
+    ):
         result = await portfolio_service.get_portfolio(db, user_id)
 
     assert any("AAPL" in w for w in result["warnings"])
@@ -65,12 +83,14 @@ async def test_quote_fetch_failure_within_threshold_not_flagged_stale(db, user_i
     old: a failure two minutes ago with a fresh-enough cached price
     shouldn't cry wolf."""
     acct = await _make_brokerage(db, user_id)
-    recent_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+    recent_time = datetime.now(UTC) - timedelta(minutes=2)
     await _make_position(db, user_id, acct.id, last_price_at=recent_time)
     await db.commit()
 
-    with patch("app.services.portfolio_service.get_quotes_batch", return_value={}), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=0.9):
+    with (
+        patch("app.services.portfolio_service.get_quotes_batch", return_value={}),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=0.9),
+    ):
         result = await portfolio_service.get_portfolio(db, user_id)
 
     assert any("AAPL" in w for w in result["warnings"])
@@ -82,9 +102,18 @@ async def test_successful_quote_fetch_does_not_warn_or_stale(db, user_id):
     await _make_position(db, user_id, acct.id)
     await db.commit()
 
-    fresh_quote = {"price": 105.0, "currency": "USD", "name": "Apple", "change": 1.0, "change_pct": 1.0, "quote_fetch_failed": False}
-    with patch("app.services.portfolio_service.get_quotes_batch", return_value={"AAPL": fresh_quote}), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=0.9):
+    fresh_quote = {
+        "price": 105.0,
+        "currency": "USD",
+        "name": "Apple",
+        "change": 1.0,
+        "change_pct": 1.0,
+        "quote_fetch_failed": False,
+    }
+    with (
+        patch("app.services.portfolio_service.get_quotes_batch", return_value={"AAPL": fresh_quote}),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=0.9),
+    ):
         result = await portfolio_service.get_portfolio(db, user_id)
 
     assert result["warnings"] == []
@@ -94,15 +123,25 @@ async def test_successful_quote_fetch_does_not_warn_or_stale(db, user_id):
 
 # ── FX failure → never silently 1.0 ───────────────────────────────────────
 
+
 async def test_fx_failure_falls_back_to_cached_rate_with_warning(db, user_id):
     acct = await _make_brokerage(db, user_id)
     await _make_position(db, user_id, acct.id, last_price=100.0, avg_cost=100.0, quantity=1)
     await db.commit()
 
-    quote = {"price": 100.0, "currency": "USD", "name": "Apple", "change": 0, "change_pct": 0, "quote_fetch_failed": False}
-    with patch("app.services.portfolio_service.get_quotes_batch", return_value={"AAPL": quote}), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=None), \
-         patch("app.services.portfolio_service.get_cached_fx_rate", return_value=0.95):
+    quote = {
+        "price": 100.0,
+        "currency": "USD",
+        "name": "Apple",
+        "change": 0,
+        "change_pct": 0,
+        "quote_fetch_failed": False,
+    }
+    with (
+        patch("app.services.portfolio_service.get_quotes_batch", return_value={"AAPL": quote}),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=None),
+        patch("app.services.portfolio_service.get_cached_fx_rate", return_value=0.95),
+    ):
         result = await portfolio_service.get_portfolio(db, user_id)
 
     assert any("last known" in w.lower() for w in result["warnings"])
@@ -116,10 +155,19 @@ async def test_fx_failure_with_no_cache_excludes_position_from_totals(db, user_i
     await _make_position(db, user_id, acct.id, last_price=100.0, avg_cost=100.0, quantity=1)
     await db.commit()
 
-    quote = {"price": 100.0, "currency": "USD", "name": "Apple", "change": 0, "change_pct": 0, "quote_fetch_failed": False}
-    with patch("app.services.portfolio_service.get_quotes_batch", return_value={"AAPL": quote}), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=None), \
-         patch("app.services.portfolio_service.get_cached_fx_rate", return_value=None):
+    quote = {
+        "price": 100.0,
+        "currency": "USD",
+        "name": "Apple",
+        "change": 0,
+        "change_pct": 0,
+        "quote_fetch_failed": False,
+    }
+    with (
+        patch("app.services.portfolio_service.get_quotes_batch", return_value={"AAPL": quote}),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=None),
+        patch("app.services.portfolio_service.get_cached_fx_rate", return_value=None),
+    ):
         result = await portfolio_service.get_portfolio(db, user_id)
 
     assert any("AAPL" in w and "excluded" in w for w in result["warnings"])
@@ -132,6 +180,7 @@ async def test_fx_failure_with_no_cache_excludes_position_from_totals(db, user_i
 
 # ── "private" positions: permanently unpriceable, never warn ─────────────
 
+
 async def test_private_position_never_fetches_quote_or_warns(db, user_id):
     acct = await _make_brokerage(db, user_id)
     await _make_position(db, user_id, acct.id, symbol="SPACEX", currency="USD", quantity=1, last_price=50.0)
@@ -141,8 +190,10 @@ async def test_private_position_never_fetches_quote_or_warns(db, user_id):
     async def _spy_quotes_batch(tickers):
         raise AssertionError(f"should not be called, got tickers={tickers}")
 
-    with patch("app.services.portfolio_service.get_quotes_batch", _spy_quotes_batch), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=1.0):
+    with (
+        patch("app.services.portfolio_service.get_quotes_batch", _spy_quotes_batch),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=1.0),
+    ):
         result = await portfolio_service.get_portfolio(db, user_id)
 
     assert result["warnings"] == []
@@ -159,8 +210,10 @@ async def test_private_position_excluded_from_failed_symbols_alongside_normal_po
     await db.commit()
     await classification.set_classification(db, user_id, "SPACEX", "private", "user")
 
-    with patch("app.services.portfolio_service.get_quotes_batch", return_value={}) as mock_batch, \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=1.0):
+    with (
+        patch("app.services.portfolio_service.get_quotes_batch", return_value={}) as mock_batch,
+        patch("app.services.portfolio_service.get_fx_rate", return_value=1.0),
+    ):
         result = await portfolio_service.get_portfolio(db, user_id)
 
     called_tickers = mock_batch.call_args[0][0]
@@ -177,13 +230,19 @@ async def test_private_position_excluded_from_failed_symbols_alongside_normal_po
 
 # ── execute_trade: currency mismatch never silently overwritten ──────────
 
+
 async def test_execute_trade_rejects_currency_mismatch_without_confirm(db, user_id):
     quote = {"price": 10.0, "currency": "GBP", "name": "Vodafone"}
     with patch("app.services.portfolio_service.get_quote", return_value=quote):
         with pytest.raises(CurrencyMismatchError) as exc_info:
             await portfolio_service.execute_trade(
-                db, user_id, symbol="VOD", type="buy", quantity=1,
-                currency="USD", deduct_from_cash=False,
+                db,
+                user_id,
+                symbol="VOD",
+                type="buy",
+                quantity=1,
+                currency="USD",
+                deduct_from_cash=False,
             )
     assert exc_info.value.user_currency == "USD"
     assert exc_info.value.quote_currency == "GBP"
@@ -192,27 +251,43 @@ async def test_execute_trade_rejects_currency_mismatch_without_confirm(db, user_
 
 async def test_execute_trade_confirm_currency_uses_quote_currency(db, user_id):
     quote = {"price": 10.0, "currency": "GBP", "name": "Vodafone"}
-    with patch("app.services.portfolio_service.get_quote", return_value=quote), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=1.15):
+    with (
+        patch("app.services.portfolio_service.get_quote", return_value=quote),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=1.15),
+    ):
         result = await portfolio_service.execute_trade(
-            db, user_id, symbol="VOD", type="buy", quantity=1,
-            currency="USD", deduct_from_cash=False, confirm_currency=True,
+            db,
+            user_id,
+            symbol="VOD",
+            type="buy",
+            quantity=1,
+            currency="USD",
+            deduct_from_cash=False,
+            confirm_currency=True,
         )
     assert result["currency"] == "GBP"
 
 
 async def test_execute_trade_raises_when_fx_unavailable(db, user_id):
     quote = {"price": 10.0, "currency": "USD", "name": "Test Co"}
-    with patch("app.services.portfolio_service.get_quote", return_value=quote), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=None):
+    with (
+        patch("app.services.portfolio_service.get_quote", return_value=quote),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=None),
+    ):
         with pytest.raises(FxRateUnavailableError):
             await portfolio_service.execute_trade(
-                db, user_id, symbol="TEST", type="buy", quantity=1,
-                currency="USD", deduct_from_cash=False,
+                db,
+                user_id,
+                symbol="TEST",
+                type="buy",
+                quantity=1,
+                currency="USD",
+                deduct_from_cash=False,
             )
 
 
 # ── execute_trade: new positions get classified, without ever failing ────
+
 
 async def test_execute_trade_buy_new_position_classifies_ticker(db, user_id, monkeypatch):
     quote = {"price": 10.0, "currency": "USD", "name": "Test Co"}
@@ -223,11 +298,18 @@ async def test_execute_trade_buy_new_position_classifies_ticker(db, user_id, mon
 
     monkeypatch.setattr(classification, "ensure_classified", _fake_ensure_classified)
 
-    with patch("app.services.portfolio_service.get_quote", return_value=quote), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=1.0):
+    with (
+        patch("app.services.portfolio_service.get_quote", return_value=quote),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=1.0),
+    ):
         await portfolio_service.execute_trade(
-            db, user_id, symbol="TEST", type="buy", quantity=1,
-            currency="USD", deduct_from_cash=False,
+            db,
+            user_id,
+            symbol="TEST",
+            type="buy",
+            quantity=1,
+            currency="USD",
+            deduct_from_cash=False,
         )
 
     assert called["symbol"] == "TEST"
@@ -239,17 +321,29 @@ async def test_execute_trade_buy_existing_position_does_not_reclassify(db, user_
     async def _must_not_be_called(*args, **kwargs):
         raise AssertionError("should not be called for an existing position")
 
-    with patch("app.services.portfolio_service.get_quote", return_value=quote), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=1.0):
+    with (
+        patch("app.services.portfolio_service.get_quote", return_value=quote),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=1.0),
+    ):
         await portfolio_service.execute_trade(
-            db, user_id, symbol="TEST", type="buy", quantity=1,
-            currency="USD", deduct_from_cash=False,
+            db,
+            user_id,
+            symbol="TEST",
+            type="buy",
+            quantity=1,
+            currency="USD",
+            deduct_from_cash=False,
         )
 
         monkeypatch.setattr(classification, "ensure_classified", _must_not_be_called)
         await portfolio_service.execute_trade(
-            db, user_id, symbol="TEST", type="buy", quantity=1,
-            currency="USD", deduct_from_cash=False,
+            db,
+            user_id,
+            symbol="TEST",
+            type="buy",
+            quantity=1,
+            currency="USD",
+            deduct_from_cash=False,
         )
 
 
@@ -261,11 +355,18 @@ async def test_execute_trade_buy_classification_failure_does_not_fail_trade(db, 
 
     monkeypatch.setattr(classification, "ensure_classified", _raise)
 
-    with patch("app.services.portfolio_service.get_quote", return_value=quote), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=1.0):
+    with (
+        patch("app.services.portfolio_service.get_quote", return_value=quote),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=1.0),
+    ):
         result = await portfolio_service.execute_trade(
-            db, user_id, symbol="TEST", type="buy", quantity=1,
-            currency="USD", deduct_from_cash=False,
+            db,
+            user_id,
+            symbol="TEST",
+            type="buy",
+            quantity=1,
+            currency="USD",
+            deduct_from_cash=False,
         )
 
     assert result["status"] == "ok"
@@ -273,22 +374,43 @@ async def test_execute_trade_buy_classification_failure_does_not_fail_trade(db, 
 
 # ── compute_total_wealth: positions + cash + bank balance ────────────────
 
+
 async def test_compute_total_wealth_sums_positions_cash_and_bank_balance(db, user_id):
     from datetime import date as _date
 
     from app.models.finance import Transaction
 
     brokerage = await _make_brokerage(db, user_id)
-    await _make_position(db, user_id, brokerage.id, symbol="AAPL", quantity=10, avg_cost=90.0, last_price=100.0)
-    await _make_position(db, user_id, brokerage.id, symbol="CASH", quantity=250.0, avg_cost=1.0, last_price=None)
+    await _make_position(
+        db, user_id, brokerage.id, symbol="AAPL", quantity=10, avg_cost=90.0, last_price=100.0
+    )
+    await _make_position(
+        db, user_id, brokerage.id, symbol="CASH", quantity=250.0, avg_cost=1.0, last_price=None
+    )
 
     bank = Account(user_id=user_id, name="Bank", type="bank", currency="CHF")
     db.add(bank)
     await db.flush()
-    db.add_all([
-        Transaction(user_id=user_id, account_id=bank.id, date=_date(2026, 1, 5), merchant="Employer", amount=3000.0, currency="CHF"),
-        Transaction(user_id=user_id, account_id=bank.id, date=_date(2026, 1, 10), merchant="Rent", amount=-1200.0, currency="CHF"),
-    ])
+    db.add_all(
+        [
+            Transaction(
+                user_id=user_id,
+                account_id=bank.id,
+                date=_date(2026, 1, 5),
+                merchant="Employer",
+                amount=3000.0,
+                currency="CHF",
+            ),
+            Transaction(
+                user_id=user_id,
+                account_id=bank.id,
+                date=_date(2026, 1, 10),
+                merchant="Rent",
+                amount=-1200.0,
+                currency="CHF",
+            ),
+        ]
+    )
     await db.commit()
 
     total = await portfolio_service.compute_total_wealth(db, user_id)
@@ -309,6 +431,7 @@ async def test_compute_total_wealth_falls_back_to_avg_cost_without_live_price(db
 
 # ── Value timeline: GBp (pence) trades must not book as pounds ────────────
 
+
 async def test_value_timeline_normalizes_subunit_currency(db, user_id):
     """Regression: a Shell buy of 2 @ 3322.50 GBp deducted 6645 POUNDS from
     the timeline's cash balance (about 100x the real cost), cratering the
@@ -316,18 +439,32 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
     from app.models.stock import StockTransaction
 
     acct = await _make_brokerage(db, user_id)
-    db.add_all([
-        StockTransaction(
-            user_id=user_id, account_id=acct.id, symbol="CASH", type="deposit",
-            quantity=1000.0, price=1, fees=0, currency="CHF",
-            executed_at=datetime(2026, 4, 1, tzinfo=timezone.utc),
-        ),
-        StockTransaction(
-            user_id=user_id, account_id=acct.id, symbol="SHEL.L", type="buy",
-            quantity=2, price=3322.5, fees=343.0, currency="GBp",
-            executed_at=datetime(2026, 4, 16, tzinfo=timezone.utc),
-        ),
-    ])
+    db.add_all(
+        [
+            StockTransaction(
+                user_id=user_id,
+                account_id=acct.id,
+                symbol="CASH",
+                type="deposit",
+                quantity=1000.0,
+                price=1,
+                fees=0,
+                currency="CHF",
+                executed_at=datetime(2026, 4, 1, tzinfo=UTC),
+            ),
+            StockTransaction(
+                user_id=user_id,
+                account_id=acct.id,
+                symbol="SHEL.L",
+                type="buy",
+                quantity=2,
+                price=3322.5,
+                fees=343.0,
+                currency="GBp",
+                executed_at=datetime(2026, 4, 16, tzinfo=UTC),
+            ),
+        ]
+    )
     await db.commit()
 
     async def fake_history(sym, range="1y", interval="1d"):
@@ -336,8 +473,10 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
     async def fake_fx(from_ccy, to_ccy):
         return 1.10 if from_ccy == "GBP" else 1.0
 
-    with patch.object(portfolio_service, "get_history", side_effect=fake_history), \
-         patch.object(portfolio_service, "get_fx_rate", side_effect=fake_fx):
+    with (
+        patch.object(portfolio_service, "get_history", side_effect=fake_history),
+        patch.object(portfolio_service, "get_fx_rate", side_effect=fake_fx),
+    ):
         timeline = await portfolio_service.build_value_timeline(db, user_id)
 
     assert timeline, "timeline should not be empty"
@@ -351,28 +490,39 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
 
 # ── execute_trade: subunit prices (GBp pence) are stored in major units ───
 
+
 async def test_execute_trade_normalizes_subunit_price_to_major_units(db, user_id):
     """Regression: a trade entered as 3322.50 GBp was stored as 3322.50 GBP
     (the .upper() call erased the pence subunit before normalization), so
     every downstream consumer read a 100x price."""
     from sqlalchemy import select
+
     from app.models.stock import StockTransaction
 
     quote = {"price": 33.225, "currency": "GBP", "name": "Shell PLC"}
-    with patch("app.services.portfolio_service.get_quote", return_value=quote), \
-         patch("app.services.portfolio_service.get_fx_rate", return_value=1.10), \
-         patch.object(classification, "ensure_classified", side_effect=Exception("offline")):
+    with (
+        patch("app.services.portfolio_service.get_quote", return_value=quote),
+        patch("app.services.portfolio_service.get_fx_rate", return_value=1.10),
+        patch.object(classification, "ensure_classified", side_effect=Exception("offline")),
+    ):
         result = await portfolio_service.execute_trade(
-            db, user_id, symbol="SHEL.L", type="buy", quantity=2,
-            price=3322.5, fees=343.0, currency="GBp", deduct_from_cash=False,
+            db,
+            user_id,
+            symbol="SHEL.L",
+            type="buy",
+            quantity=2,
+            price=3322.5,
+            fees=343.0,
+            currency="GBp",
+            deduct_from_cash=False,
         )
 
     assert result["currency"] == "GBP"
     assert result["price"] == pytest.approx(33.225)
 
-    stored = (await db.execute(
-        select(StockTransaction).where(StockTransaction.symbol == "SHEL.L")
-    )).scalar_one()
+    stored = (
+        await db.execute(select(StockTransaction).where(StockTransaction.symbol == "SHEL.L"))
+    ).scalar_one()
     assert stored.price == pytest.approx(33.225)
     assert stored.fees == pytest.approx(3.43)
     assert stored.currency == "GBP"

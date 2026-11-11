@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, date, timezone
+from datetime import UTC, date, datetime
 
-from sqlalchemy import String, DateTime, Date, Float, ForeignKey
+from sqlalchemy import Date, DateTime, Float, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -22,8 +22,12 @@ class StockPosition(Base):
     last_price_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     unrealized_pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
     earnings_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
 
 
 class StockTransaction(Base):
@@ -59,12 +63,19 @@ class SymbolClassification(Base):
     when benchmarking against S&P 500. If no row exists for a (user, symbol),
     it defaults to 'equity' (classifier tries to upsert on first sighting).
     """
+
     __tablename__ = "symbol_classifications"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
     symbol: Mapped[str] = mapped_column(String(20), nullable=False)
-    asset_type: Mapped[str] = mapped_column(String(20), nullable=False)  # equity|etf|index|crypto|bond|commodity|cash
+    asset_type: Mapped[str] = mapped_column(
+        String(20), nullable=False
+    )  # equity|etf|index|crypto|bond|commodity|cash
     source: Mapped[str] = mapped_column(String(10), nullable=False)  # auto|user|agent
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )

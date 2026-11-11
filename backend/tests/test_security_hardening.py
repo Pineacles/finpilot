@@ -1,4 +1,5 @@
 """Client-IP resolution, SSRF guard and settings encryption."""
+
 import pytest
 from cryptography.fernet import Fernet
 from starlette.requests import Request
@@ -45,7 +46,12 @@ def test_client_ip_falls_back_to_peer(trust_proxy):
 
 
 async def test_url_guard_blocks_private_and_metadata():
-    for url in ("http://127.0.0.1:8000/x", "http://169.254.169.254/latest", "http://10.1.2.3/", "ftp://example.com/"):
+    for url in (
+        "http://127.0.0.1:8000/x",
+        "http://169.254.169.254/latest",
+        "http://10.1.2.3/",
+        "ftp://example.com/",
+    ):
         with pytest.raises(UnsafeURLError):
             await assert_public_http_url(url, field="t")
 
@@ -59,6 +65,7 @@ async def test_url_guard_allowlist(monkeypatch):
 
 async def test_sensitive_settings_encrypted_at_rest(db, user_id, monkeypatch):
     from sqlalchemy import select
+
     from app.models.settings import UserSetting
 
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
@@ -79,6 +86,7 @@ async def test_sensitive_settings_encrypted_at_rest(db, user_id, monkeypatch):
 
 async def test_no_key_means_plaintext(db, user_id, monkeypatch):
     from sqlalchemy import select
+
     from app.models.settings import UserSetting
 
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", "")

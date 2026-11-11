@@ -28,10 +28,11 @@ it never rescans existing rows. Idempotency therefore piggybacks entirely
 on the existing import dedup: re-importing the same bank file inserts
 nothing new, so this function isn't even called with anything to settle.
 """
-import logging
-from datetime import datetime, timezone
 
-from sqlalchemy import select, and_
+import logging
+from datetime import UTC, datetime
+
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -119,15 +120,19 @@ async def detect_and_settle(
         if abs(balance) < ZERO_EPSILON:
             logger.info(
                 "Settlement match on card %s (txn %s) but balance already ~0 (%.2f), skipping reset",
-                matched_card.name, txn.id, balance,
+                matched_card.name,
+                txn.id,
+                balance,
             )
-            results.append({
-                "card_account_id": matched_card.id,
-                "card_account_name": matched_card.name,
-                "settled_amount": 0.0,
-                "settlement_date": txn.date.isoformat(),
-                "skipped": True,
-            })
+            results.append(
+                {
+                    "card_account_id": matched_card.id,
+                    "card_account_name": matched_card.name,
+                    "settled_amount": 0.0,
+                    "settlement_date": txn.date.isoformat(),
+                    "skipped": True,
+                }
+            )
             continue
 
         offset_txn = Transaction(
@@ -144,14 +149,16 @@ async def detect_and_settle(
         await db.flush()
 
         matched_card.balance = 0.0
-        matched_card.balance_date = datetime.combine(txn.date, datetime.min.time(), tzinfo=timezone.utc)
+        matched_card.balance_date = datetime.combine(txn.date, datetime.min.time(), tzinfo=UTC)
 
-        results.append({
-            "card_account_id": matched_card.id,
-            "card_account_name": matched_card.name,
-            "settled_amount": round(abs(balance), 2),
-            "settlement_date": txn.date.isoformat(),
-            "skipped": False,
-        })
+        results.append(
+            {
+                "card_account_id": matched_card.id,
+                "card_account_name": matched_card.name,
+                "settled_amount": round(abs(balance), 2),
+                "settlement_date": txn.date.isoformat(),
+                "skipped": False,
+            }
+        )
 
     return results

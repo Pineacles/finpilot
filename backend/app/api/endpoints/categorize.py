@@ -1,18 +1,18 @@
 """Endpoints for recategorizing transactions."""
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.finance import Category, Transaction
 from app.models.user import User
-from app.schemas.categorize import ManualCategorizeResponse, BulkCategorizeResponse, AICategorizeResponse
+from app.schemas.categorize import AICategorizeResponse, BulkCategorizeResponse, ManualCategorizeResponse
+from app.services import classifier, transaction_service
 from app.services.categorize import batch_categorize_with_ai
-from app.services import transaction_service
 from app.services.transaction_service import upsert_merchant_rule
-from app.services import classifier
 
 router = APIRouter(prefix="/api/dashboard", tags=["categorize"])
 
@@ -36,9 +36,7 @@ async def manual_categorize(
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
-        select(Transaction).where(
-            and_(Transaction.id == body.transaction_id, Transaction.user_id == user.id)
-        )
+        select(Transaction).where(and_(Transaction.id == body.transaction_id, Transaction.user_id == user.id))
     )
     txn = result.scalar_one_or_none()
     if not txn:
@@ -102,9 +100,7 @@ async def bulk_manual_categorize(
 ):
     # Shared with the agent surface (POST /api/agent/categorize/bulk) via
     # transaction_service.bulk_categorize, includes classifier retraining.
-    count = await transaction_service.bulk_categorize(
-        db, user.id, body.transaction_ids, body.category_id
-    )
+    count = await transaction_service.bulk_categorize(db, user.id, body.transaction_ids, body.category_id)
     return {"status": "ok", "updated": count}
 
 
@@ -119,18 +115,18 @@ async def ai_categorize(
     txns = []
     for tid in body.transaction_ids:
         result = await db.execute(
-            select(Transaction).where(
-                and_(Transaction.id == tid, Transaction.user_id == user.id)
-            )
+            select(Transaction).where(and_(Transaction.id == tid, Transaction.user_id == user.id))
         )
         txn = result.scalar_one_or_none()
         if txn:
-            txns.append({
-                "id": txn.id,
-                "description": txn.notes or txn.merchant,
-                "amount": txn.amount,
-                "merchant": txn.merchant,
-            })
+            txns.append(
+                {
+                    "id": txn.id,
+                    "description": txn.notes or txn.merchant,
+                    "amount": txn.amount,
+                    "merchant": txn.merchant,
+                }
+            )
 
     if not txns:
         raise HTTPException(status_code=400, detail="No valid transactions found")
@@ -138,7 +134,10 @@ async def ai_categorize(
     # The AI backend (provider/model/endpoint) comes from Settings > AI;
     # custom_prompt only adds per-request instructions on top of it.
     results, _ai_errors = await batch_categorize_with_ai(
-        db, user.id, txns, custom_rules=body.custom_prompt,
+        db,
+        user.id,
+        txns,
+        custom_rules=body.custom_prompt,
     )
 
     # Apply results. Never replace an existing subcategory with its own
@@ -149,9 +148,7 @@ async def ai_categorize(
     applied = 0
     for r in results:
         if r.get("category_id"):
-            res = await db.execute(
-                select(Transaction).where(Transaction.id == r["id"])
-            )
+            res = await db.execute(select(Transaction).where(Transaction.id == r["id"]))
             txn = res.scalar_one_or_none()
             if txn:
                 if txn.category_id and parent_of.get(txn.category_id) == r["category_id"]:

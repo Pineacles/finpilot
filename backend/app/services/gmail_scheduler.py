@@ -3,14 +3,14 @@
 Checks each user's gmail_poll_interval setting and polls accordingly.
 Runs as an asyncio background task started with the FastAPI app.
 """
+
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 
 from app.core.database import async_session
-from app.models.user import User
 from app.models.settings import UserSetting
 from app.services.gmail_poller import poll_gmail
 
@@ -32,8 +32,9 @@ async def _poll_loop():
             async with async_session() as db:
                 # Find users with gmail configured and a poll interval > 0
                 result = await db.execute(
-                    select(UserSetting.user_id, UserSetting.value)
-                    .where(UserSetting.key == "gmail_poll_interval")
+                    select(UserSetting.user_id, UserSetting.value).where(
+                        UserSetting.key == "gmail_poll_interval"
+                    )
                 )
                 intervals = {r[0]: r[1] for r in result.all()}
 
@@ -47,17 +48,19 @@ async def _poll_loop():
                         continue
 
                     # Check if enough time has passed
-                    now = datetime.now(timezone.utc)
+                    now = datetime.now(UTC)
                     last = last_polled.get(user_id)
                     if last and (now - last).total_seconds() < interval_min * 60:
                         continue
 
                     # Check gmail is actually configured
                     addr_result = await db.execute(
-                        select(UserSetting.value).where(and_(
-                            UserSetting.user_id == user_id,
-                            UserSetting.key == "gmail_address",
-                        ))
+                        select(UserSetting.value).where(
+                            and_(
+                                UserSetting.user_id == user_id,
+                                UserSetting.key == "gmail_address",
+                            )
+                        )
                     )
                     addr = addr_result.scalar()
                     if not addr:

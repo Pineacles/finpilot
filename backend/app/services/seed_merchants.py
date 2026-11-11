@@ -1,10 +1,12 @@
 """Seed category hierarchy and Swiss merchant database."""
+
 import logging
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.merchant import Merchant
 from app.models.finance import Category
+from app.models.merchant import Merchant
 
 logger = logging.getLogger(__name__)
 
@@ -190,7 +192,9 @@ async def seed_merchants(db: AsyncSession, user_id: str):
                 cat_id_map[sub_name] = sub.id
             else:
                 sub = Category(
-                    user_id=user_id, name=sub_name, type=cat_type,
+                    user_id=user_id,
+                    name=sub_name,
+                    type=cat_type,
                     parent_id=parent.id,
                 )
                 db.add(sub)
@@ -211,13 +215,17 @@ async def seed_merchants(db: AsyncSession, user_id: str):
                 m.default_category_id = cat_id
                 m.patterns = patterns
         else:
-            db.add(Merchant(
-                user_id=user_id,
-                name=name,
-                patterns=patterns,
-                default_category_id=cat_id,
-                is_system=True,
-            ))
+            db.add(
+                Merchant(
+                    user_id=user_id,
+                    name=name,
+                    patterns=patterns,
+                    default_category_id=cat_id,
+                    is_system=True,
+                )
+            )
 
     await db.commit()
-    logger.info(f"Seeded {len(cat_id_map)} categories and {len(SWISS_MERCHANTS)} merchants for user {user_id}")
+    logger.info(
+        f"Seeded {len(cat_id_map)} categories and {len(SWISS_MERCHANTS)} merchants for user {user_id}"
+    )

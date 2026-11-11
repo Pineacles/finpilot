@@ -7,19 +7,19 @@ Email format:
   "Belastung von CHF 30.02 auf dem Konto main. Neuer Saldo CHF 6'170.84."
   "Gutschrift von CHF 3'500.00 auf dem Konto main. Neuer Saldo CHF 9'670.84."
 """
-import re
-import imaplib
+
 import email
 import email.utils
+import imaplib
 import logging
-from datetime import datetime, date, timezone
-from email.header import decode_header
+import re
+from datetime import date
 
-from sqlalchemy import select, and_, func
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import Transaction, Category
 from app.models.account import Account
+from app.models.finance import Transaction
 from app.services.settings import get_setting
 
 logger = logging.getLogger(__name__)
@@ -136,7 +136,11 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
 
     # Configurable sender filter (default: Valiant)
     sender_filter = await get_setting(db, user_id, "gmail_sender_filter")
-    senders = [s.strip() for s in sender_filter.split(",") if s.strip()] if sender_filter else ["noreply@valiant.ch"]
+    senders = (
+        [s.strip() for s in sender_filter.split(",") if s.strip()]
+        if sender_filter
+        else ["noreply@valiant.ch"]
+    )
     unsafe = [s for s in senders if not sender_filter_is_safe(s)]
     if unsafe:
         logger.warning("Gmail: ignoring %d sender filter entries with illegal characters", len(unsafe))
@@ -145,9 +149,7 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
         return {"new_transactions": 0, "balance": None, "errors": ["Invalid sender filter"]}
 
     # Find or create bank account
-    result = await db.execute(
-        select(Account).where(and_(Account.user_id == user_id, Account.type == "bank"))
-    )
+    result = await db.execute(select(Account).where(and_(Account.user_id == user_id, Account.type == "bank")))
     account = result.scalar_one_or_none()
     if not account:
         account = Account(user_id=user_id, name="Valiant Bank", type="bank", currency="CHF")
@@ -173,9 +175,9 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
             # IMAP OR syntax: (OR (FROM "a") (FROM "b"))
             from_query = " ".join(f'FROM "{s}"' for s in senders)
             if len(senders) > 1:
-                from_query = f'OR {from_query}'
+                from_query = f"OR {from_query}"
 
-        search_query = f'({from_query} UID {int(last_uid) + 1}:*)'
+        search_query = f"({from_query} UID {int(last_uid) + 1}:*)"
         status, data = imap.uid("search", None, search_query)
         if status != "OK" or not data[0]:
             imap.logout()
@@ -242,13 +244,15 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
             # Check dedup: same date + same amount + same minute = likely same transaction
             amount = -parsed["amount"] if parsed["type"] == "debit" else parsed["amount"]
             existing = await db.execute(
-                select(Transaction).where(and_(
-                    Transaction.user_id == user_id,
-                    Transaction.account_id == account.id,
-                    Transaction.date == txn_date,
-                    Transaction.amount == amount,
-                    Transaction.merchant == "Pending",
-                ))
+                select(Transaction).where(
+                    and_(
+                        Transaction.user_id == user_id,
+                        Transaction.account_id == account.id,
+                        Transaction.date == txn_date,
+                        Transaction.amount == amount,
+                        Transaction.merchant == "Pending",
+                    )
+                )
             )
             if existing.scalar_one_or_none():
                 if uid > max_uid:
@@ -286,6 +290,7 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
     # Save last processed UID
     if max_uid > int(last_uid):
         from app.services.settings import set_setting
+
         await set_setting(db, user_id, "gmail_last_uid", str(max_uid))
 
     await db.commit()

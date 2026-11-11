@@ -4,42 +4,44 @@ Business logic (valuation, trade execution, CRUD) lives in
 app.services.portfolio_service; this router just parses/validates requests,
 calls the service, and shapes HTTP responses/errors.
 """
+
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.stock import StockPosition
 from app.models.user import User
-from app.services.prices import get_history
-from app.services import portfolio_service
-from app.services.portfolio_service import (
-    PositionNotFoundError,
-    InsufficientCashError,
-    InsufficientSharesError,
-    InvalidTickerError,
-    CurrencyMismatchError,
-    FxRateUnavailableError,
-    suggest_ticker_suffix,
-)
 from app.schemas.portfolio import (
+    ClassificationOut,
+    PortfolioHistoryPoint,
     PortfolioResponse,
+    PublicShareStatusResponse,
     TradeExecutionResponse,
     TradeHistoryItem,
     ValueTimelinePoint,
-    PortfolioHistoryPoint,
-    ClassificationOut,
-    PublicShareStatusResponse,
 )
+from app.services import portfolio_service
+from app.services.portfolio_service import (
+    CurrencyMismatchError,
+    FxRateUnavailableError,
+    InsufficientCashError,
+    InsufficientSharesError,
+    InvalidTickerError,
+    PositionNotFoundError,
+    suggest_ticker_suffix,
+)
+from app.services.prices import get_history
 
 router = APIRouter(prefix="/api/dashboard/portfolio", tags=["portfolio"])
 
 
 # ── Schemas ──────────────────────────────────────────────────────
+
 
 class TradeRequest(BaseModel):
     symbol: str
@@ -60,6 +62,7 @@ class UpdatePosition(BaseModel):
 
 # ── Portfolio overview with live prices ──────────────────────────
 
+
 @router.get("", response_model=PortfolioResponse)
 async def get_portfolio(
     user: User = Depends(get_current_user),
@@ -69,6 +72,7 @@ async def get_portfolio(
 
 
 # ── Trade (buy/sell/deposit/withdraw) ────────────────────────────
+
 
 @router.post("/trade", response_model=TradeExecutionResponse, response_model_exclude_none=True)
 @router.post("/trades", response_model=TradeExecutionResponse, response_model_exclude_none=True)
@@ -80,10 +84,16 @@ async def execute_trade(
     """Record a trade. Supports buy, sell, deposit (cash), withdraw (cash)."""
     try:
         return await portfolio_service.execute_trade(
-            db, user.id,
-            symbol=body.symbol, type=body.type, quantity=body.quantity,
-            price=body.price, currency=body.currency, trade_date=body.date,
-            fees=body.fees, deduct_from_cash=body.deduct_from_cash,
+            db,
+            user.id,
+            symbol=body.symbol,
+            type=body.type,
+            quantity=body.quantity,
+            price=body.price,
+            currency=body.currency,
+            trade_date=body.date,
+            fees=body.fees,
+            deduct_from_cash=body.deduct_from_cash,
             confirm_currency=body.confirm_currency,
         )
     except ValueError as e:
@@ -101,7 +111,7 @@ async def execute_trade(
         if e.needed is not None:
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient cash: {e.available:.2f} CHF, need {e.needed:.2f} CHF. Deposit cash first or disable deduct_from_cash."
+                detail=f"Insufficient cash: {e.available:.2f} CHF, need {e.needed:.2f} CHF. Deposit cash first or disable deduct_from_cash.",
             )
         raise HTTPException(status_code=400, detail=f"Insufficient cash: {e.available:.2f}")
     except InsufficientSharesError as e:
@@ -118,7 +128,9 @@ def _currency_mismatch_detail(e: CurrencyMismatchError) -> dict:
         f"in {e.quote_currency}."
     )
     if suggested_ticker:
-        message += f" If you meant the {e.quote_currency} listing, the ticker is usually '{suggested_ticker}'."
+        message += (
+            f" If you meant the {e.quote_currency} listing, the ticker is usually '{suggested_ticker}'."
+        )
     message += f" Confirm to record this trade in {e.quote_currency} instead, or fix the ticker/currency."
     return {
         "error": "currency_mismatch",
@@ -132,6 +144,7 @@ def _currency_mismatch_detail(e: CurrencyMismatchError) -> dict:
 
 # ── Trade history ────────────────────────────────────────────────
 
+
 @router.get("/trades", response_model=list[TradeHistoryItem])
 async def get_trades(
     symbol: str | None = None,
@@ -144,9 +157,14 @@ async def get_trades(
 
     return [
         {
-            "id": t.id, "symbol": t.symbol, "type": t.type,
-            "quantity": t.quantity, "price": t.price, "fees": t.fees,
-            "currency": t.currency, "date": t.executed_at.isoformat(),
+            "id": t.id,
+            "symbol": t.symbol,
+            "type": t.type,
+            "quantity": t.quantity,
+            "price": t.price,
+            "fees": t.fees,
+            "currency": t.currency,
+            "date": t.executed_at.isoformat(),
             "total": t.quantity * t.price,
             "total_chf": round((t.quantity * t.price) * fx.get(t.currency, 1.0), 2),
             "fees_chf": round(t.fees * fx.get(t.currency, 1.0), 2),
@@ -156,6 +174,7 @@ async def get_trades(
 
 
 # ── CRUD (direct edit, no trade log) ────────────────────────────
+
 
 @router.patch("/{position_id}")
 async def update_position(
@@ -186,6 +205,7 @@ async def delete_position(
 
 # ── Price chart ──────────────────────────────────────────────────
 
+
 @router.get("/chart/{ticker}")
 async def get_price_chart(
     ticker: str,
@@ -195,7 +215,7 @@ async def get_price_chart(
 ):
     valid_ranges = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "max"}
     if range not in valid_ranges:
-        raise HTTPException(status_code=400, detail=f"Invalid range")
+        raise HTTPException(status_code=400, detail="Invalid range")
     # Auto-select interval if not explicitly provided so 1D/1W show intraday detail
     if interval is None:
         if range == "1d":
@@ -211,6 +231,7 @@ async def get_price_chart(
 
 
 # ── Portfolio value timeline (built from transactions + yfinance) ──
+
 
 @router.get("/value-timeline", response_model=list[ValueTimelinePoint])
 async def get_value_timeline(
@@ -232,13 +253,16 @@ async def list_classifications(
 ):
     """Every per-symbol classification this user has (or that was auto-detected)."""
     from app.models.stock import SymbolClassification
-    result = await db.execute(
-        select(SymbolClassification).where(SymbolClassification.user_id == user.id)
-    )
+
+    result = await db.execute(select(SymbolClassification).where(SymbolClassification.user_id == user.id))
     rows = result.scalars().all()
     return [
-        {"symbol": r.symbol, "asset_type": r.asset_type, "source": r.source,
-         "updated_at": r.updated_at.isoformat()}
+        {
+            "symbol": r.symbol,
+            "asset_type": r.asset_type,
+            "source": r.source,
+            "updated_at": r.updated_at.isoformat(),
+        }
         for r in rows
     ]
 
@@ -252,10 +276,9 @@ async def set_classification(
 ):
     """User sets/overrides a symbol's asset_type. Auto-classifier won't overwrite this."""
     from app.services import classification as classification_svc
+
     try:
-        row = await classification_svc.set_classification(
-            db, user.id, symbol, body.asset_type, source="user"
-        )
+        row = await classification_svc.set_classification(db, user.id, symbol, body.asset_type, source="user")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"symbol": row.symbol, "asset_type": row.asset_type, "source": row.source}
@@ -268,10 +291,12 @@ async def backfill_classifications(
 ):
     """Classify every symbol the user has touched that isn't already classified."""
     from app.services import classification as classification_svc
+
     return await classification_svc.backfill_user_classifications(db, user.id)
 
 
 # ── Live prices (lightweight, polled every few seconds for live ticker) ──
+
 
 @router.get("/live-prices")
 async def get_live_prices(
@@ -285,11 +310,13 @@ async def get_live_prices(
     from app.services.prices import get_quotes_batch
 
     result = await db.execute(
-        select(StockPosition).where(and_(
-            StockPosition.user_id == user.id,
-            StockPosition.symbol != "CASH",
-            StockPosition.quantity > 0,
-        ))
+        select(StockPosition).where(
+            and_(
+                StockPosition.user_id == user.id,
+                StockPosition.symbol != "CASH",
+                StockPosition.quantity > 0,
+            )
+        )
     )
     positions = result.scalars().all()
     if not positions:
@@ -319,6 +346,7 @@ async def get_live_prices(
 
 # ── Portfolio history ────────────────────────────────────────────
 
+
 @router.get("/history", response_model=list[PortfolioHistoryPoint])
 async def get_portfolio_history(
     days: int = 90,
@@ -329,6 +357,7 @@ async def get_portfolio_history(
 
 
 # ── Public sharing ──────────────────────────────────────────────
+
 
 @router.get("/public/status", response_model=PublicShareStatusResponse)
 async def get_public_status(

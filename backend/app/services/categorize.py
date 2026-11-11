@@ -8,25 +8,26 @@ Layered approach (priority order):
 5. AI/LLM: fallback for unknowns (chunked, deduplicated)
 6. Uncategorized: flagged for manual review
 """
-import re
-import json
+
 import asyncio
+import json
 import logging
+import re
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-import httpx
 import anthropic
-from thefuzz import fuzz
-from sqlalchemy import select, and_, func
+import httpx
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from thefuzz import fuzz
 
 from app.models.finance import Category, Transaction
 from app.models.merchant import Merchant
+from app.services import classifier
 from app.services.settings import get_setting
 from app.services.url_guard import UnsafeURLError, assert_public_http_url
-from app.services import classifier
 
 # Swiss transaction normalization
 PREFIXES = [
@@ -151,9 +152,14 @@ def _fuzzy_match_merchant(merchants: list[Merchant], search_text: str) -> Mercha
 
 # ── Main categorization function ─────────────────────────────────────
 
+
 async def categorize_transaction(
-    db: AsyncSession, user_id: str, description: str, amount: float,
-    counterparty: str = "", payment_method: str = "",
+    db: AsyncSession,
+    user_id: str,
+    description: str,
+    amount: float,
+    counterparty: str = "",
+    payment_method: str = "",
 ) -> tuple[str | None, str, str, float]:
     """Categorize a transaction. Returns (category_id, merchant_name, method, confidence)."""
     parsed = normalize_description(description)
@@ -184,11 +190,7 @@ async def categorize_transaction(
             cat = await _find_category(db, user_id, "Salary")
             if cat:
                 return cat.id, merchant_name, "keyword", 0.9
-        elif is_person_name(merchant_name):
-            cat = await _find_category(db, user_id, "Transfer")
-            if cat:
-                return cat.id, merchant_name, "keyword", 0.9
-        elif "einzahlung" in normalized:
+        elif is_person_name(merchant_name) or "einzahlung" in normalized:
             cat = await _find_category(db, user_id, "Transfer")
             if cat:
                 return cat.id, merchant_name, "keyword", 0.9
@@ -217,11 +219,13 @@ async def categorize_transaction(
     # 2. History: same merchant was categorized before
     result = await db.execute(
         select(Transaction.category_id, func.count().label("cnt"))
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.merchant == merchant_name,
-            Transaction.category_id.isnot(None),
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.merchant == merchant_name,
+                Transaction.category_id.isnot(None),
+            )
+        )
         .group_by(Transaction.category_id)
         .order_by(func.count().desc())
         .limit(1)
@@ -231,9 +235,7 @@ async def categorize_transaction(
         return history.category_id, merchant_name, "history", 0.85
 
     # 3. ML classifier (trained on user's own data)
-    cat_id, cat_name, confidence = classifier.predict(
-        user_id, merchant_name, description, amount
-    )
+    cat_id, cat_name, confidence = classifier.predict(user_id, merchant_name, description, amount)
     if cat_id and confidence >= 0.6:
         return cat_id, merchant_name, "classifier", confidence
 
@@ -250,6 +252,7 @@ DEFAULT_AI_MODEL = "claude-haiku-4-5-20251001"
 @dataclass
 class AiConfig:
     """Resolved, per-user AI backend configuration for one categorization run."""
+
     enabled: bool
     provider: str  # "anthropic" | "openai" | "custom"
     api_key: str
@@ -292,8 +295,13 @@ async def load_ai_config(db: AsyncSession, user_id: str) -> AiConfig:
     enabled = ai_enabled != "0" and usable
 
     return AiConfig(
-        enabled=enabled, provider=provider, api_key=api_key, model=model,
-        endpoint=endpoint, auth_header=auth_header, base_url=base_url,
+        enabled=enabled,
+        provider=provider,
+        api_key=api_key,
+        model=model,
+        endpoint=endpoint,
+        auth_header=auth_header,
+        base_url=base_url,
         search_url=search_url,
     )
 
@@ -303,9 +311,7 @@ async def _build_category_tree_prompt(db: AsyncSession, user_id: str) -> tuple[s
 
     Returns (prompt_text, name_to_id_map).
     """
-    result = await db.execute(
-        select(Category).where(Category.user_id == user_id)
-    )
+    result = await db.execute(select(Category).where(Category.user_id == user_id))
     all_cats = result.scalars().all()
     cat_map = {c.name: c.id for c in all_cats}
 
@@ -352,7 +358,8 @@ async def _search_merchant_context(search_url: str, merchants: list[str]) -> dic
     async def _lookup(client: httpx.AsyncClient, merchant: str) -> None:
         try:
             resp = await client.get(
-                f"{base}/search", params={"q": merchant, "format": "json"},
+                f"{base}/search",
+                params={"q": merchant, "format": "json"},
             )
             if resp.status_code != 200:
                 return
@@ -360,10 +367,7 @@ async def _search_merchant_context(search_url: str, merchants: list[str]) -> dic
             results = data.get("results") or []
             if not results:
                 return
-            lines = [
-                f"{(r.get('title') or '')[:160]}: {(r.get('content') or '')[:160]}"
-                for r in results[:2]
-            ]
+            lines = [f"{(r.get('title') or '')[:160]}: {(r.get('content') or '')[:160]}" for r in results[:2]]
             contexts[merchant] = " | ".join(lines)
         except Exception as e:
             logger.warning(f"SearXNG lookup failed for merchant '{merchant}': {e}")
@@ -375,7 +379,9 @@ async def _search_merchant_context(search_url: str, merchants: list[str]) -> dic
 
 
 def _build_prompt(
-    cat_tree_prompt: str, chunk: list[dict], custom_rules: str | None = None,
+    cat_tree_prompt: str,
+    chunk: list[dict],
+    custom_rules: str | None = None,
     merchant_context: dict[str, str] | None = None,
 ) -> str:
     """Build the categorization prompt for one chunk of transactions.
@@ -386,14 +392,12 @@ def _build_prompt(
     user steer a one-off AI categorization run); it takes priority over the
     built-in rules.
     """
-    txn_lines = "\n".join(
-        f'{i+1}. {t["merchant"]} | CHF {t["amount"]}'
-        for i, t in enumerate(chunk)
-    )
+    txn_lines = "\n".join(f"{i + 1}. {t['merchant']} | CHF {t['amount']}" for i, t in enumerate(chunk))
 
     custom_block = (
         f"\nUser rules (follow these with priority over the rules below):\n{custom_rules}\n"
-        if custom_rules else ""
+        if custom_rules
+        else ""
     )
 
     context_lines = [
@@ -402,8 +406,7 @@ def _build_prompt(
         if merchant_context and merchant_context.get(t["merchant"])
     ]
     context_block = (
-        f"\nMerchant context from web search:\n{chr(10).join(context_lines)}\n"
-        if context_lines else ""
+        f"\nMerchant context from web search:\n{chr(10).join(context_lines)}\n" if context_lines else ""
     )
 
     return f"""Categorize these Swiss bank transactions. Use the MOST SPECIFIC subcategory.
@@ -454,20 +457,30 @@ def _parse_ai_results(chunk_results: list[dict], chunk: list[dict], categories: 
                 confidence = r.get("confidence")
             if confidence is None:
                 confidence = 0.5
-            results.append({
-                "id": txn["id"], "category_id": cat_id,
-                "category_name": cat_name, "confidence": float(confidence),
-            })
+            results.append(
+                {
+                    "id": txn["id"],
+                    "category_id": cat_id,
+                    "category_name": cat_name,
+                    "confidence": float(confidence),
+                }
+            )
         else:
-            results.append({
-                "id": txn["id"], "category_id": None,
-                "category_name": "Other", "confidence": 0.0,
-            })
+            results.append(
+                {
+                    "id": txn["id"],
+                    "category_id": None,
+                    "category_name": "Other",
+                    "confidence": 0.0,
+                }
+            )
     return results
 
 
 async def batch_categorize_with_ai(
-    db: AsyncSession, user_id: str, transactions: list[dict],
+    db: AsyncSession,
+    user_id: str,
+    transactions: list[dict],
     custom_rules: str | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Batch categorize using AI. Sends in chunks of CHUNK_SIZE.
@@ -491,7 +504,7 @@ async def batch_categorize_with_ai(
     all_results: list[dict] = []
     errors: list[str] = []
     for chunk_start in range(0, len(transactions), CHUNK_SIZE):
-        chunk = transactions[chunk_start:chunk_start + CHUNK_SIZE]
+        chunk = transactions[chunk_start : chunk_start + CHUNK_SIZE]
         chunk_num = chunk_start // CHUNK_SIZE + 1
         total_chunks = (len(transactions) + CHUNK_SIZE - 1) // CHUNK_SIZE
         logger.info(f"AI categorize chunk {chunk_num}/{total_chunks} ({len(chunk)} merchants)")
@@ -513,7 +526,9 @@ async def batch_categorize_with_ai(
 
 
 async def _call_ai(
-    config: AiConfig, prompt: str, transactions: list[dict],
+    config: AiConfig,
+    prompt: str,
+    transactions: list[dict],
 ) -> tuple[list[dict], str | None]:
     """Call the configured AI provider and parse its response.
 
@@ -557,13 +572,17 @@ async def _call_ai(
         if config.auth_header:
             headers["Authorization"] = config.auth_header
         async with httpx.AsyncClient(timeout=60) as client:
-            resp = await client.post(config.endpoint, headers=headers, json={
-                "analysis_type": "categorize",
-                "model": config.model,
-                "system_prompt": "You are a Swiss personal finance assistant. Return ONLY valid JSON.",
-                "user_prompt": prompt,
-                "transactions": transactions,
-            })
+            resp = await client.post(
+                config.endpoint,
+                headers=headers,
+                json={
+                    "analysis_type": "categorize",
+                    "model": config.model,
+                    "system_prompt": "You are a Swiss personal finance assistant. Return ONLY valid JSON.",
+                    "user_prompt": prompt,
+                    "transactions": transactions,
+                },
+            )
             resp.raise_for_status()
             result_data = resp.json()
             return _parse_ai_response(result_data), None
@@ -605,7 +624,7 @@ def _parse_json_text(text: str) -> list[dict]:
     start = text.find("[")
     end = text.rfind("]")
     if start != -1 and end != -1 and end > start:
-        text = text[start:end + 1]
+        text = text[start : end + 1]
     try:
         result = json.loads(text)
         return result if isinstance(result, list) else [result]

@@ -1,25 +1,24 @@
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.uploads import read_upload
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
+from app.core.uploads import read_upload
 from app.models.account import Account
 from app.models.user import User
-from app.services.csv_import import import_transactions
-from app.services.seed_merchants import seed_merchants
-from app.services import mapped_import
-from app.services import import_profile_service
-from app.services.import_profile_service import ImportProfileNotFoundError
 from app.schemas.import_profile import (
     ColumnMappingSchema,
     CsvPreviewResponse,
     ImportProfileCreate,
     ImportProfileResponse,
 )
+from app.services import import_profile_service, mapped_import
+from app.services.csv_import import import_transactions
+from app.services.import_profile_service import ImportProfileNotFoundError
+from app.services.seed_merchants import seed_merchants
 
 router = APIRouter(prefix="/api/import", tags=["import"])
 
@@ -45,6 +44,7 @@ async def upload_file(
     # PDF files are handled separately (binary, not text)
     if ext == "pdf":
         from app.services.pdf_import import parse_postfinance_pdf_auto
+
         try:
             parsed = parse_postfinance_pdf_auto(raw)
         except Exception as e:
@@ -66,6 +66,7 @@ async def upload_file(
             raise HTTPException(status_code=400, detail="Could not decode file")
 
         from app.services.csv_import import detect_format
+
         fmt = detect_format(content)
         raw_transactions = None
         opening_balance = None
@@ -99,7 +100,10 @@ async def upload_file(
         if fmt in ("postfinance_pdf", "postfinance_cc_pdf"):
             # Pass pre-parsed transactions to import function
             result = await import_transactions(
-                db, user.id, account_id, "",
+                db,
+                user.id,
+                account_id,
+                "",
                 use_ai=use_ai,
                 pre_parsed=raw_transactions,
                 opening_balance=opening_balance,
@@ -110,7 +114,9 @@ async def upload_file(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        import traceback, logging
+        import logging
+        import traceback
+
         logging.getLogger(__name__).error(f"Import failed:\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Import failed: {e}")
 
@@ -130,6 +136,7 @@ async def trigger_seed_merchants(
 # Cumulus/Cembra card export): preview the columns, let the user map them,
 # then import through the exact same pipeline (dedup/categorize/settlement)
 # via import_transactions(pre_parsed=...).
+
 
 @router.post("/csv/preview", response_model=CsvPreviewResponse)
 async def preview_csv_file(
@@ -185,13 +192,18 @@ async def import_mapped_csv(
 
     try:
         result = await import_transactions(
-            db, user.id, account_id, "",
+            db,
+            user.id,
+            account_id,
+            "",
             use_ai=use_ai,
             pre_parsed=raw_transactions,
             source_format="mapped_csv",
         )
     except Exception as e:
-        import traceback, logging
+        import logging
+        import traceback
+
         logging.getLogger(__name__).error(f"Mapped import failed:\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Import failed: {e}")
 
@@ -205,6 +217,7 @@ async def import_mapped_csv(
 
 
 # ── ImportProfile CRUD (saved column mappings) ──────────────────────
+
 
 @router.get("/profiles", response_model=list[ImportProfileResponse])
 async def list_import_profiles(

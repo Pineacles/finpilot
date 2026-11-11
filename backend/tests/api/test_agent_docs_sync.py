@@ -6,6 +6,7 @@ This is the regression guard that makes stale docs structurally impossible.
 Uses FastAPI's TestClient without the lifespan context (no DB, no
 SECRET_KEY validation needed: the docs endpoints are pure introspection).
 """
+
 from __future__ import annotations
 
 import pytest

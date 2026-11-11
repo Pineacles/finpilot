@@ -6,6 +6,7 @@ since a transfer really does move money in or out of the account.
 Endpoint handler called directly (no HTTP transport), matching the pattern
 in tests/api/test_agent_scoping.py.
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -43,31 +44,49 @@ async def test_transfer_excluded_from_income_expenses_and_txn_count(db, user_id)
     today = date.today()
     month_start = today.replace(day=1)
 
-    db.add_all([
-        # Viseca settlement: internal money movement, must not count as expense.
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=month_start,
-            merchant="Viseca Bill Payment", amount=-500.0, currency="CHF",
-            category_id=transfer_cat.id,
-        ),
-        # A person-to-person reimbursement categorized Transfer: must not
-        # count as income.
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=month_start,
-            merchant="Anna Suter", amount=50.0, currency="CHF",
-            category_id=transfer_cat.id,
-        ),
-        # Real expense and real income, must count.
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=month_start,
-            merchant="Migros", amount=-50.0, currency="CHF",
-            category_id=groceries_cat.id,
-        ),
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=month_start,
-            merchant="Employer", amount=6000.0, currency="CHF",
-        ),
-    ])
+    db.add_all(
+        [
+            # Viseca settlement: internal money movement, must not count as expense.
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=month_start,
+                merchant="Viseca Bill Payment",
+                amount=-500.0,
+                currency="CHF",
+                category_id=transfer_cat.id,
+            ),
+            # A person-to-person reimbursement categorized Transfer: must not
+            # count as income.
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=month_start,
+                merchant="Anna Suter",
+                amount=50.0,
+                currency="CHF",
+                category_id=transfer_cat.id,
+            ),
+            # Real expense and real income, must count.
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=month_start,
+                merchant="Migros",
+                amount=-50.0,
+                currency="CHF",
+                category_id=groceries_cat.id,
+            ),
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=month_start,
+                merchant="Employer",
+                amount=6000.0,
+                currency="CHF",
+            ),
+        ]
+    )
     await db.commit()
 
     result = await financial_summary(user=FakeUser(user_id), db=db)
@@ -90,19 +109,35 @@ async def test_transfer_excluded_from_budget_spent_all_categories(db, user_id):
     month_start = today.replace(day=1)
 
     budget = Budget(
-        user_id=user_id, name="Overall", amount=1000.0,
-        period="monthly", start_date=month_start, category_id=None,
+        user_id=user_id,
+        name="Overall",
+        amount=1000.0,
+        period="monthly",
+        start_date=month_start,
+        category_id=None,
     )
     db.add(budget)
-    db.add(Transaction(
-        user_id=user_id, account_id=acct.id, date=month_start,
-        merchant="Viseca Bill Payment", amount=-500.0, currency="CHF",
-        category_id=transfer_cat.id,
-    ))
-    db.add(Transaction(
-        user_id=user_id, account_id=acct.id, date=month_start,
-        merchant="Coop", amount=-30.0, currency="CHF",
-    ))
+    db.add(
+        Transaction(
+            user_id=user_id,
+            account_id=acct.id,
+            date=month_start,
+            merchant="Viseca Bill Payment",
+            amount=-500.0,
+            currency="CHF",
+            category_id=transfer_cat.id,
+        )
+    )
+    db.add(
+        Transaction(
+            user_id=user_id,
+            account_id=acct.id,
+            date=month_start,
+            merchant="Coop",
+            amount=-30.0,
+            currency="CHF",
+        )
+    )
     await db.commit()
 
     result = await financial_summary(user=FakeUser(user_id), db=db)
@@ -121,11 +156,17 @@ async def test_account_balance_still_includes_transfers(db, user_id):
     today = date.today()
     month_start = today.replace(day=1)
 
-    db.add(Transaction(
-        user_id=user_id, account_id=acct.id, date=month_start,
-        merchant="Viseca Bill Payment", amount=-500.0, currency="CHF",
-        category_id=transfer_cat.id,
-    ))
+    db.add(
+        Transaction(
+            user_id=user_id,
+            account_id=acct.id,
+            date=month_start,
+            merchant="Viseca Bill Payment",
+            amount=-500.0,
+            currency="CHF",
+            category_id=transfer_cat.id,
+        )
+    )
     await db.commit()
 
     result = await financial_summary(user=FakeUser(user_id), db=db)

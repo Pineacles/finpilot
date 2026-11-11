@@ -1,5 +1,6 @@
 """CRUD for reusable CSV column-mapping profiles (ImportProfile)."""
-from sqlalchemy import select, and_
+
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.import_profile import ImportProfile

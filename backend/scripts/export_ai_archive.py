@@ -15,6 +15,7 @@ Connects using the same DATABASE_URL the app uses (env var or backend/.env).
 If output_path is omitted, writes to ./ai_archive_<timestamp>.json in the
 current directory.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +29,7 @@ from sqlalchemy import text
 # Run from backend/ (or with backend/ on PYTHONPATH) so `app.*` resolves.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.core.database import engine  # noqa: E402  (import after sys.path tweak)
+from app.core.database import engine
 
 # Order doesn't matter for a read-only dump, but keep it FK-child-first for readability.
 TABLES = [
@@ -61,7 +62,7 @@ async def export_table(conn, table: str) -> list[dict]:
 
 async def main(output_path: Path) -> None:
     archive: dict = {
-        "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "exported_at": dt.datetime.now(dt.UTC).isoformat(),
         "tables": {},
     }
 
@@ -82,7 +83,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         out = Path(sys.argv[1])
     else:
-        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
         out = Path(f"ai_archive_{stamp}.json")
 
     asyncio.run(main(out))

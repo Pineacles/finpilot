@@ -20,6 +20,7 @@ absent from these docs:
     The agent must not be able to widen what is publicly exposed.
 These exclusions are intentional security boundaries, not gaps.
 """
+
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse
 

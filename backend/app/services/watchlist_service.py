@@ -4,9 +4,10 @@ Shared between the JWT-authenticated dashboard router (watchlist.py) and the
 API-key agent router (agent_portfolio_router.py) so both surfaces stay in
 sync. Just live price + day change; nothing predictive.
 """
-from datetime import datetime, timezone
 
-from sqlalchemy import select, and_
+from datetime import UTC, datetime
+
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.watchlist import WatchlistItem
@@ -70,7 +71,7 @@ async def add_watchlist_item(db: AsyncSession, user_id: str, symbol: str) -> dic
     if not quote:
         raise WatchlistInvalidSymbolError(ticker)
 
-    item = WatchlistItem(user_id=user_id, symbol=ticker, added_at=datetime.now(timezone.utc))
+    item = WatchlistItem(user_id=user_id, symbol=ticker, added_at=datetime.now(UTC))
     db.add(item)
     await db.commit()
     await db.refresh(item)
@@ -79,10 +80,12 @@ async def add_watchlist_item(db: AsyncSession, user_id: str, symbol: str) -> dic
 
 async def remove_watchlist_item(db: AsyncSession, user_id: str, symbol_or_id: str) -> None:
     result = await db.execute(
-        select(WatchlistItem).where(and_(
-            WatchlistItem.user_id == user_id,
-            (WatchlistItem.id == symbol_or_id) | (WatchlistItem.symbol == symbol_or_id.upper().strip()),
-        ))
+        select(WatchlistItem).where(
+            and_(
+                WatchlistItem.user_id == user_id,
+                (WatchlistItem.id == symbol_or_id) | (WatchlistItem.symbol == symbol_or_id.upper().strip()),
+            )
+        )
     )
     item = result.scalar_one_or_none()
     if not item:

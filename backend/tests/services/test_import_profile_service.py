@@ -1,16 +1,21 @@
 """ImportProfile CRUD: per-user scoping for saved CSV column mappings."""
+
 from __future__ import annotations
 
 import pytest
 
-from tests.fixtures.users import ensure_user
 from app.services import import_profile_service
 from app.services.import_profile_service import ImportProfileNotFoundError
-
+from tests.fixtures.users import ensure_user
 
 SAMPLE_MAPPING = {
-    "date_col": "Datum", "amount_col": "Betrag", "description_col": "Text",
-    "date_format": "%d.%m.%Y", "decimal_separator": ".", "invert_amount": False, "currency": "CHF",
+    "date_col": "Datum",
+    "amount_col": "Betrag",
+    "description_col": "Text",
+    "date_format": "%d.%m.%Y",
+    "decimal_separator": ".",
+    "invert_amount": False,
+    "currency": "CHF",
 }
 
 

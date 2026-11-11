@@ -1,5 +1,6 @@
 """Response schemas for portfolio positions, trades, and valuation
 (app.api.endpoints.portfolio / app.services.portfolio_service)."""
+
 from pydantic import BaseModel
 
 
@@ -25,7 +26,9 @@ class PositionOut(BaseModel):
     sparkline: list[float]
     asset_type: str = "equity"  # equity|etf|index|crypto|bond|commodity|cash, from SymbolClassification
     price_stale: bool = False  # quote fetch failed this request AND last known price is >15min old
-    fx_unavailable: bool = False  # no CHF rate known for this currency: market_value/unrealized_pnl are 0.0, not real
+    fx_unavailable: bool = (
+        False  # no CHF rate known for this currency: market_value/unrealized_pnl are 0.0, not real
+    )
 
 
 class PortfolioResponse(BaseModel):
@@ -45,6 +48,7 @@ class PortfolioResponse(BaseModel):
 class TradeExecutionResponse(BaseModel):
     """Two shapes depending on trade type: cash deposit/withdraw returns
     `cash_balance`; buy/sell returns symbol/type/quantity/price/currency."""
+
     status: str
     cash_balance: float | None = None
     symbol: str | None = None

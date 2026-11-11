@@ -4,6 +4,7 @@ answer with the parent name, which would silently degrade an
 already-more-specific categorization). Endpoint handlers are called
 directly (no HTTP transport), matching tests/api/test_user_settings_endpoints.py.
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -30,8 +31,12 @@ async def _setup(db, user_id):
     db.add_all([child, other])
     await db.flush()
     txn = Transaction(
-        user_id=user_id, account_id=account.id, date=date(2026, 3, 10),
-        merchant="Fleisch Discount", amount=-30.0, currency="CHF",
+        user_id=user_id,
+        account_id=account.id,
+        date=date(2026, 3, 10),
+        merchant="Fleisch Discount",
+        amount=-30.0,
+        currency="CHF",
         category_id=child.id,
     )
     db.add(txn)
@@ -43,14 +48,16 @@ async def test_parent_result_does_not_replace_subcategory(db, user_id, monkeypat
     txn, parent, child, other = await _setup(db, user_id)
 
     async def fake_batch(_db, _uid, txns, custom_rules=None):
-        return [{"id": txn.id, "category_id": parent.id,
-                 "category_name": parent.name, "confidence": 0.99}], []
+        return [
+            {"id": txn.id, "category_id": parent.id, "category_name": parent.name, "confidence": 0.99}
+        ], []
 
     monkeypatch.setattr(categorize_endpoint, "batch_categorize_with_ai", fake_batch)
 
     result = await ai_categorize(
         AICategorizeRequest(transaction_ids=[txn.id]),
-        user=FakeUser(user_id), db=db,
+        user=FakeUser(user_id),
+        db=db,
     )
 
     assert result["categorized"] == 0
@@ -62,14 +69,14 @@ async def test_unrelated_result_still_applies(db, user_id, monkeypatch):
     txn, parent, child, other = await _setup(db, user_id)
 
     async def fake_batch(_db, _uid, txns, custom_rules=None):
-        return [{"id": txn.id, "category_id": other.id,
-                 "category_name": other.name, "confidence": 0.99}], []
+        return [{"id": txn.id, "category_id": other.id, "category_name": other.name, "confidence": 0.99}], []
 
     monkeypatch.setattr(categorize_endpoint, "batch_categorize_with_ai", fake_batch)
 
     result = await ai_categorize(
         AICategorizeRequest(transaction_ids=[txn.id]),
-        user=FakeUser(user_id), db=db,
+        user=FakeUser(user_id),
+        db=db,
     )
 
     assert result["categorized"] == 1

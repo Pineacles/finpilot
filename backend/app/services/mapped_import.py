@@ -10,6 +10,7 @@ to `import_transactions(..., pre_parsed=...)` so dedup, categorization, and
 credit-card settlement detection all run identically regardless of source
 format.
 """
+
 from __future__ import annotations
 
 import csv
@@ -66,7 +67,7 @@ def preview_csv(raw: bytes, max_rows: int = PREVIEW_ROWS) -> dict:
 
     columns = [c.strip() for c in rows[0]]
     data_rows = []
-    for row in rows[1:1 + max_rows]:
+    for row in rows[1 : 1 + max_rows]:
         data_rows.append({columns[i]: (row[i] if i < len(row) else "") for i in range(len(columns))})
 
     return {"columns": columns, "rows": data_rows, "delimiter": delimiter, "encoding": encoding}
@@ -202,13 +203,15 @@ def parse_mapped_csv(raw: bytes, mapping: ColumnMapping) -> list[dict]:
         description = (row.get(mapping.description_col) or "").strip() if mapping.description_col else ""
         merchant = description or "Unknown"
 
-        transactions.append({
-            "date": txn_date,
-            "description": description,
-            "merchant": merchant,
-            "amount": amount,
-            "currency": mapping.currency,
-            "counterparty": merchant,
-        })
+        transactions.append(
+            {
+                "date": txn_date,
+                "description": description,
+                "merchant": merchant,
+                "amount": amount,
+                "currency": mapping.currency,
+                "counterparty": merchant,
+            }
+        )
 
     return transactions

@@ -8,17 +8,18 @@ Encrypts existing plaintext rows with TOKEN_ENCRYPTION_KEY (Fernet). A no-op
 when the key is not configured. Rows already carrying the enc:v1: prefix are
 left alone. Downgrade decrypts them back to plaintext.
 """
-from typing import Sequence, Union
 
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
 
+from alembic import op
 from app.core.crypto import decrypt_value, encrypt_value, encryption_enabled
 
-revision: str = 'a1c3e5f7b9d1'
-down_revision: Union[str, None] = 'f4b1c2d3e4f5'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "a1c3e5f7b9d1"
+down_revision: str | None = "f4b1c2d3e4f5"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 _KEYS = ("gmail_app_password", "saxo_access_token")
 

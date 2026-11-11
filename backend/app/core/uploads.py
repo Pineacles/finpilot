@@ -1,4 +1,5 @@
 """Bounded reads for uploaded files."""
+
 from fastapi import HTTPException, UploadFile
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB

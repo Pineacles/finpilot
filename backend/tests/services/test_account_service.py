@@ -1,15 +1,16 @@
 """account_service: shared anchor-aware balance computation + settlement pattern CRUD."""
+
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pytest
 
-from tests.fixtures.users import ensure_user
 from app.models.account import Account
 from app.models.finance import Transaction
 from app.services import account_service
 from app.services.account_service import AccountNotFoundError
+from tests.fixtures.users import ensure_user
 
 
 async def _make_account(db, user_id: str, type_: str = "bank", name: str = "Bank", **kwargs) -> Account:
@@ -21,7 +22,9 @@ async def _make_account(db, user_id: str, type_: str = "bank", name: str = "Bank
 
 
 async def _add_txn(db, user_id: str, account_id: str, d: date, amount: float, merchant: str = "X"):
-    t = Transaction(user_id=user_id, account_id=account_id, date=d, merchant=merchant, amount=amount, currency="CHF")
+    t = Transaction(
+        user_id=user_id, account_id=account_id, date=d, merchant=merchant, amount=amount, currency="CHF"
+    )
     db.add(t)
     await db.flush()
     return t
@@ -38,9 +41,7 @@ async def test_balance_no_anchor_naive_sum(db, user_id):
 
 
 async def test_balance_anchor_plus_txns_after_date(db, user_id):
-    acct = await _make_account(
-        db, user_id, balance=1000.0, balance_date=datetime(2026, 1, 1, tzinfo=timezone.utc)
-    )
+    acct = await _make_account(db, user_id, balance=1000.0, balance_date=datetime(2026, 1, 1, tzinfo=UTC))
     # Before/on anchor date -> excluded
     await _add_txn(db, user_id, acct.id, date(2025, 12, 31), -500)
     await _add_txn(db, user_id, acct.id, date(2026, 1, 1), -999)

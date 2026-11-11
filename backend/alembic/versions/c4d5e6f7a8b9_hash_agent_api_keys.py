@@ -10,22 +10,26 @@ compared with the stored value. Rows already carrying the prefix are left
 alone. Not reversible (a hash cannot be turned back into the key); after a
 downgrade, regenerate keys in Settings.
 """
-import hashlib
-from typing import Sequence, Union
 
-from alembic import op
+import hashlib
+from collections.abc import Sequence
+
 import sqlalchemy as sa
 
-revision: str = 'c4d5e6f7a8b9'
-down_revision: Union[str, None] = 'a1c3e5f7b9d1'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+from alembic import op
+
+revision: str = "c4d5e6f7a8b9"
+down_revision: str | None = "a1c3e5f7b9d1"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 _PREFIX = "sha256:"
 
 
 def upgrade() -> None:
-    op.alter_column("users", "api_key", existing_type=sa.String(64), type_=sa.String(128), existing_nullable=False)
+    op.alter_column(
+        "users", "api_key", existing_type=sa.String(64), type_=sa.String(128), existing_nullable=False
+    )
     conn = op.get_bind()
     rows = conn.execute(sa.text("SELECT id, api_key FROM users")).fetchall()
     for row_id, key in rows:

@@ -3,13 +3,14 @@
 Business logic lives in app.services.merchant_service so the dashboard
 (JWT) and agent (API key) surfaces share the same behavior.
 """
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
-from app.schemas.merchants import MerchantResponse, MerchantCreate, MerchantUpdate
+from app.schemas.merchants import MerchantCreate, MerchantResponse, MerchantUpdate
 from app.services import merchant_service
 from app.services.merchant_service import MerchantNotFoundError
 

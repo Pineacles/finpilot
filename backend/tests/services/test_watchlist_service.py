@@ -3,6 +3,7 @@
 No AI analysis/recommendations here by design (see redesign decisions);
 just live price + day change, mirroring what the endpoint exposes.
 """
+
 from __future__ import annotations
 
 from unittest.mock import patch

@@ -1,21 +1,27 @@
-from datetime import date
-from dateutil.relativedelta import relativedelta
+from datetime import UTC, date
 
+from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, and_, func, extract
+from sqlalchemy import and_, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.models.finance import SavingsGoal, Milestone, Transaction
+from app.models.finance import Milestone, SavingsGoal, Transaction
 from app.models.user import User
 from app.schemas.finance import (
-    BudgetCreate, BudgetResponse,
-    SavingsGoalCreate, SavingsGoalUpdate, SavingsGoalResponse,
-    MilestoneCreate, MilestoneResponse,
-    RecurringExpenseCreate, RecurringExpenseResponse, RecurringExpenseUpdate,
-    RecurringSuggestionResponse,
+    BudgetCreate,
+    BudgetResponse,
     CashFlowMonth,
+    MilestoneCreate,
+    MilestoneResponse,
+    RecurringExpenseCreate,
+    RecurringExpenseResponse,
+    RecurringExpenseUpdate,
+    RecurringSuggestionResponse,
+    SavingsGoalCreate,
+    SavingsGoalResponse,
+    SavingsGoalUpdate,
 )
 from app.services import budget_service, portfolio_service, recurring_detection, recurring_service
 from app.services.budget_service import BudgetNotFoundError
@@ -27,6 +33,7 @@ router = APIRouter(prefix="/api/dashboard", tags=["finance"])
 # ─── Budgets ───────────────────────────────────────────────
 # Logic lives in app.services.budget_service so the dashboard (JWT) and
 # agent (API key) routers stay in sync.
+
 
 @router.get("/budgets", response_model=list[BudgetResponse])
 async def list_budgets(
@@ -60,6 +67,7 @@ async def delete_budget(
 
 # ─── Savings Goals ─────────────────────────────────────────
 
+
 def _goal_response(goal: SavingsGoal, total_wealth: float) -> SavingsGoalResponse:
     """Build the response with progress computed from real total wealth
     (portfolio + cash + bank balance), not the manual, never-updated
@@ -77,9 +85,7 @@ async def list_goals(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(SavingsGoal).where(SavingsGoal.user_id == user.id)
-    )
+    result = await db.execute(select(SavingsGoal).where(SavingsGoal.user_id == user.id))
     goals = result.scalars().all()
     total_wealth = await portfolio_service.compute_total_wealth(db, user.id)
     return [_goal_response(g, total_wealth) for g in goals]
@@ -122,6 +128,7 @@ async def update_goal(
 
 # ─── Milestones ────────────────────────────────────────────
 
+
 @router.get("/milestones", response_model=list[MilestoneResponse])
 async def list_milestones(
     user: User = Depends(get_current_user),
@@ -160,9 +167,10 @@ async def update_milestone(
     if not ms:
         raise HTTPException(status_code=404, detail="Milestone not found")
     if achieved:
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         ms.achieved = True
-        ms.achieved_at = datetime.now(timezone.utc)
+        ms.achieved_at = datetime.now(UTC)
     await db.commit()
     await db.refresh(ms)
     return MilestoneResponse.model_validate(ms)
@@ -171,6 +179,7 @@ async def update_milestone(
 # ─── Recurring Expenses ───────────────────────────────────
 # Note: /recurring/detected must be declared before /recurring/{recurring_id}
 # so FastAPI doesn't swallow it as a path-param match.
+
 
 @router.get("/recurring/detected", response_model=list[RecurringSuggestionResponse])
 async def get_detected_recurring(
@@ -231,6 +240,7 @@ async def delete_recurring(
 
 # ─── Cash Flow ─────────────────────────────────────────────
 
+
 @router.get("/cashflow", response_model=list[CashFlowMonth])
 async def get_cashflow(
     months: int = 6,
@@ -245,7 +255,9 @@ async def get_cashflow(
             extract("year", Transaction.date).label("year"),
             extract("month", Transaction.date).label("month"),
             func.sum(func.case((Transaction.amount > 0, Transaction.amount), else_=0)).label("income"),
-            func.sum(func.case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)).label("expenses"),
+            func.sum(func.case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)).label(
+                "expenses"
+            ),
         )
         .where(and_(Transaction.user_id == user.id, Transaction.date >= start))
         .group_by("year", "month")

@@ -3,14 +3,15 @@
 Shared between the JWT-authenticated dashboard router (stats.py) and the
 API-key agent router (agent_finance_router.py).
 """
-from datetime import date, timedelta
-from dateutil.relativedelta import relativedelta
 
-from sqlalchemy import select, and_, or_, func, extract, case
+from datetime import date, timedelta
+
+from dateutil.relativedelta import relativedelta
+from sqlalchemy import and_, case, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
-from app.models.finance import Transaction, Category, Budget, RecurringExpense
+from app.models.finance import Budget, Category, RecurringExpense, Transaction
 from app.models.stock import PortfolioSnapshot
 
 # Category names that represent internal money movement (not real income/
@@ -45,15 +46,19 @@ def exclude_transfer_category(transfer_cat_ids: set[str]):
 
 async def get_transfer_category_ids(db: AsyncSession, user_id: str) -> set[str]:
     transfer_cats = await db.execute(
-        select(Category.id).where(and_(
-            Category.user_id == user_id,
-            Category.name.in_(TRANSFER_CATEGORY_NAMES),
-        ))
+        select(Category.id).where(
+            and_(
+                Category.user_id == user_id,
+                Category.name.in_(TRANSFER_CATEGORY_NAMES),
+            )
+        )
     )
     return {r[0] for r in transfer_cats.all()}
 
 
-async def monthly_stats(db: AsyncSession, user_id: str, year: int | None = None, month: int | None = None) -> dict:
+async def monthly_stats(
+    db: AsyncSession, user_id: str, year: int | None = None, month: int | None = None
+) -> dict:
     today = date.today()
     y = year or today.year
     m = month or today.month
@@ -76,8 +81,12 @@ async def monthly_stats(db: AsyncSession, user_id: str, year: int | None = None,
 
         result = await db.execute(
             select(
-                func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label("income"),
-                func.coalesce(func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0).label("expenses"),
+                func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label(
+                    "income"
+                ),
+                func.coalesce(
+                    func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0
+                ).label("expenses"),
                 func.count(Transaction.id).label("txn_count"),
             ).where(and_(*conditions))
         )
@@ -116,18 +125,26 @@ async def monthly_stats(db: AsyncSession, user_id: str, year: int | None = None,
             func.count(Transaction.id).label("count"),
         )
         .outerjoin(Category, Transaction.category_id == Category.id)
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.date >= month_start,
-            Transaction.date <= month_end,
-            Transaction.amount < 0,
-            exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.date >= month_start,
+                Transaction.date <= month_end,
+                Transaction.amount < 0,
+                exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
+            )
+        )
         .group_by(Category.id, Category.name, Category.color)
         .order_by(func.sum(func.abs(Transaction.amount)).desc())
     )
     categories = [
-        {"id": r.id, "name": r.name or "Uncategorized", "color": r.color, "total": float(r.total), "count": int(r.count)}
+        {
+            "id": r.id,
+            "name": r.name or "Uncategorized",
+            "color": r.color,
+            "total": float(r.total),
+            "count": int(r.count),
+        }
         for r in cat_result.all()
     ]
 
@@ -138,12 +155,14 @@ async def monthly_stats(db: AsyncSession, user_id: str, year: int | None = None,
             func.coalesce(func.sum(func.abs(Transaction.amount)), 0).label("total"),
             func.count(Transaction.id).label("count"),
         )
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.date >= month_start,
-            Transaction.date <= month_end,
-            Transaction.amount < 0,
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.date >= month_start,
+                Transaction.date <= month_end,
+                Transaction.amount < 0,
+            )
+        )
         .group_by(Transaction.merchant)
         .order_by(func.sum(func.abs(Transaction.amount)).desc())
         .limit(10)
@@ -159,12 +178,14 @@ async def monthly_stats(db: AsyncSession, user_id: str, year: int | None = None,
             Transaction.date,
             func.coalesce(func.sum(func.abs(Transaction.amount)), 0).label("total"),
         )
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.date >= month_start,
-            Transaction.date <= month_end,
-            Transaction.amount < 0,
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.date >= month_start,
+                Transaction.date <= month_end,
+                Transaction.amount < 0,
+            )
+        )
         .group_by(Transaction.date)
         .order_by(Transaction.date)
     )
@@ -178,28 +199,40 @@ async def monthly_stats(db: AsyncSession, user_id: str, year: int | None = None,
         cumulative.append({"date": d["date"], "cumulative": running})
 
     # Budget vs actual
-    budget_result = await db.execute(select(Budget, Category).outerjoin(Category, Budget.category_id == Category.id).where(Budget.user_id == user_id))
+    budget_result = await db.execute(
+        select(Budget, Category)
+        .outerjoin(Category, Budget.category_id == Category.id)
+        .where(Budget.user_id == user_id)
+    )
     budget_vs_actual = []
     for budget, cat in budget_result.all():
         spent_q = select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(
-            and_(Transaction.user_id == user_id, Transaction.date >= month_start, Transaction.date <= month_end, Transaction.amount < 0)
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.date >= month_start,
+                Transaction.date <= month_end,
+                Transaction.amount < 0,
+            )
         )
         if budget.category_id:
             spent_q = spent_q.where(Transaction.category_id == budget.category_id)
         spent = float((await db.execute(spent_q)).scalar())
-        budget_vs_actual.append({
-            "name": budget.name,
-            "category": cat.name if cat else "All",
-            "budget": budget.amount,
-            "spent": spent,
-            "remaining": max(budget.amount - spent, 0),
-            "pct": (spent / budget.amount * 100) if budget.amount else 0,
-        })
+        budget_vs_actual.append(
+            {
+                "name": budget.name,
+                "category": cat.name if cat else "All",
+                "budget": budget.amount,
+                "spent": spent,
+                "remaining": max(budget.amount - spent, 0),
+                "pct": (spent / budget.amount * 100) if budget.amount else 0,
+            }
+        )
 
     # Recurring vs discretionary
     rec_result = await db.execute(
-        select(func.coalesce(func.sum(RecurringExpense.amount), 0))
-        .where(and_(RecurringExpense.user_id == user_id, RecurringExpense.active == True))
+        select(func.coalesce(func.sum(RecurringExpense.amount), 0)).where(
+            and_(RecurringExpense.user_id == user_id, RecurringExpense.active == True)
+        )
     )
     recurring_total = float(rec_result.scalar())
 
@@ -212,13 +245,15 @@ async def monthly_stats(db: AsyncSession, user_id: str, year: int | None = None,
             func.count(Transaction.id).label("count"),
         )
         .join(Account, Transaction.account_id == Account.id)
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.date >= month_start,
-            Transaction.date <= month_end,
-            Transaction.amount < 0,
-            exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.date >= month_start,
+                Transaction.date <= month_end,
+                Transaction.amount < 0,
+                exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
+            )
+        )
         .group_by(Account.name, Account.type)
     )
     account_breakdown = [
@@ -263,8 +298,12 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
 
         result = await db.execute(
             select(
-                func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label("income"),
-                func.coalesce(func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0).label("expenses"),
+                func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label(
+                    "income"
+                ),
+                func.coalesce(
+                    func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0
+                ).label("expenses"),
                 func.count(Transaction.id).label("txn_count"),
             ).where(and_(*conditions))
         )
@@ -303,15 +342,26 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
     monthly_result = await db.execute(
         select(
             extract("month", Transaction.date).label("month"),
-            func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label("income"),
-            func.coalesce(func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0).label("expenses"),
+            func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label(
+                "income"
+            ),
+            func.coalesce(
+                func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0
+            ).label("expenses"),
         )
-        .where(and_(Transaction.user_id == user_id, Transaction.date >= year_start, Transaction.date <= year_end))
+        .where(
+            and_(Transaction.user_id == user_id, Transaction.date >= year_start, Transaction.date <= year_end)
+        )
         .group_by("month")
         .order_by("month")
     )
     monthly = [
-        {"month": int(r.month), "income": float(r.income), "expenses": float(r.expenses), "net": float(r.income) - float(r.expenses)}
+        {
+            "month": int(r.month),
+            "income": float(r.income),
+            "expenses": float(r.expenses),
+            "net": float(r.income) - float(r.expenses),
+        }
         for r in monthly_result.all()
     ]
 
@@ -325,17 +375,25 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             func.count(Transaction.id).label("count"),
         )
         .outerjoin(Category, Transaction.category_id == Category.id)
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.date >= year_start,
-            Transaction.date <= year_end,
-            Transaction.amount < 0,
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.date >= year_start,
+                Transaction.date <= year_end,
+                Transaction.amount < 0,
+            )
+        )
         .group_by(Category.id, Category.name, Category.color)
         .order_by(func.sum(func.abs(Transaction.amount)).desc())
     )
     categories = [
-        {"id": r.id, "name": r.name or "Uncategorized", "color": r.color, "total": float(r.total), "count": int(r.count)}
+        {
+            "id": r.id,
+            "name": r.name or "Uncategorized",
+            "color": r.color,
+            "total": float(r.total),
+            "count": int(r.count),
+        }
         for r in cat_result.all()
     ]
 
@@ -350,13 +408,15 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
                 func.coalesce(func.sum(func.abs(Transaction.amount)), 0).label("total"),
             )
             .outerjoin(Category, Transaction.category_id == Category.id)
-            .where(and_(
-                Transaction.user_id == user_id,
-                Transaction.date >= year_start,
-                Transaction.date <= year_end,
-                Transaction.amount < 0,
-                Category.name.in_(top_cat_names),
-            ))
+            .where(
+                and_(
+                    Transaction.user_id == user_id,
+                    Transaction.date >= year_start,
+                    Transaction.date <= year_end,
+                    Transaction.amount < 0,
+                    Category.name.in_(top_cat_names),
+                )
+            )
             .group_by("month", Category.name)
             .order_by("month")
         )
@@ -381,12 +441,14 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             func.coalesce(func.sum(func.abs(Transaction.amount)), 0).label("total"),
             func.count(Transaction.id).label("count"),
         )
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.date >= year_start,
-            Transaction.date <= year_end,
-            Transaction.amount < 0,
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.date >= year_start,
+                Transaction.date <= year_end,
+                Transaction.amount < 0,
+            )
+        )
         .group_by(Transaction.merchant)
         .order_by(func.sum(func.abs(Transaction.amount)).desc())
         .limit(10)

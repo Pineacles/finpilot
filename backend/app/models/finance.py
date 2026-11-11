@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, date, timezone
+from datetime import UTC, date, datetime
 
-from sqlalchemy import String, DateTime, Date, Float, Boolean, ForeignKey
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -34,7 +34,7 @@ class Transaction(Base):
     category_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("categories.id"), nullable=True)
     viseca_transaction_id: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class Budget(Base):
@@ -60,7 +60,7 @@ class SavingsGoal(Base):
     current_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="CHF")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
 class Milestone(Base):

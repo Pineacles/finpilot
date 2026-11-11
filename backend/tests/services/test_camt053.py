@@ -6,6 +6,7 @@ shapes the parser special-cases: card payment (CCRD/POSD), TWINT (no
 Fmly code match -> else branch), e-banking/standing order (ICDT), and
 salary (RCDT/SALA).
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -125,8 +126,19 @@ def test_parse_camt053_returns_four_entries_in_order():
     txns = parse_camt053(_camt053_doc())
     assert len(txns) == 4
     for t in txns:
-        assert set(["date", "description", "merchant", "amount", "currency",
-                     "reference", "counterparty", "payment_type", "payment_subtype"]).issubset(t.keys())
+        assert set(
+            [
+                "date",
+                "description",
+                "merchant",
+                "amount",
+                "currency",
+                "reference",
+                "counterparty",
+                "payment_type",
+                "payment_subtype",
+            ]
+        ).issubset(t.keys())
         assert t["currency"] == "CHF"
 
 

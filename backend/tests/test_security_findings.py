@@ -1,5 +1,6 @@
 """Gmail sender authentication, log hygiene, API key hashing, uploads,
 XML hardening, ticker validation and extended settings encryption."""
+
 import email
 import io
 import logging
@@ -29,14 +30,21 @@ def _msg(from_hdr: str, auth_results: list[str]):
 
 # ---- Gmail DKIM -----------------------------------------------------------
 
+
 def test_dkim_pass_for_sender_domain():
-    m = _msg("Valiant <noreply@valiant.ch>",
-             ["mx.google.com; dkim=pass header.i=@valiant.ch header.s=sel header.b=abc; spf=pass smtp.mailfrom=valiant.ch"])
+    m = _msg(
+        "Valiant <noreply@valiant.ch>",
+        [
+            "mx.google.com; dkim=pass header.i=@valiant.ch header.s=sel header.b=abc; spf=pass smtp.mailfrom=valiant.ch"
+        ],
+    )
     assert has_passing_dkim(m)
 
 
 def test_dkim_fail_or_missing_rejected():
-    assert not has_passing_dkim(_msg("a@valiant.ch", ["mx.google.com; dkim=fail header.i=@valiant.ch; spf=pass"]))
+    assert not has_passing_dkim(
+        _msg("a@valiant.ch", ["mx.google.com; dkim=fail header.i=@valiant.ch; spf=pass"])
+    )
     assert not has_passing_dkim(_msg("a@valiant.ch", ["mx.google.com; spf=pass smtp.mailfrom=valiant.ch"]))
     assert not has_passing_dkim(_msg("a@valiant.ch", []))
 
@@ -52,10 +60,13 @@ def test_dkim_untrusted_authserv_rejected():
 
 
 def test_forged_header_below_gmail_header_is_ignored():
-    m = _msg("noreply@valiant.ch", [
-        "mx.google.com; dkim=fail header.i=@valiant.ch",
-        "mx.google.com; dkim=pass header.i=@valiant.ch",
-    ])
+    m = _msg(
+        "noreply@valiant.ch",
+        [
+            "mx.google.com; dkim=fail header.i=@valiant.ch",
+            "mx.google.com; dkim=pass header.i=@valiant.ch",
+        ],
+    )
     assert not has_passing_dkim(m)
 
 
@@ -67,6 +78,7 @@ def test_sender_must_match_configured_filter():
 
 
 # ---- IMAP filter injection --------------------------------------------------
+
 
 @pytest.mark.parametrize("bad", ['a@b.ch" OR ALL', "a@b.ch\r\nA1 DELETE INBOX", "a\\b", "a\x00b", ""])
 def test_sender_filter_rejects_dangerous_values(bad):
@@ -81,16 +93,24 @@ async def test_poll_logs_no_amounts_and_skips_unverified(db, user_id, monkeypatc
     from app.services import gmail_poller
 
     raw = (
-        "From: noreply@valiant.ch\nAuthentication-Results: mx.google.com; spf=pass\n"
-        "Date: Mon, 02 Nov 2026 10:00:00 +0000\n\n"
-        "Belastung von CHF 30.02 auf dem Konto main. Neuer Saldo CHF 6'170.84."
-    ).encode()
+        b"From: noreply@valiant.ch\nAuthentication-Results: mx.google.com; spf=pass\n"
+        b"Date: Mon, 02 Nov 2026 10:00:00 +0000\n\n"
+        b"Belastung von CHF 30.02 auf dem Konto main. Neuer Saldo CHF 6'170.84."
+    )
 
     class FakeIMAP:
-        def __init__(self, *a, **k): pass
-        def login(self, *a): pass
-        def select(self, *a): pass
-        def logout(self): pass
+        def __init__(self, *a, **k):
+            pass
+
+        def login(self, *a):
+            pass
+
+        def select(self, *a):
+            pass
+
+        def logout(self):
+            pass
+
         def uid(self, cmd, _charset, *args):
             if cmd == "search":
                 return "OK", [b"5"]
@@ -99,7 +119,7 @@ async def test_poll_logs_no_amounts_and_skips_unverified(db, user_id, monkeypatc
     monkeypatch.setattr(gmail_poller.imaplib, "IMAP4_SSL", FakeIMAP)
     await settings_svc.set_setting(db, user_id, "gmail_address", "me@example.com")
     await settings_svc.set_setting(db, user_id, "gmail_app_password", "pw")
-    from app.models.account import Account
+
     await db.commit()
     caplog.set_level(logging.DEBUG, logger="app")
     result = await gmail_poller.poll_gmail(db, user_id)
@@ -113,17 +133,25 @@ async def test_poll_verified_mail_creates_txn_without_logging_amounts(db, user_i
     from app.services import gmail_poller
 
     raw = (
-        "From: noreply@valiant.ch\n"
-        "Authentication-Results: mx.google.com; dkim=pass header.i=@valiant.ch header.s=s\n"
-        "Date: Mon, 02 Nov 2026 10:00:00 +0000\n\n"
-        "Belastung von CHF 30.02 auf dem Konto main. Neuer Saldo CHF 6'170.84."
-    ).encode()
+        b"From: noreply@valiant.ch\n"
+        b"Authentication-Results: mx.google.com; dkim=pass header.i=@valiant.ch header.s=s\n"
+        b"Date: Mon, 02 Nov 2026 10:00:00 +0000\n\n"
+        b"Belastung von CHF 30.02 auf dem Konto main. Neuer Saldo CHF 6'170.84."
+    )
 
     class FakeIMAP:
-        def __init__(self, *a, **k): pass
-        def login(self, *a): pass
-        def select(self, *a): pass
-        def logout(self): pass
+        def __init__(self, *a, **k):
+            pass
+
+        def login(self, *a):
+            pass
+
+        def select(self, *a):
+            pass
+
+        def logout(self):
+            pass
+
         def uid(self, cmd, _charset, *args):
             if cmd == "search":
                 return "OK", [b"5"]
@@ -142,6 +170,7 @@ async def test_poll_verified_mail_creates_txn_without_logging_amounts(db, user_i
 
 
 # ---- API key hashing ---------------------------------------------------------
+
 
 def test_api_key_hash_is_stable_and_not_plaintext():
     k = generate_api_key()
@@ -175,7 +204,10 @@ async def test_regenerate_returns_key_once_and_stores_hash(db, user_id):
 
 
 def test_migration_hashes_legacy_keys_in_place(monkeypatch):
-    import importlib.util, pathlib, sqlalchemy as sa
+    import importlib.util
+    import pathlib
+
+    import sqlalchemy as sa
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
 
@@ -201,9 +233,15 @@ def test_migration_hashes_legacy_keys_in_place(monkeypatch):
 
 # ---- Settings encryption ------------------------------------------------------
 
-@pytest.mark.parametrize("key", [
-    "ai_api_key", "ai_auth_header", "agent_auth_header",
-])
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "ai_api_key",
+        "ai_auth_header",
+        "agent_auth_header",
+    ],
+)
 async def test_more_settings_encrypted(db, user_id, monkeypatch, key):
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
     await settings_svc.set_setting(db, user_id, key, "secret-value")
@@ -238,6 +276,7 @@ def test_startup_warns_without_encryption_key(monkeypatch, caplog):
 
 # ---- Uploads and XML -----------------------------------------------------------
 
+
 async def test_upload_over_limit_is_413():
     f = UploadFile(file=io.BytesIO(b"x" * 2048), filename="a.csv")
     with pytest.raises(HTTPException) as e:
@@ -256,12 +295,15 @@ def test_camt053_rejects_entity_bomb():
 
 
 def test_camt053_rejects_external_entity():
-    xxe = '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]><Document>&x;</Document>'
+    xxe = (
+        '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]><Document>&x;</Document>'
+    )
     with pytest.raises(ValueError):
         parse_camt053(xxe)
 
 
 # ---- Tickers --------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("t", ["AAPL", "BRK-B", "NESN.SW", "^GSPC", "CHFEUR=X", "BTC-USD"])
 def test_valid_tickers(t):
@@ -275,6 +317,7 @@ def test_invalid_tickers(t):
 
 async def test_invalid_ticker_makes_no_request(monkeypatch):
     import httpx
+
     from app.services import prices
 
     def boom(*a, **k):

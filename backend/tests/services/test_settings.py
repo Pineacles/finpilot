@@ -4,9 +4,10 @@
 Follows the conventions in test_categorize.py / test_csv_import.py: real ORM
 rows via the db fixture, no network calls.
 """
+
 from __future__ import annotations
 
-from app.services.settings import get_setting, get_all_settings, set_setting
+from app.services.settings import get_all_settings, get_setting, set_setting
 
 
 async def test_ai_api_key_reads_value_stored_under_legacy_anthropic_api_key(db, user_id):

@@ -7,6 +7,7 @@ Handles Valiant Bank's camt.053.001.04 format where:
 - Salary (RCDT/SALA): Dbtr has the employer name
 - Standing orders (ICDT/STDO): Cdtr has the real creditor
 """
+
 import re
 import xml.etree.ElementTree as ET
 from datetime import date
@@ -136,9 +137,18 @@ def parse_camt053(content: str, owner_name: str = "") -> list[dict]:
 
         if tx_details:
             for txd in tx_details:
-                txn = _parse_tx_detail(txd, ns, txn_date, currency, cdt_dbt,
-                                        acct_svcr_ref, owner_lower,
-                                        fmly_cd, subfmly_cd, addtl_ntry_inf)
+                txn = _parse_tx_detail(
+                    txd,
+                    ns,
+                    txn_date,
+                    currency,
+                    cdt_dbt,
+                    acct_svcr_ref,
+                    owner_lower,
+                    fmly_cd,
+                    subfmly_cd,
+                    addtl_ntry_inf,
+                )
 
                 # Individual amount if present
                 ind_amt = _f(txd, "Amt", ns)
@@ -155,24 +165,35 @@ def parse_camt053(content: str, owner_name: str = "") -> list[dict]:
                 transactions.append(txn)
         else:
             # No detail: use entry-level info
-            transactions.append({
-                "date": txn_date,
-                "description": addtl_ntry_inf or f"Transaction {abs(amount)} {currency}",
-                "merchant": addtl_ntry_inf or "Unknown",
-                "amount": amount,
-                "currency": currency,
-                "reference": acct_svcr_ref,
-                "counterparty": "",
-                "payment_type": fmly_cd,
-                "payment_subtype": subfmly_cd,
-            })
+            transactions.append(
+                {
+                    "date": txn_date,
+                    "description": addtl_ntry_inf or f"Transaction {abs(amount)} {currency}",
+                    "merchant": addtl_ntry_inf or "Unknown",
+                    "amount": amount,
+                    "currency": currency,
+                    "reference": acct_svcr_ref,
+                    "counterparty": "",
+                    "payment_type": fmly_cd,
+                    "payment_subtype": subfmly_cd,
+                }
+            )
 
     return transactions
 
 
-def _parse_tx_detail(txd: ET.Element, ns: str, txn_date: date, currency: str,
-                     cdt_dbt: str, entry_ref: str, owner_lower: str,
-                     fmly_cd: str, subfmly_cd: str, addtl_ntry_inf: str) -> dict:
+def _parse_tx_detail(
+    txd: ET.Element,
+    ns: str,
+    txn_date: date,
+    currency: str,
+    cdt_dbt: str,
+    entry_ref: str,
+    owner_lower: str,
+    fmly_cd: str,
+    subfmly_cd: str,
+    addtl_ntry_inf: str,
+) -> dict:
     """Parse a single TxDtls element with smart merchant extraction."""
 
     # Get all text fields
@@ -232,9 +253,8 @@ def _parse_tx_detail(txd: ET.Element, ns: str, txn_date: date, currency: str,
         description = addtl_tx_inf or remittance or addtl_ntry_inf
 
         # TWINT: Cdtr is "TWINT" but real merchant is in AddtlTxInf
-        is_twint = (
-            cdtr_name and "twint" in cdtr_name.lower()
-            or (description and "twint" in description.lower())
+        is_twint = (cdtr_name and "twint" in cdtr_name.lower()) or (
+            description and "twint" in description.lower()
         )
         if is_twint and description:
             merchant = _extract_merchant_from_text(description)

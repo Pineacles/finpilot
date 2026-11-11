@@ -6,13 +6,14 @@ Follows test_settlement.py / test_mapped_import.py conventions: real ORM
 rows via Account/Transaction/Category, seed_merchants(db, user_id) for
 the category tree + merchant DB, and no network calls anywhere.
 """
+
 from __future__ import annotations
 
 from datetime import date
 
 import httpx
 import pytest
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 
 # Captured before any test monkeypatches categorize.httpx.AsyncClient (which
 # is the same module-level attribute this test file's `httpx` import sees):
@@ -31,6 +32,7 @@ def _no_dns_in_url_guard(monkeypatch):
     """The SSRF guard resolves hostnames; these tests use fake hosts and a
     mocked transport, so skip the DNS lookup (guard itself is tested in
     test_security_hardening.py)."""
+
     async def _ok(url, *, field):
         return None
 
@@ -48,7 +50,10 @@ async def test_direct_keyword_match_resolves_rent(db, user_id):
     await seed_merchants(db, user_id)
 
     cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db, user_id, "Miete Wohnung Oktober", -1800.0,
+        db,
+        user_id,
+        "Miete Wohnung Oktober",
+        -1800.0,
     )
 
     rent = await _category(db, user_id, "Rent")
@@ -63,7 +68,10 @@ async def test_merchant_db_fuzzy_match_resolves_migros(db, user_id):
     # Misspelled merchant name (typo: "Migeos"), must not match any
     # DIRECT_CATEGORY_MAP keyword, only the fuzzy merchant-DB pass.
     cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db, user_id, "Migeos Zuerich Hauptbahnhof", -15.30,
+        db,
+        user_id,
+        "Migeos Zuerich Hauptbahnhof",
+        -15.30,
     )
 
     supermarket = await _category(db, user_id, "Supermarket")
@@ -79,7 +87,10 @@ async def test_positive_amount_defaults_to_income(db, user_id):
     await seed_merchants(db, user_id)
 
     cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db, user_id, "Quarterly Freelance Invoice Payment", 500.0,
+        db,
+        user_id,
+        "Quarterly Freelance Invoice Payment",
+        500.0,
     )
 
     income = await _category(db, user_id, "Income")
@@ -92,7 +103,10 @@ async def test_positive_amount_with_gehalt_resolves_salary(db, user_id):
     await seed_merchants(db, user_id)
 
     cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db, user_id, "Gehaltszahlung März 2026", 6500.0,
+        db,
+        user_id,
+        "Gehaltszahlung März 2026",
+        6500.0,
     )
 
     salary = await _category(db, user_id, "Salary")
@@ -107,7 +121,10 @@ async def test_positive_amount_to_person_name_resolves_transfer(db, user_id):
     await seed_merchants(db, user_id)
 
     cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db, user_id, "Zahlung - Anna Suter", 50.0,
+        db,
+        user_id,
+        "Zahlung - Anna Suter",
+        50.0,
     )
 
     transfer = await _category(db, user_id, "Transfer")
@@ -122,7 +139,10 @@ async def test_positive_einzahlung_resolves_transfer(db, user_id):
     await seed_merchants(db, user_id)
 
     cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db, user_id, "Einzahlung Postomat 4111", 200.0,
+        db,
+        user_id,
+        "Einzahlung Postomat 4111",
+        200.0,
     )
 
     transfer = await _category(db, user_id, "Transfer")
@@ -138,8 +158,12 @@ async def test_history_fallback_reuses_prior_categorization(db, user_id):
 
     side_income = await _category(db, user_id, "Side Income")
     prior = Transaction(
-        user_id=user_id, account_id=bank.id, date=date(2026, 2, 1),
-        merchant="Acme Freelance Client", amount=750.0, currency="CHF",
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 2, 1),
+        merchant="Acme Freelance Client",
+        amount=750.0,
+        currency="CHF",
         category_id=side_income.id,
     )
     db.add(prior)
@@ -149,7 +173,10 @@ async def test_history_fallback_reuses_prior_categorization(db, user_id):
     # Negative amount and a description that doesn't hit the keyword map or
     # merchant DB: only the exact merchant-name history match should fire.
     cat_id, merchant_name, method, confidence = await categorize_transaction(
-        db, user_id, "Payment Acme Freelance Client Invoice 2026-04", -200.0,
+        db,
+        user_id,
+        "Payment Acme Freelance Client Invoice 2026-04",
+        -200.0,
         counterparty="Acme Freelance Client",
     )
 
@@ -173,7 +200,8 @@ async def test_batch_categorize_with_ai_short_circuits_without_backend(db, user_
     monkeypatch.setattr(categorize, "_call_ai", _must_not_be_called)
 
     results, errors = await batch_categorize_with_ai(
-        db, user_id,
+        db,
+        user_id,
         [{"id": "x", "merchant": "Some Unknown Shop", "description": "Some Unknown Shop", "amount": -10.0}],
     )
 
@@ -195,7 +223,8 @@ async def test_batch_categorize_with_ai_short_circuits_when_disabled(db, user_id
     monkeypatch.setattr(categorize, "_call_ai", _must_not_be_called)
 
     results, errors = await batch_categorize_with_ai(
-        db, user_id,
+        db,
+        user_id,
         [{"id": "x", "merchant": "Some Unknown Shop", "description": "Some Unknown Shop", "amount": -10.0}],
     )
 
@@ -204,6 +233,7 @@ async def test_batch_categorize_with_ai_short_circuits_when_disabled(db, user_id
 
 
 # ── load_ai_config: provider inference and usability ────────────────────
+
 
 async def test_load_ai_config_infers_anthropic_when_api_key_set(db, user_id, monkeypatch):
     async def _fake_setting(db_arg, user_id_arg, key):
@@ -240,6 +270,7 @@ async def test_load_ai_config_openai_disabled_without_base_url(db, user_id, monk
 
 # ── _call_ai: provider dispatch ──────────────────────────────────────────
 
+
 class _FakeAsyncClient:
     """Minimal async-context-manager stand-in for httpx.AsyncClient."""
 
@@ -271,17 +302,21 @@ class _FakeResponse:
 
 async def test_call_ai_openai_provider_parses_chat_completions_response(monkeypatch):
     captured: list = []
-    response_json = {
-        "choices": [{"message": {"content": '[{"m":"Migros","c":"Supermarket","s":0.9}]'}}]
-    }
+    response_json = {"choices": [{"message": {"content": '[{"m":"Migros","c":"Supermarket","s":0.9}]'}}]}
     monkeypatch.setattr(
-        categorize.httpx, "AsyncClient",
+        categorize.httpx,
+        "AsyncClient",
         lambda *a, **k: _FakeAsyncClient(captured, response_json),
     )
 
     config = categorize.AiConfig(
-        enabled=True, provider="openai", api_key="sk-openai", model="gpt-4o-mini",
-        endpoint="", auth_header="", base_url="http://localhost:11434/v1",
+        enabled=True,
+        provider="openai",
+        api_key="sk-openai",
+        model="gpt-4o-mini",
+        endpoint="",
+        auth_header="",
+        base_url="http://localhost:11434/v1",
     )
     results, error = await categorize._call_ai(config, "prompt text", [{"id": "x"}])
 
@@ -296,13 +331,18 @@ async def test_call_ai_custom_provider_sends_configured_model(monkeypatch):
     captured: list = []
     response_json = [{"m": "Migros", "c": "Supermarket", "s": 0.8}]
     monkeypatch.setattr(
-        categorize.httpx, "AsyncClient",
+        categorize.httpx,
+        "AsyncClient",
         lambda *a, **k: _FakeAsyncClient(captured, response_json),
     )
 
     config = categorize.AiConfig(
-        enabled=True, provider="custom", api_key="", model="claude-opus-4",
-        endpoint="https://agent.example.com/categorize", auth_header="Bearer secret",
+        enabled=True,
+        provider="custom",
+        api_key="",
+        model="claude-opus-4",
+        endpoint="https://agent.example.com/categorize",
+        auth_header="Bearer secret",
         base_url="",
     )
     results, error = await categorize._call_ai(config, "prompt text", [{"id": "x"}])
@@ -338,8 +378,13 @@ async def test_call_ai_anthropic_provider_uses_async_client(monkeypatch):
     monkeypatch.setattr(categorize.anthropic, "AsyncAnthropic", _FakeAsyncAnthropic)
 
     config = categorize.AiConfig(
-        enabled=True, provider="anthropic", api_key="sk-ant-test",
-        model="claude-haiku-4-5-20251001", endpoint="", auth_header="", base_url="",
+        enabled=True,
+        provider="anthropic",
+        api_key="sk-ant-test",
+        model="claude-haiku-4-5-20251001",
+        endpoint="",
+        auth_header="",
+        base_url="",
     )
     results, error = await categorize._call_ai(config, "prompt text", [{"id": "x"}])
 
@@ -349,6 +394,7 @@ async def test_call_ai_anthropic_provider_uses_async_client(monkeypatch):
 
 
 # ── Confidence 0.0 must not be coerced to the 0.5 fallback ──────────────
+
 
 def test_parse_ai_results_keeps_legitimate_zero_confidence():
     chunk = [{"id": "x", "merchant": "Unknown Shop"}]
@@ -360,6 +406,7 @@ def test_parse_ai_results_keeps_legitimate_zero_confidence():
 
 
 # ── Per-request custom rules are injected into the prompt ────────────────
+
 
 def test_build_prompt_includes_custom_rules_with_priority():
     chunk = [{"id": "x", "merchant": "Migros", "amount": -20.0}]
@@ -385,6 +432,7 @@ def test_build_prompt_instructs_subcategory_over_parent_unambiguously():
 
 # ── _build_prompt: merchant context from web search ──────────────────────
 
+
 def test_build_prompt_includes_merchant_context_when_provided():
     chunk = [{"id": "x", "merchant": "Some Cafe", "amount": -12.0}]
     context = {"Some Cafe": "Some Cafe official: a cozy coffee shop in Zurich"}
@@ -406,27 +454,30 @@ def test_build_prompt_omits_merchant_context_section_when_empty():
 
 # ── _search_merchant_context: SearXNG enrichment, best-effort only ───────
 
+
 def _client_with_transport(transport: httpx.MockTransport):
     def _factory(*args, **kwargs):
         kwargs["transport"] = transport
         return _RealAsyncClient(*args, **kwargs)
+
     return _factory
 
 
 async def test_search_merchant_context_happy_path(monkeypatch):
     def handler(request):
         merchant = request.url.params.get("q")
-        return httpx.Response(200, json={
-            "results": [
-                {"title": f"{merchant} Official Site", "content": "Coffee shop chain in Zurich"},
-                {"title": f"{merchant} Reviews", "content": "Great coffee, friendly staff"},
-                {"title": "Unrelated third result", "content": "Should be ignored"},
-            ]
-        })
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"title": f"{merchant} Official Site", "content": "Coffee shop chain in Zurich"},
+                    {"title": f"{merchant} Reviews", "content": "Great coffee, friendly staff"},
+                    {"title": "Unrelated third result", "content": "Should be ignored"},
+                ]
+            },
+        )
 
-    monkeypatch.setattr(
-        categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await categorize._search_merchant_context(
         "http://searxng.local:8080", ["Starbucks", "Starbucks"]
@@ -442,9 +493,7 @@ async def test_search_merchant_context_failure_yields_no_entry(monkeypatch):
     def handler(request):
         return httpx.Response(500)
 
-    monkeypatch.setattr(
-        categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await categorize._search_merchant_context("http://searxng.local:8080", ["Unknown Merchant"])
 
@@ -455,9 +504,7 @@ async def test_search_merchant_context_empty_results_yields_no_entry(monkeypatch
     def handler(request):
         return httpx.Response(200, json={"results": []})
 
-    monkeypatch.setattr(
-        categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await categorize._search_merchant_context("http://searxng.local:8080", ["Nobody Knows This"])
 
@@ -468,9 +515,7 @@ async def test_search_merchant_context_no_merchants_returns_empty_without_reques
     def handler(request):
         raise AssertionError("should not be called")
 
-    monkeypatch.setattr(
-        categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await categorize._search_merchant_context("http://searxng.local:8080", [])
 

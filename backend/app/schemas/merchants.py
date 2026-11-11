@@ -1,5 +1,7 @@
 """Response/request schemas for merchant auto-categorization rules."""
+
 from datetime import datetime
+
 from pydantic import BaseModel
 
 

@@ -1,43 +1,58 @@
 """Agent sub-router: API key auth for AI assistant integration."""
+
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select, and_, func, case
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_user_by_api_key
 from app.core.database import get_db
 from app.models.account import Account
-from app.models.finance import Transaction, Budget, Category, RecurringExpense
+from app.models.finance import Budget, Category, RecurringExpense, Transaction
 from app.models.stock import StockPosition
 from app.models.user import User
 from app.schemas.dashboard import (
-    AccountOut, SetBalanceRequest, SetBalanceResponse,
-    CreditCardAccountResponse, SettlementPatternsRequest,
+    AccountOut,
+    CreditCardAccountResponse,
+    SetBalanceRequest,
+    SetBalanceResponse,
+    SettlementPatternsRequest,
 )
 from app.schemas.finance import (
-    TransactionCreate, TransactionResponse, TransactionUpdate,
-    BudgetCreate, BudgetResponse,
-    RecurringExpenseCreate, RecurringExpenseResponse, RecurringExpenseUpdate,
+    BudgetCreate,
+    BudgetResponse,
+    RecurringExpenseCreate,
+    RecurringExpenseResponse,
+    RecurringExpenseUpdate,
     RecurringSuggestionResponse,
+    TransactionCreate,
+    TransactionResponse,
+    TransactionUpdate,
 )
 from app.schemas.merchants import MerchantCreate, MerchantResponse, MerchantUpdate
 from app.schemas.stats import MonthlyStatsResponse, YearlyStatsResponse
 from app.services import (
-    account_service, budget_service, merchant_service,
-    transaction_service, stats_service, recurring_detection, recurring_service,
+    account_service,
+    budget_service,
+    merchant_service,
+    recurring_detection,
+    recurring_service,
+    stats_service,
+    transaction_service,
 )
-from app.services.stats_service import exclude_transfer_category, get_transfer_category_ids
 from app.services.account_service import AccountNotFoundError
 from app.services.budget_service import BudgetNotFoundError
 from app.services.merchant_service import MerchantNotFoundError
-from app.services.transaction_service import TransactionNotFoundError
 from app.services.recurring_service import RecurringNotFoundError
+from app.services.stats_service import exclude_transfer_category, get_transfer_category_ids
+from app.services.transaction_service import TransactionNotFoundError
 
 router = APIRouter(tags=["agent"])
 
 # ── Financial Summaries ──────────────────────────────────────────
+
 
 @router.get("/summary/financial")
 async def financial_summary(
@@ -61,8 +76,12 @@ async def financial_summary(
 
     result = await db.execute(
         select(
-            func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label("income"),
-            func.coalesce(func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0).label("expenses"),
+            func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label(
+                "income"
+            ),
+            func.coalesce(
+                func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0
+            ).label("expenses"),
             func.count(Transaction.id).label("txn_count"),
         ).where(and_(*conditions))
     )
@@ -73,10 +92,14 @@ async def financial_summary(
     cat_result = await db.execute(
         select(Category.name, func.coalesce(func.sum(func.abs(Transaction.amount)), 0).label("total"))
         .outerjoin(Category, Transaction.category_id == Category.id)
-        .where(and_(
-            Transaction.user_id == user.id, Transaction.date >= month_start, Transaction.amount < 0,
-            exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user.id,
+                Transaction.date >= month_start,
+                Transaction.amount < 0,
+                exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
+            )
+        )
         .group_by(Category.name)
         .order_by(func.sum(func.abs(Transaction.amount)).desc())
         .limit(10)
@@ -89,7 +112,8 @@ async def financial_summary(
     budgets = []
     for b in result.scalars().all():
         spent_conditions = [
-            Transaction.user_id == user.id, Transaction.date >= month_start,
+            Transaction.user_id == user.id,
+            Transaction.date >= month_start,
             Transaction.amount < 0,
         ]
         if b.category_id:
@@ -100,25 +124,41 @@ async def financial_summary(
             select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(and_(*spent_conditions))
         )
         spent = float(spent_result.scalar())
-        budgets.append({"name": b.name, "limit": b.amount, "spent": spent, "pct": (spent / b.amount * 100) if b.amount else 0})
+        budgets.append(
+            {
+                "name": b.name,
+                "limit": b.amount,
+                "spent": spent,
+                "pct": (spent / b.amount * 100) if b.amount else 0,
+            }
+        )
 
     # Upcoming bills
     result = await db.execute(
-        select(RecurringExpense).where(and_(
-            RecurringExpense.user_id == user.id, RecurringExpense.active == True,
-            RecurringExpense.next_due_date <= today + timedelta(days=14),
-        ))
+        select(RecurringExpense).where(
+            and_(
+                RecurringExpense.user_id == user.id,
+                RecurringExpense.active == True,
+                RecurringExpense.next_due_date <= today + timedelta(days=14),
+            )
+        )
     )
-    upcoming = [{"name": r.name, "amount": r.amount, "due": r.next_due_date.isoformat()} for r in result.scalars().all()]
+    upcoming = [
+        {"name": r.name, "amount": r.amount, "due": r.next_due_date.isoformat()}
+        for r in result.scalars().all()
+    ]
 
     # Account balances
     acct_result = await db.execute(select(Account).where(Account.user_id == user.id))
     account_balances = []
     for acct in acct_result.scalars().all():
         bal_result = await db.execute(
-            select(func.coalesce(func.sum(Transaction.amount), 0)).where(and_(
-                Transaction.user_id == user.id, Transaction.account_id == acct.id,
-            ))
+            select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+                and_(
+                    Transaction.user_id == user.id,
+                    Transaction.account_id == acct.id,
+                )
+            )
         )
         balance = float(bal_result.scalar())
         account_balances.append({"name": acct.name, "type": acct.type, "balance": balance})
@@ -142,9 +182,7 @@ async def portfolio_summary(
     db: AsyncSession = Depends(get_db),
 ):
     """Portfolio overview with positions."""
-    result = await db.execute(
-        select(StockPosition).where(StockPosition.user_id == user.id)
-    )
+    result = await db.execute(select(StockPosition).where(StockPosition.user_id == user.id))
     positions = result.scalars().all()
 
     stock_positions = [p for p in positions if p.symbol != "CASH"]
@@ -178,6 +216,7 @@ async def portfolio_summary(
 
 # ── Stats ────────────────────────────────────────────────────────
 
+
 @router.get("/stats/monthly", response_model=MonthlyStatsResponse)
 async def agent_monthly_stats(
     year: int | None = None,
@@ -201,6 +240,7 @@ async def agent_yearly_stats(
 
 # ── Transactions ─────────────────────────────────────────────────
 
+
 @router.get("/transactions")
 async def agent_list_transactions(
     category: str | None = None,
@@ -213,17 +253,23 @@ async def agent_list_transactions(
 ):
     """List transactions with filtering."""
     txns = await transaction_service.list_transactions(
-        db, user.id,
+        db,
+        user.id,
         category_name=category,
         from_date=date.fromisoformat(from_date) if from_date else None,
         to_date=date.fromisoformat(to_date) if to_date else None,
-        search=search, limit=limit,
+        search=search,
+        limit=limit,
     )
     return [
         {
-            "id": t.id, "date": t.date.isoformat(), "merchant": t.merchant,
-            "amount": t.amount, "currency": t.currency,
-            "category": t.category_name, "notes": t.notes,
+            "id": t.id,
+            "date": t.date.isoformat(),
+            "merchant": t.merchant,
+            "amount": t.amount,
+            "currency": t.currency,
+            "category": t.category_name,
+            "notes": t.notes,
         }
         for t in txns
     ]
@@ -241,7 +287,11 @@ async def log_transaction(
     return {"status": "ok", "id": txn.id}
 
 
-@router.patch("/transactions/{transaction_id}", response_model=TransactionResponse, summary="Update a transaction (with optional bulk-apply)")
+@router.patch(
+    "/transactions/{transaction_id}",
+    response_model=TransactionResponse,
+    summary="Update a transaction (with optional bulk-apply)",
+)
 async def agent_update_transaction(
     transaction_id: str,
     body: TransactionUpdate,
@@ -386,7 +436,11 @@ async def agent_categorize(
     final_merchant_name = new_merchant or matched_merchant or merchant
     if final_merchant_name and final_merchant_name != "Pending":
         await transaction_service.upsert_merchant_rule(
-            db, user.id, final_merchant_name, matched_merchant or merchant, cat.id,
+            db,
+            user.id,
+            final_merchant_name,
+            matched_merchant or merchant,
+            cat.id,
         )
 
     await db.commit()
@@ -434,15 +488,15 @@ async def agent_list_categories(
     db: AsyncSession = Depends(get_db),
 ):
     """List all categories with hierarchy."""
-    result = await db.execute(
-        select(Category).where(Category.user_id == user.id).order_by(Category.name)
-    )
+    result = await db.execute(select(Category).where(Category.user_id == user.id).order_by(Category.name))
     cats = result.scalars().all()
     parent_map = {c.id: c.name for c in cats}
 
     return [
         {
-            "id": c.id, "name": c.name, "type": c.type,
+            "id": c.id,
+            "name": c.name,
+            "type": c.type,
             "parent": parent_map.get(c.parent_id) if c.parent_id else None,
         }
         for c in cats
@@ -454,6 +508,7 @@ async def agent_list_categories(
 # recurring_service/recurring_detection modules. /recurring/detected must
 # stay registered before /recurring/{recurring_id}.
 
+
 @router.get("/recurring/detected", response_model=list[RecurringSuggestionResponse])
 async def agent_detected_recurring(
     user: User = Depends(get_user_by_api_key),
@@ -464,7 +519,9 @@ async def agent_detected_recurring(
     return [RecurringSuggestionResponse(**vars(s)) for s in suggestions]
 
 
-@router.get("/recurring", response_model=list[RecurringExpenseResponse], summary="List tracked recurring expenses")
+@router.get(
+    "/recurring", response_model=list[RecurringExpenseResponse], summary="List tracked recurring expenses"
+)
 async def agent_list_recurring(
     user: User = Depends(get_user_by_api_key),
     db: AsyncSession = Depends(get_db),
@@ -484,7 +541,9 @@ async def agent_create_recurring(
     return await recurring_service.create_recurring(db, user.id, body)
 
 
-@router.patch("/recurring/{recurring_id}", response_model=RecurringExpenseResponse, summary="Update a recurring expense")
+@router.patch(
+    "/recurring/{recurring_id}", response_model=RecurringExpenseResponse, summary="Update a recurring expense"
+)
 async def agent_update_recurring(
     recurring_id: str,
     body: RecurringExpenseUpdate,
@@ -515,6 +574,7 @@ async def agent_delete_recurring(
 # ── Budgets ──────────────────────────────────────────────────────
 # Mirrors app.api.endpoints.finance's dashboard surface via the shared
 # budget_service module (spent/remaining/pct_used computed identically).
+
 
 @router.get("/budgets", response_model=list[BudgetResponse], summary="List budgets with spend status")
 async def agent_list_budgets(
@@ -554,6 +614,7 @@ async def agent_delete_budget(
 # /categorize's rename+recategorize workflow, which upserts these same
 # rows as a side effect). Shared via app.services.merchant_service.
 
+
 @router.get("/merchants", response_model=list[MerchantResponse], summary="List merchant categorization rules")
 async def agent_list_merchants(
     user: User = Depends(get_user_by_api_key),
@@ -574,7 +635,11 @@ async def agent_create_merchant(
     return await merchant_service.create_merchant(db, user.id, body)
 
 
-@router.patch("/merchants/{merchant_id}", response_model=MerchantResponse, summary="Update a merchant categorization rule")
+@router.patch(
+    "/merchants/{merchant_id}",
+    response_model=MerchantResponse,
+    summary="Update a merchant categorization rule",
+)
 async def agent_update_merchant(
     merchant_id: str,
     body: MerchantUpdate,
@@ -608,6 +673,7 @@ async def agent_delete_merchant(
 # Deliberately NOT here: creating/deleting accounts, connecting brokers
 # (see app.api.endpoints.docs for the excluded-from-agent rationale).
 
+
 @router.get("/accounts", response_model=list[AccountOut], summary="List accounts with computed balances")
 async def agent_list_accounts(
     user: User = Depends(get_user_by_api_key),
@@ -618,7 +684,11 @@ async def agent_list_accounts(
     return await account_service.list_accounts_with_balances(db, user.id)
 
 
-@router.get("/accounts/credit-cards", response_model=list[CreditCardAccountResponse], summary="List credit-card accounts and their settlement patterns")
+@router.get(
+    "/accounts/credit-cards",
+    response_model=list[CreditCardAccountResponse],
+    summary="List credit-card accounts and their settlement patterns",
+)
 async def agent_list_credit_card_accounts(
     user: User = Depends(get_user_by_api_key),
     db: AsyncSession = Depends(get_db),
@@ -629,7 +699,11 @@ async def agent_list_credit_card_accounts(
     return await account_service.get_credit_card_accounts(db, user.id)
 
 
-@router.post("/accounts/{account_id}/set-balance", response_model=SetBalanceResponse, summary="Correct an account's balance")
+@router.post(
+    "/accounts/{account_id}/set-balance",
+    response_model=SetBalanceResponse,
+    summary="Correct an account's balance",
+)
 async def agent_set_account_balance(
     account_id: str,
     body: SetBalanceRequest,
@@ -650,7 +724,11 @@ async def agent_set_account_balance(
     }
 
 
-@router.patch("/accounts/{account_id}/settlement-patterns", response_model=CreditCardAccountResponse, summary="Configure a card's settlement-match keywords")
+@router.patch(
+    "/accounts/{account_id}/settlement-patterns",
+    response_model=CreditCardAccountResponse,
+    summary="Configure a card's settlement-match keywords",
+)
 async def agent_update_settlement_patterns(
     account_id: str,
     body: SettlementPatternsRequest,
@@ -666,5 +744,3 @@ async def agent_update_settlement_patterns(
         raise HTTPException(status_code=404, detail="Account not found")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-

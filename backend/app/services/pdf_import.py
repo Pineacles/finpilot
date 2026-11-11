@@ -3,24 +3,32 @@
 Strategy: extract text line by line, then for lines with amounts, use word-level
 x-coordinates to classify amounts as Gutschrift (credit) or Lastschrift (debit).
 """
+
 import io
-import re
 import logging
+import re
 from datetime import datetime
-from collections import defaultdict
 
 import pdfplumber
 
 logger = logging.getLogger(__name__)
 
 _DATE_RE = re.compile(r"^(\d{2}\.\d{2}\.\d{2})\s+(.+)")
-_TXN_START = ("KAUF/", "LASTSCHRIFT", "PF PAY", "TWINT GELD", "GUTSCHRIFT",
-              "PREIS FÜR", "PREIS FUR", "VERGÜTUNG")
+_TXN_START = (
+    "KAUF/",
+    "LASTSCHRIFT",
+    "PF PAY",
+    "TWINT GELD",
+    "GUTSCHRIFT",
+    "PREIS FÜR",
+    "PREIS FUR",
+    "VERGÜTUNG",
+)
 
 # X thresholds for credit vs debit (from PDF layout)
 X_CREDIT_ZONE = 340  # Gutschrift column center
-X_DEBIT_ZONE = 420   # Lastschrift column center
-X_AMOUNT_MIN = 300   # anything past this is an amount column
+X_DEBIT_ZONE = 420  # Lastschrift column center
+X_AMOUNT_MIN = 300  # anything past this is an amount column
 
 
 def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
@@ -113,41 +121,49 @@ def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
 
             if starts_txn:
                 amount, sign = _extract_amount_with_sign(rest, page_idx, amount_signs)
-                transactions_raw.append({
-                    "date_str": date_str,
-                    "lines": [rest],
-                    "amount": amount,
-                    "sign": sign,
-                })
+                transactions_raw.append(
+                    {
+                        "date_str": date_str,
+                        "lines": [rest],
+                        "amount": amount,
+                        "sign": sign,
+                    }
+                )
             else:
                 # Date line with a transaction that doesn't match keywords
                 # (e.g., some direct descriptions)
                 amount, sign = _extract_amount_with_sign(rest, page_idx, amount_signs)
                 if amount is not None:
-                    transactions_raw.append({
-                        "date_str": date_str,
-                        "lines": [rest],
-                        "amount": amount,
-                        "sign": sign,
-                    })
+                    transactions_raw.append(
+                        {
+                            "date_str": date_str,
+                            "lines": [rest],
+                            "amount": amount,
+                            "sign": sign,
+                        }
+                    )
                 else:
                     # Might be a transaction with amount on a continuation line
-                    transactions_raw.append({
-                        "date_str": date_str,
-                        "lines": [rest],
-                        "amount": None,
-                        "sign": None,
-                    })
+                    transactions_raw.append(
+                        {
+                            "date_str": date_str,
+                            "lines": [rest],
+                            "amount": None,
+                            "sign": None,
+                        }
+                    )
 
         elif any(line.startswith(kw) for kw in _TXN_START):
             # New transaction WITHOUT a date prefix (same date as previous)
             amount, sign = _extract_amount_with_sign(line, page_idx, amount_signs)
-            transactions_raw.append({
-                "date_str": current_date,
-                "lines": [line],
-                "amount": amount,
-                "sign": sign,
-            })
+            transactions_raw.append(
+                {
+                    "date_str": current_date,
+                    "lines": [line],
+                    "amount": amount,
+                    "sign": sign,
+                }
+            )
         elif transactions_raw:
             # Continuation line for current transaction
             transactions_raw[-1]["lines"].append(line)
@@ -189,21 +205,24 @@ def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
 
         merchant = _extract_merchant(full_desc)
         import hashlib
+
         desc_hash = hashlib.md5(full_desc.encode()).hexdigest()[:12]
         ref = f"pf-pdf-{txn_date.isoformat()}-{amount}-{desc_hash}"
 
-        final.append({
-            "date": txn_date,
-            "description": full_desc,
-            "merchant": merchant,
-            "amount": amount,
-            "currency": "CHF",
-            "original_amount": None,
-            "original_currency": None,
-            "reference": ref,
-            "counterparty": merchant,
-            "payment_type": "",
-        })
+        final.append(
+            {
+                "date": txn_date,
+                "description": full_desc,
+                "merchant": merchant,
+                "amount": amount,
+                "currency": "CHF",
+                "original_amount": None,
+                "original_currency": None,
+                "reference": ref,
+                "counterparty": merchant,
+                "payment_type": "",
+            }
+        )
 
     logger.info(f"PostFinance PDF: {len(final)} txns parsed")
 
@@ -214,8 +233,9 @@ def parse_postfinance_pdf(raw_bytes: bytes) -> dict:
     }
 
 
-def _extract_amount_with_sign(text: str, page_idx: int,
-                               amount_signs: dict[int, dict[float, str]]) -> tuple[float | None, str | None]:
+def _extract_amount_with_sign(
+    text: str, page_idx: int, amount_signs: dict[int, dict[float, str]]
+) -> tuple[float | None, str | None]:
     """Extract the first amount from the line and determine credit/debit from x-position data."""
     # Find amounts in the text: patterns like 202.90, 1 147.36, 935.00
     amounts = re.findall(r"(?:^|\s)(\d[\d\s']*\.\d{2})(?:\s|$)", text)
@@ -293,6 +313,7 @@ def _extract_merchant(text: str) -> str:
 
 # ── PostFinance Credit Card (Kreditkartenrechnung) ───────────────
 
+
 def parse_postfinance_cc_pdf(raw_bytes: bytes) -> dict:
     """Parse a PostFinance credit card statement PDF."""
     pdf = pdfplumber.open(io.BytesIO(raw_bytes))
@@ -353,20 +374,23 @@ def parse_postfinance_cc_pdf(raw_bytes: bytes) -> dict:
             amount_chf = -amount_chf
 
             import hashlib
+
             desc_hash = hashlib.md5(detail.encode()).hexdigest()[:12]
             ref = f"pf-cc-{buchung}-{amount_chf}-{desc_hash}"
-            transactions.append({
-                "date": txn_date,
-                "description": detail,
-                "merchant": detail_clean,
-                "amount": amount_chf,
-                "currency": "CHF",
-                "original_amount": None,
-                "original_currency": None,
-                "reference": ref,
-                "counterparty": detail_clean,
-                "payment_type": "CCRD",
-            })
+            transactions.append(
+                {
+                    "date": txn_date,
+                    "description": detail,
+                    "merchant": detail_clean,
+                    "amount": amount_chf,
+                    "currency": "CHF",
+                    "original_amount": None,
+                    "original_currency": None,
+                    "reference": ref,
+                    "counterparty": detail_clean,
+                    "payment_type": "CCRD",
+                }
+            )
 
     logger.info(f"PostFinance CC PDF: {len(transactions)} txns, old={saldo_old}, new={saldo_new}")
     return {
@@ -378,6 +402,7 @@ def parse_postfinance_cc_pdf(raw_bytes: bytes) -> dict:
 
 
 # ── Auto-detect and dispatch ─────────────────────────────────────
+
 
 def parse_postfinance_pdf_auto(raw_bytes: bytes) -> dict:
     """Auto-detect PostFinance PDF type (bank statement vs credit card) and parse."""

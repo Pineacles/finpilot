@@ -7,12 +7,13 @@ create Account rows via the ORM, seed_merchants(db, user_id) first, then
 drive everything through the real app.services.csv_import.import_transactions
 pipeline with use_ai=False (fully offline).
 """
+
 from __future__ import annotations
 
 from datetime import date
 
 import pytest
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 
 from app.models.account import Account
 from app.models.finance import Transaction
@@ -39,6 +40,7 @@ VALIANT_CSV = (
 
 # ── Valiant CSV happy path ─────────────────────────────────────────────
 
+
 async def test_valiant_csv_happy_path(db, user_id):
     bank = await _bank(db, user_id)
 
@@ -48,20 +50,30 @@ async def test_valiant_csv_happy_path(db, user_id):
     assert result["imported"] == 2
     assert result["skipped"] == 0
 
-    row1 = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == bank.id, Transaction.date == date(2026, 3, 15),
-        ))
-    )).scalar_one()
+    row1 = (
+        await db.execute(
+            select(Transaction).where(
+                and_(
+                    Transaction.account_id == bank.id,
+                    Transaction.date == date(2026, 3, 15),
+                )
+            )
+        )
+    ).scalar_one()
     assert row1.amount == pytest.approx(-25.90)
     # Merchant-DB match: canonical merchant name, not the raw description.
     assert row1.merchant == "Migros"
 
-    row2 = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == bank.id, Transaction.date == date(2026, 3, 16),
-        ))
-    )).scalar_one()
+    row2 = (
+        await db.execute(
+            select(Transaction).where(
+                and_(
+                    Transaction.account_id == bank.id,
+                    Transaction.date == date(2026, 3, 16),
+                )
+            )
+        )
+    ).scalar_one()
     assert row2.amount == pytest.approx(3250.75)  # 3'250.75 thousands-sep parsed
     assert row2.merchant == "Globex Industries Wage"
 
@@ -89,25 +101,36 @@ async def test_postfinance_csv_happy_path(db, user_id):
     assert result["format"] == "postfinance"
     assert result["imported"] == 2
 
-    credit = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == bank.id, Transaction.date == date(2026, 3, 5),
-        ))
-    )).scalar_one()
+    credit = (
+        await db.execute(
+            select(Transaction).where(
+                and_(
+                    Transaction.account_id == bank.id,
+                    Transaction.date == date(2026, 3, 5),
+                )
+            )
+        )
+    ).scalar_one()
     assert credit.amount == pytest.approx(5000.00)
     assert credit.merchant == "Globex Industries Wage"
 
-    debit = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == bank.id, Transaction.date == date(2026, 3, 10),
-        ))
-    )).scalar_one()
+    debit = (
+        await db.execute(
+            select(Transaction).where(
+                and_(
+                    Transaction.account_id == bank.id,
+                    Transaction.date == date(2026, 3, 10),
+                )
+            )
+        )
+    ).scalar_one()
     assert debit.amount == pytest.approx(-89.50)
     # Merchant-DB fuzzy/substring match on "migros" inside the description.
     assert debit.merchant == "Migros"
 
 
 # ── Dedup on reimport ───────────────────────────────────────────────────
+
 
 async def test_reimporting_same_valiant_csv_dedups_every_row(db, user_id):
     bank = await _bank(db, user_id)
@@ -119,13 +142,14 @@ async def test_reimporting_same_valiant_csv_dedups_every_row(db, user_id):
     assert r2["imported"] == 0
     assert r2["skipped"] == 2
 
-    all_txns = (await db.execute(
-        select(Transaction).where(Transaction.account_id == bank.id)
-    )).scalars().all()
+    all_txns = (
+        (await db.execute(select(Transaction).where(Transaction.account_id == bank.id))).scalars().all()
+    )
     assert len(all_txns) == 2
 
 
 # ── Unknown format ───────────────────────────────────────────────────────
+
 
 def test_detect_format_unknown_for_garbage_text():
     assert csv_import.detect_format("garbage content, not a bank file") == "unknown"
@@ -139,12 +163,17 @@ async def test_import_unknown_format_raises_value_error(db, user_id):
 
 # ── Pending-transaction upgrade path ────────────────────────────────────
 
+
 async def test_import_upgrades_matching_pending_transaction_in_place(db, user_id):
     bank = await _bank(db, user_id)
 
     pending = Transaction(
-        user_id=user_id, account_id=bank.id,
-        date=date(2026, 3, 15), merchant="Pending", amount=-25.90, currency="CHF",
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 3, 15),
+        merchant="Pending",
+        amount=-25.90,
+        currency="CHF",
     )
     db.add(pending)
     await db.flush()
@@ -152,15 +181,14 @@ async def test_import_upgrades_matching_pending_transaction_in_place(db, user_id
     pending_id = pending.id
 
     single_row_csv = (
-        "Datum;Buchungstext;Betrag;Saldo;Valuta\n"
-        "15.03.26;Zahlung - Migros Zuerich;-25.90;1234.56;15.03.26\n"
+        "Datum;Buchungstext;Betrag;Saldo;Valuta\n15.03.26;Zahlung - Migros Zuerich;-25.90;1234.56;15.03.26\n"
     )
     result = await import_transactions(db, user_id, bank.id, single_row_csv, use_ai=False)
     assert result["imported"] == 1
 
-    all_txns = (await db.execute(
-        select(Transaction).where(Transaction.account_id == bank.id)
-    )).scalars().all()
+    all_txns = (
+        (await db.execute(select(Transaction).where(Transaction.account_id == bank.id))).scalars().all()
+    )
     assert len(all_txns) == 1
 
     upgraded = all_txns[0]
@@ -172,6 +200,7 @@ async def test_import_upgrades_matching_pending_transaction_in_place(db, user_id
 
 # ── camt.053: referenced twins, ref-attach, placeholder pruning ─────────
 
+
 def _camt(entries: list[dict], fr: str = "2026-03-01", to: str = "2026-03-31") -> str:
     """Minimal camt.053 statement with card-payment (CCRD/POSD) entries."""
     ntries = ""
@@ -179,11 +208,11 @@ def _camt(entries: list[dict], fr: str = "2026-03-01", to: str = "2026-03-31") -
         ind = "DBIT" if e["amount"] < 0 else "CRDT"
         ntries += (
             f'<Ntry><Amt Ccy="CHF">{abs(e["amount"]):.2f}</Amt><CdtDbtInd>{ind}</CdtDbtInd>'
-            f'<Sts>BOOK</Sts><BookgDt><Dt>{e["date"]}</Dt></BookgDt><ValDt><Dt>{e["date"]}</Dt></ValDt>'
-            f'<AcctSvcrRef>{e["ref"]}</AcctSvcrRef>'
+            f"<Sts>BOOK</Sts><BookgDt><Dt>{e['date']}</Dt></BookgDt><ValDt><Dt>{e['date']}</Dt></ValDt>"
+            f"<AcctSvcrRef>{e['ref']}</AcctSvcrRef>"
             "<BkTxCd><Domn><Cd>PMNT</Cd><Fmly><Cd>CCRD</Cd><SubFmlyCd>POSD</SubFmlyCd></Fmly></Domn></BkTxCd>"
-            f'<NtryDtls><TxDtls><Refs><AcctSvcrRef>{e["ref"]}</AcctSvcrRef></Refs>'
-            f'<RmtInf><Ustrd>{e["desc"]}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>'
+            f"<NtryDtls><TxDtls><Refs><AcctSvcrRef>{e['ref']}</AcctSvcrRef></Refs>"
+            f"<RmtInf><Ustrd>{e['desc']}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>"
         )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -201,12 +230,22 @@ async def test_twin_transactions_with_distinct_references_both_import(db, user_i
     different bank references are distinct transactions, not duplicates."""
     bank = await _bank(db, user_id)
 
-    twins = _camt([
-        {"date": "2026-03-10", "amount": -1.00, "ref": "ZV1/100/1",
-         "desc": "TWINT Belastung Waschcenter 1 0400001111111111"},
-        {"date": "2026-03-10", "amount": -1.00, "ref": "ZV1/200/1",
-         "desc": "TWINT Belastung Waschcenter 1 0400002222222222"},
-    ])
+    twins = _camt(
+        [
+            {
+                "date": "2026-03-10",
+                "amount": -1.00,
+                "ref": "ZV1/100/1",
+                "desc": "TWINT Belastung Waschcenter 1 0400001111111111",
+            },
+            {
+                "date": "2026-03-10",
+                "amount": -1.00,
+                "ref": "ZV1/200/1",
+                "desc": "TWINT Belastung Waschcenter 1 0400002222222222",
+            },
+        ]
+    )
     result = await import_transactions(db, user_id, bank.id, twins, use_ai=False)
 
     assert result["format"] == "camt053"
@@ -221,16 +260,26 @@ async def test_referenced_row_attaches_ref_to_existing_referenceless_duplicate(d
     bank = await _bank(db, user_id)
 
     old = Transaction(
-        user_id=user_id, account_id=bank.id, date=date(2026, 3, 10),
-        merchant="Waschcenter 1", amount=-1.00, currency="CHF",
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 3, 10),
+        merchant="Waschcenter 1",
+        amount=-1.00,
+        currency="CHF",
     )
     db.add(old)
     await db.commit()
 
-    stmt = _camt([
-        {"date": "2026-03-10", "amount": -1.00, "ref": "ZV1/100/1",
-         "desc": "TWINT Belastung Waschcenter 1 0400001111111111"},
-    ])
+    stmt = _camt(
+        [
+            {
+                "date": "2026-03-10",
+                "amount": -1.00,
+                "ref": "ZV1/100/1",
+                "desc": "TWINT Belastung Waschcenter 1 0400001111111111",
+            },
+        ]
+    )
     result = await import_transactions(db, user_id, bank.id, stmt, use_ai=False)
 
     assert result["imported"] == 0
@@ -247,63 +296,104 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
     bank = await _bank(db, user_id)
 
     stmt = _camt(
-        [{"date": "2026-03-10", "amount": -25.00, "ref": "ZV1/100/1",
-          "desc": "TWINT Belastung Waschcenter 1 0400001111111111"}],
-        fr="2026-03-01", to="2026-03-31",
+        [
+            {
+                "date": "2026-03-10",
+                "amount": -25.00,
+                "ref": "ZV1/100/1",
+                "desc": "TWINT Belastung Waschcenter 1 0400001111111111",
+            }
+        ],
+        fr="2026-03-01",
+        to="2026-03-31",
     )
     first = await import_transactions(db, user_id, bank.id, stmt, use_ai=False)
     assert first["imported"] == 1
 
     in_period_pending = Transaction(
-        user_id=user_id, account_id=bank.id, date=date(2026, 3, 12),
-        merchant="Pending", amount=-30.00, currency="CHF",
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 3, 12),
+        merchant="Pending",
+        amount=-30.00,
+        currency="CHF",
         notes="Email notification | debit CHF 30.00",
     )
     stale_unknown = Transaction(
-        user_id=user_id, account_id=bank.id, date=date(2026, 3, 15),
-        merchant="Unknown", amount=-9.90, currency="CHF",
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 3, 15),
+        merchant="Unknown",
+        amount=-9.90,
+        currency="CHF",
         viseca_transaction_id="ZV9/999/1",  # not in the statement
     )
     corroborated_unknown = Transaction(
-        user_id=user_id, account_id=bank.id, date=date(2026, 3, 20),
-        merchant="Unknown", amount=-5.00, currency="CHF",
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 3, 20),
+        merchant="Unknown",
+        amount=-5.00,
+        currency="CHF",
         viseca_transaction_id="ZV1/300/1",  # confirmed by the statement below
     )
     out_of_period_pending = Transaction(
-        user_id=user_id, account_id=bank.id, date=date(2026, 4, 2),
-        merchant="Pending", amount=-12.00, currency="CHF",
+        user_id=user_id,
+        account_id=bank.id,
+        date=date(2026, 4, 2),
+        merchant="Pending",
+        amount=-12.00,
+        currency="CHF",
     )
     db.add_all([in_period_pending, stale_unknown, corroborated_unknown, out_of_period_pending])
     await db.commit()
 
     stmt2 = _camt(
         [
-            {"date": "2026-03-10", "amount": -25.00, "ref": "ZV1/100/1",
-             "desc": "TWINT Belastung Waschcenter 1 0400001111111111"},
-            {"date": "2026-03-20", "amount": -5.00, "ref": "ZV1/300/1",
-             "desc": "-  - 20.03.2026 12:00 - Karten-Nr. 535445******0000"},
+            {
+                "date": "2026-03-10",
+                "amount": -25.00,
+                "ref": "ZV1/100/1",
+                "desc": "TWINT Belastung Waschcenter 1 0400001111111111",
+            },
+            {
+                "date": "2026-03-20",
+                "amount": -5.00,
+                "ref": "ZV1/300/1",
+                "desc": "-  - 20.03.2026 12:00 - Karten-Nr. 535445******0000",
+            },
         ],
-        fr="2026-03-01", to="2026-03-31",
+        fr="2026-03-01",
+        to="2026-03-31",
     )
     second = await import_transactions(db, user_id, bank.id, stmt2, use_ai=False)
 
     assert second["imported"] == 0  # both rows already known
     assert second["pruned"] == 2  # in-period Pending + stale Unknown
 
-    remaining = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == bank.id,
-            Transaction.merchant.in_(("Pending", "Unknown")),
-        ))
-    )).scalars().all()
+    remaining = (
+        (
+            await db.execute(
+                select(Transaction).where(
+                    and_(
+                        Transaction.account_id == bank.id,
+                        Transaction.merchant.in_(("Pending", "Unknown")),
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     remaining_keys = {(t.merchant, t.date) for t in remaining}
     assert remaining_keys == {
         ("Unknown", date(2026, 3, 20)),  # corroborated by statement ref: kept
-        ("Pending", date(2026, 4, 2)),   # outside the statement period: kept
+        ("Pending", date(2026, 4, 2)),  # outside the statement period: kept
     }
 
 
 # ── Classifier failures must never fail an import ───────────────────────
+
 
 async def test_import_succeeds_when_classifier_persistence_denied(db, user_id, monkeypatch, tmp_path):
     """Regression: a root-owned /data/models volume raised PermissionError in

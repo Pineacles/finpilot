@@ -6,10 +6,32 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from app.api.endpoints import auth, health, dashboard, portfolio, portfolio_sharing, sync, transactions, finance, agent, user_settings, stats, csv_import, categorize, merchants, docs, watchlist
+from app.api.endpoints import (
+    agent,
+    auth,
+    categorize,
+    csv_import,
+    dashboard,
+    docs,
+    finance,
+    health,
+    merchants,
+    portfolio,
+    portfolio_sharing,
+    stats,
+    sync,
+    transactions,
+    user_settings,
+    watchlist,
+)
 from app.core.client_ip import get_client_ip
 from app.core.config import settings
-from app.services.gmail_scheduler import start_scheduler as start_gmail_scheduler, stop_scheduler as stop_gmail_scheduler
+from app.services.gmail_scheduler import (
+    start_scheduler as start_gmail_scheduler,
+)
+from app.services.gmail_scheduler import (
+    stop_scheduler as stop_gmail_scheduler,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +45,7 @@ def _validate_settings() -> None:
     if not key or key in weak or len(key) < 32:
         raise RuntimeError(
             "SECRET_KEY is missing or too weak. "
-            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\" "
+            'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))" '
             "and set it in your .env file."
         )
     if not settings.TOKEN_ENCRYPTION_KEY.strip():

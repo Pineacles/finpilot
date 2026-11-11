@@ -12,7 +12,8 @@ stored under the old name, and `get_all_settings` migrates it to the new key
 on first read (a plain key/value table needs no schema migration for a
 rename like this).
 """
-from sqlalchemy import select, and_
+
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings as env_settings
@@ -105,9 +106,7 @@ HIDDEN_KEYS: set[str] = set()
 async def get_setting(db: AsyncSession, user_id: str, key: str) -> str:
     """Get a setting value. DB first, then legacy-key fallback, then env var."""
     result = await db.execute(
-        select(UserSetting).where(
-            and_(UserSetting.user_id == user_id, UserSetting.key == key)
-        )
+        select(UserSetting).where(and_(UserSetting.user_id == user_id, UserSetting.key == key))
     )
     setting = result.scalar_one_or_none()
     if setting and setting.value:
@@ -117,9 +116,7 @@ async def get_setting(db: AsyncSession, user_id: str, key: str) -> str:
     legacy_key = LEGACY_ALIASES.get(key)
     if legacy_key:
         legacy_result = await db.execute(
-            select(UserSetting).where(
-                and_(UserSetting.user_id == user_id, UserSetting.key == legacy_key)
-            )
+            select(UserSetting).where(and_(UserSetting.user_id == user_id, UserSetting.key == legacy_key))
         )
         legacy_setting = legacy_result.scalar_one_or_none()
         if legacy_setting and legacy_setting.value:
@@ -141,9 +138,7 @@ async def get_all_settings(db: AsyncSession, user_id: str) -> dict[str, str]:
     Values still stored under an old key are migrated (copied) to the new key
     so subsequent reads/writes stay on the new name.
     """
-    result = await db.execute(
-        select(UserSetting).where(UserSetting.user_id == user_id)
-    )
+    result = await db.execute(select(UserSetting).where(UserSetting.user_id == user_id))
     db_settings = {s.key: _dec(s.key, s.value) for s in result.scalars().all()}
 
     await _migrate_legacy_settings(db, user_id, db_settings)
@@ -185,9 +180,7 @@ async def set_setting(db: AsyncSession, user_id: str, key: str, value: str) -> N
         raise ValueError(f"Unknown setting key: {key}")
 
     result = await db.execute(
-        select(UserSetting).where(
-            and_(UserSetting.user_id == user_id, UserSetting.key == key)
-        )
+        select(UserSetting).where(and_(UserSetting.user_id == user_id, UserSetting.key == key))
     )
     existing = result.scalar_one_or_none()
     value = _enc(key, value)
@@ -238,9 +231,7 @@ async def delete_keys(db: AsyncSession, user_id: str, keys: list[str]) -> None:
     if not keys:
         return
     result = await db.execute(
-        select(UserSetting).where(
-            and_(UserSetting.user_id == user_id, UserSetting.key.in_(keys))
-        )
+        select(UserSetting).where(and_(UserSetting.user_id == user_id, UserSetting.key.in_(keys)))
     )
     for setting in result.scalars().all():
         await db.delete(setting)

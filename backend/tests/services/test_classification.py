@@ -1,16 +1,16 @@
 """Classification service: asset_type upsert, source precedence, bulk lookup."""
+
 from __future__ import annotations
 
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 from app.services import classification as classification_svc
 
 
 async def test_set_and_get_classification(db, user_id):
-    row = await classification_svc.set_classification(
-        db, user_id, "AAPL", "equity", source="user"
-    )
+    row = await classification_svc.set_classification(db, user_id, "AAPL", "equity", source="user")
     assert row.asset_type == "equity"
     assert row.source == "user"
     assert row.symbol == "AAPL"
@@ -58,9 +58,7 @@ async def test_bulk_lookup_default_for_unclassified(db, user_id):
     await classification_svc.set_classification(db, user_id, "AAPL", "equity", source="auto")
     await classification_svc.set_classification(db, user_id, "SPY", "etf", source="auto")
 
-    result = await classification_svc.get_asset_types_bulk(
-        db, user_id, ["AAPL", "SPY", "UNKNOWN-TICKER"]
-    )
+    result = await classification_svc.get_asset_types_bulk(db, user_id, ["AAPL", "SPY", "UNKNOWN-TICKER"])
     assert result == {"AAPL": "equity", "SPY": "etf", "UNKNOWN-TICKER": "equity"}
 
 

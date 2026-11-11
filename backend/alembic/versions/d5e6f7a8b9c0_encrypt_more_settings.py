@@ -9,17 +9,18 @@ anthropic_api_key and the *_auth_header settings. A no-op when
 TOKEN_ENCRYPTION_KEY is not configured. Reads already accept legacy plaintext,
 so rows written before this migration keep working either way.
 """
-from typing import Sequence, Union
 
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
 
+from alembic import op
 from app.core.crypto import decrypt_value, encrypt_value, encryption_enabled
 
-revision: str = 'd5e6f7a8b9c0'
-down_revision: Union[str, None] = 'c4d5e6f7a8b9'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "d5e6f7a8b9c0"
+down_revision: str | None = "c4d5e6f7a8b9"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 _KEYS = (
     "saxo_app_secret",

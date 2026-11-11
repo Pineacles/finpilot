@@ -7,6 +7,7 @@ the shared app.services.portfolio_service.compute_total_wealth.
 Endpoint handlers called directly (no HTTP transport), matching the pattern
 in tests/api/test_agent_scoping.py.
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -26,10 +27,16 @@ async def _fund_bank_balance(db, user_id: str, amount: float) -> None:
     acct = Account(user_id=user_id, name="Bank", type="bank", currency="CHF")
     db.add(acct)
     await db.flush()
-    db.add(Transaction(
-        user_id=user_id, account_id=acct.id, date=date(2026, 1, 5),
-        merchant="Employer", amount=amount, currency="CHF",
-    ))
+    db.add(
+        Transaction(
+            user_id=user_id,
+            account_id=acct.id,
+            date=date(2026, 1, 5),
+            merchant="Employer",
+            amount=amount,
+            currency="CHF",
+        )
+    )
     await db.commit()
 
 
@@ -37,8 +44,10 @@ async def test_list_goals_computes_progress_from_total_wealth_not_manual_field(d
     await _fund_bank_balance(db, user_id, 4000.0)
 
     goal = SavingsGoal(
-        user_id=user_id, name="Emergency Fund",
-        target_amount=10000.0, current_amount=0,  # never updated by the UI
+        user_id=user_id,
+        name="Emergency Fund",
+        target_amount=10000.0,
+        current_amount=0,  # never updated by the UI
     )
     db.add(goal)
     await db.commit()
@@ -68,7 +77,9 @@ async def test_update_goal_recomputes_progress_after_target_change(db, user_id):
     await db.commit()
     await db.refresh(goal)
 
-    result = await update_goal(goal.id, SavingsGoalUpdate(target_amount=3000.0), user=FakeUser(user_id), db=db)
+    result = await update_goal(
+        goal.id, SavingsGoalUpdate(target_amount=3000.0), user=FakeUser(user_id), db=db
+    )
 
     assert result.progress_pct == 100.0
     assert result.current_amount == 3000.0

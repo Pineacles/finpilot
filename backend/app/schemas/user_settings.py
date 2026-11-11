@@ -1,4 +1,5 @@
 """Response/request schemas for user settings (app.api.endpoints.user_settings)."""
+
 from pydantic import BaseModel
 
 

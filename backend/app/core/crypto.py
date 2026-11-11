@@ -6,6 +6,7 @@ With no TOKEN_ENCRYPTION_KEY configured, encryption is disabled and values are
 stored as before. Losing the key makes encrypted values unreadable: they read
 back as empty and must be re-entered.
 """
+
 import logging
 from functools import lru_cache
 
@@ -49,7 +50,7 @@ def decrypt_value(value: str) -> str:
         logger.error("Encrypted setting found but TOKEN_ENCRYPTION_KEY is not set")
         return ""
     try:
-        return f.decrypt(value[len(PREFIX):].encode()).decode()
+        return f.decrypt(value[len(PREFIX) :].encode()).decode()
     except InvalidToken:
         logger.error("Could not decrypt a stored setting (wrong TOKEN_ENCRYPTION_KEY?)")
         return ""

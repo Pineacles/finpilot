@@ -10,20 +10,20 @@ from app.core.database import get_db
 from app.core.security import generate_api_key, hash_api_key
 from app.models.user import User
 from app.schemas.user_settings import (
+    AiTestResponse,
+    ApiKeyRegenerateResponse,
     SettingsGetResponse,
     SettingsUpdate,
     SettingsUpdateResponse,
-    ApiKeyRegenerateResponse,
-    AiTestResponse,
 )
-from app.services.settings import get_all_settings, set_many, SETTING_KEYS, HIDDEN_KEYS
 from app.services.categorize import (
-    load_ai_config,
     _build_category_tree_prompt,
     _build_prompt,
-    _parse_ai_results,
     _call_ai,
+    _parse_ai_results,
+    load_ai_config,
 )
+from app.services.settings import HIDDEN_KEYS, SETTING_KEYS, get_all_settings, set_many
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,9 @@ async def update_settings(
     # Filter out unknown keys and internal state (tokens, verifiers)
     valid = {k: v for k, v in body.settings.items() if k in SETTING_KEYS and k not in HIDDEN_KEYS}
     if "ai_provider" in valid and valid["ai_provider"] not in AI_PROVIDERS:
-        raise HTTPException(status_code=400, detail="ai_provider must be one of '', 'anthropic', 'openai', 'custom'.")
+        raise HTTPException(
+            status_code=400, detail="ai_provider must be one of '', 'anthropic', 'openai', 'custom'."
+        )
     if "ai_enabled" in valid and valid["ai_enabled"] not in AI_ENABLED_VALUES:
         raise HTTPException(status_code=400, detail="ai_enabled must be '', '0', or '1'.")
     if "ai_base_url" in valid:

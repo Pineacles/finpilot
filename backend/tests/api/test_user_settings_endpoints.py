@@ -4,13 +4,14 @@ the unconfigured-user response from the AI test endpoint. Endpoint handlers
 are called directly (no HTTP transport), matching the pattern in
 tests/api/test_watchlist_endpoints.py.
 """
+
 from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
 
-from app.api.endpoints.user_settings import update_settings
 from app.api.endpoints.user_settings import test_ai as run_ai_test
+from app.api.endpoints.user_settings import update_settings
 from app.schemas.user_settings import SettingsUpdate
 
 
@@ -63,10 +64,13 @@ async def test_update_settings_accepts_valid_ai_search_url(db, user_id):
 
 
 async def test_update_settings_accepts_valid_ai_settings(db, user_id):
-    body = SettingsUpdate(settings={
-        "ai_provider": "openai", "ai_enabled": "1",
-        "ai_base_url": "http://localhost:11434/v1",
-    })
+    body = SettingsUpdate(
+        settings={
+            "ai_provider": "openai",
+            "ai_enabled": "1",
+            "ai_base_url": "http://localhost:11434/v1",
+        }
+    )
     result = await update_settings(body, user=FakeUser(user_id), db=db)
     assert result["status"] == "ok"
     assert set(result["updated"]) == {"ai_provider", "ai_enabled", "ai_base_url"}

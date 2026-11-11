@@ -3,6 +3,7 @@
 Business logic lives in app.services.watchlist_service so the dashboard
 (JWT) and agent (API key) surfaces share the same behavior.
 """
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,13 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
+from app.schemas.watchlist import WatchlistItemOut
 from app.services import watchlist_service
 from app.services.watchlist_service import (
     WatchlistDuplicateError,
     WatchlistInvalidSymbolError,
     WatchlistItemNotFoundError,
 )
-from app.schemas.watchlist import WatchlistItemOut
 
 router = APIRouter(prefix="/api/dashboard/watchlist", tags=["watchlist"])
 

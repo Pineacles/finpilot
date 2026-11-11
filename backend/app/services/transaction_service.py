@@ -5,13 +5,15 @@ the API-key agent router (agent_finance_router.py) so the two surfaces can't
 drift out of sync. Routers stay thin: parse/validate the request, call into
 this module, shape the response.
 """
+
 from datetime import date
 
-from sqlalchemy import select, desc, and_, delete as sa_delete
-from sqlalchemy.orm import aliased
+from sqlalchemy import and_, desc, select
+from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.models.finance import Transaction, Category
+from app.models.finance import Category, Transaction
 from app.models.merchant import Merchant
 from app.schemas.finance import TransactionCreate, TransactionResponse, TransactionUpdate
 
@@ -84,9 +86,7 @@ async def update_transaction(
     db: AsyncSession, user_id: str, transaction_id: str, body: TransactionUpdate
 ) -> TransactionResponse:
     result = await db.execute(
-        select(Transaction).where(
-            and_(Transaction.id == transaction_id, Transaction.user_id == user_id)
-        )
+        select(Transaction).where(and_(Transaction.id == transaction_id, Transaction.user_id == user_id))
     )
     txn = result.scalar_one_or_none()
     if not txn:
@@ -131,7 +131,9 @@ async def update_transaction(
     if final_merchant and final_merchant != "Pending" and final_category:
         # Include description_filter as a pattern so future imports with that keyword also match
         await upsert_merchant_rule(
-            db, user_id, final_merchant,
+            db,
+            user_id,
+            final_merchant,
             old_merchant if merchant_changed else None,
             final_category,
             extra_pattern=body.description_filter,
@@ -145,9 +147,7 @@ async def update_transaction(
 async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> None:
     """Delete a single transaction. Scoped to the owning user."""
     result = await db.execute(
-        select(Transaction).where(
-            and_(Transaction.id == transaction_id, Transaction.user_id == user_id)
-        )
+        select(Transaction).where(and_(Transaction.id == transaction_id, Transaction.user_id == user_id))
     )
     txn = result.scalar_one_or_none()
     if not txn:
@@ -168,9 +168,7 @@ async def bulk_categorize(
     if not transaction_ids:
         return 0
     result = await db.execute(
-        select(Transaction).where(
-            and_(Transaction.user_id == user_id, Transaction.id.in_(transaction_ids))
-        )
+        select(Transaction).where(and_(Transaction.user_id == user_id, Transaction.id.in_(transaction_ids)))
     )
     txns = result.scalars().all()
     for txn in txns:
@@ -178,6 +176,7 @@ async def bulk_categorize(
     await db.commit()
     if txns:
         from app.services import classifier
+
         await classifier.train_classifier(db, user_id)
     return len(txns)
 
@@ -243,19 +242,19 @@ async def upsert_merchant_rule(
         existing.patterns = "|".join(sorted(merged))
         existing.default_category_id = category_id
     else:
-        db.add(Merchant(
-            user_id=user_id,
-            name=merchant_name,
-            patterns="|".join(sorted(patterns_set)),
-            default_category_id=category_id,
-            is_system=False,
-        ))
+        db.add(
+            Merchant(
+                user_id=user_id,
+                name=merchant_name,
+                patterns="|".join(sorted(patterns_set)),
+                default_category_id=category_id,
+                is_system=False,
+            )
+        )
 
 
 async def list_categories(db: AsyncSession, user_id: str) -> list[Category]:
-    result = await db.execute(
-        select(Category).where(Category.user_id == user_id).order_by(Category.name)
-    )
+    result = await db.execute(select(Category).where(Category.user_id == user_id).order_by(Category.name))
     return list(result.scalars().all())
 
 

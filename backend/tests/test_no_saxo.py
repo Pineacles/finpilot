@@ -1,4 +1,5 @@
 """Guards against the removed Saxo broker integration creeping back in."""
+
 from __future__ import annotations
 
 from app.main import app

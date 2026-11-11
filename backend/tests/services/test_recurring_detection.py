@@ -1,19 +1,23 @@
 """recurring_detection: grouping/frequency/amount heuristics + DB-backed exclusion."""
+
 from __future__ import annotations
 
 from datetime import date, timedelta
 
-from tests.fixtures.users import ensure_user
 from app.models.account import Account
 from app.models.finance import RecurringExpense, Transaction
-from app.services import recurring_detection
 from app.services.recurring_detection import detect_from_transactions, detect_recurring_expenses
+from tests.fixtures.users import ensure_user
 
 
 def _txn(user_id, account_id, d, amount, merchant="Netflix", currency="CHF"):
     return Transaction(
-        user_id=user_id, account_id=account_id, date=d, merchant=merchant,
-        amount=amount, currency=currency,
+        user_id=user_id,
+        account_id=account_id,
+        date=d,
+        merchant=merchant,
+        amount=amount,
+        currency=currency,
     )
 
 
@@ -26,6 +30,7 @@ async def _make_account(db, user_id: str, name: str = "Bank") -> Account:
 
 
 # ── Pure detect_from_transactions tests (no DB) ─────────────────────────
+
 
 def test_monthly_recurring_detected():
     txns = [
@@ -108,10 +113,7 @@ def test_fewer_than_min_occurrences_no_suggestion():
 
 
 def test_income_transactions_excluded():
-    txns = [
-        _txn("u1", "a1", date(2026, i + 1, 25), 5000.0, merchant="Employer AG")
-        for i in range(4)
-    ]
+    txns = [_txn("u1", "a1", date(2026, i + 1, 25), 5000.0, merchant="Employer AG") for i in range(4)]
     assert detect_from_transactions(txns, existing_merchants=set()) == []
 
 
@@ -138,6 +140,7 @@ def test_merchant_normalization_groups_case_insensitively():
 
 # ── DB-backed detect_recurring_expenses ─────────────────────────────────
 
+
 async def test_detect_recurring_expenses_excludes_tracked_and_scopes_by_user(db, user_id):
     acct = await _make_account(db, user_id)
     other_acct = await _make_account(db, "other-user", name="Other Bank")
@@ -150,10 +153,16 @@ async def test_detect_recurring_expenses_excludes_tracked_and_scopes_by_user(db,
     for i in range(4):
         db.add(_txn("other-user", other_acct.id, date(2026, i + 1, 1), -99.0, merchant="Other Sub"))
     # Already tracked -> should be excluded from suggestions
-    db.add(RecurringExpense(
-        user_id=user_id, name="Netflix", amount=15.90, currency="CHF",
-        frequency="monthly", next_due_date=date(2026, 5, 15),
-    ))
+    db.add(
+        RecurringExpense(
+            user_id=user_id,
+            name="Netflix",
+            amount=15.90,
+            currency="CHF",
+            frequency="monthly",
+            next_due_date=date(2026, 5, 15),
+        )
+    )
     await db.commit()
 
     suggestions = await detect_recurring_expenses(db, user_id)

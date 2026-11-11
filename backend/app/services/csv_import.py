@@ -8,22 +8,21 @@ camt.053 XML: ISO 20022 (preferred)
   - Individual entries with creditor/debtor name and address
   - Much better for e-banking payments (each "Vergütung" is broken out)
 """
+
 import csv
-import io
 import logging
 import re
-from datetime import date, datetime
+from datetime import datetime
 
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import Transaction, Category
 from app.models.account import Account
-from app.services.categorize import categorize_transaction, batch_categorize_with_ai
-from app.services.seed_merchants import seed_merchants
-from app.services.camt053 import parse_camt053, parse_statement_period
+from app.models.finance import Transaction
 from app.services import classifier
 from app.services import settlement as settlement_service
+from app.services.camt053 import parse_camt053, parse_statement_period
+from app.services.categorize import batch_categorize_with_ai, categorize_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +40,7 @@ def parse_valiant_csv(content: str) -> list[dict]:
     if header_idx is None:
         raise ValueError("Could not find header row (Datum;Buchungstext;Betrag;Saldo;Valuta)")
 
-    reader = csv.reader(lines[header_idx + 1:], delimiter=";")
+    reader = csv.reader(lines[header_idx + 1 :], delimiter=";")
     transactions = []
 
     for row in reader:
@@ -68,13 +67,15 @@ def parse_valiant_csv(content: str) -> list[dict]:
         except ValueError:
             continue
 
-        transactions.append({
-            "date": txn_date,
-            "description": description,
-            "amount": amount,
-            "currency": "CHF",
-            "counterparty": "",
-        })
+        transactions.append(
+            {
+                "date": txn_date,
+                "description": description,
+                "amount": amount,
+                "currency": "CHF",
+                "counterparty": "",
+            }
+        )
 
     return transactions
 
@@ -96,9 +97,9 @@ def parse_viseca_csv(content: str) -> list[dict]:
     else:
         # No standard delimiter: log for debugging
         import logging
+
         logging.getLogger(__name__).warning(
-            f"Viseca CSV: no tab/semicolon/comma found in header. "
-            f"First 100 chars: {repr(header[:100])}"
+            f"Viseca CSV: no tab/semicolon/comma found in header. First 100 chars: {header[:100]!r}"
         )
         # Last resort: treat multiple spaces as delimiter
         lines = [re.sub(r"  +", "\t", line) for line in lines]
@@ -177,18 +178,20 @@ def parse_viseca_csv(content: str) -> list[dict]:
             merchant_name = "Viseca Fee"
             payment_type = "fee"
 
-        transactions.append({
-            "date": txn_date,
-            "description": description,
-            "merchant": merchant_name,
-            "amount": amount,
-            "currency": currency,
-            "original_amount": orig_amount,
-            "original_currency": orig_currency if orig_currency != currency else None,
-            "reference": txn_id,
-            "counterparty": merchant_name,
-            "payment_type": payment_type,
-        })
+        transactions.append(
+            {
+                "date": txn_date,
+                "description": description,
+                "merchant": merchant_name,
+                "amount": amount,
+                "currency": currency,
+                "original_amount": orig_amount,
+                "original_currency": orig_currency if orig_currency != currency else None,
+                "reference": txn_id,
+                "counterparty": merchant_name,
+                "payment_type": payment_type,
+            }
+        )
 
     return transactions
 
@@ -213,7 +216,7 @@ def parse_postfinance_csv(content: str) -> list[dict]:
     if header_idx is None:
         raise ValueError("PostFinance CSV: could not find header row with 'Avisierungstext'")
 
-    data_lines = [lines[header_idx]] + lines[header_idx + 1:]
+    data_lines = [lines[header_idx]] + lines[header_idx + 1 :]
     reader = csv.DictReader(data_lines, delimiter=";")
     transactions = []
 
@@ -259,7 +262,9 @@ def parse_postfinance_csv(content: str) -> list[dict]:
             if pfpay_match:
                 merchant = pfpay_match.group(1).strip()
             elif "TWINT" in description:
-                twint_match = re.search(r"(?:VON|AN)\s+TELEFON-NR\.\s*\S+\s+(.+?)(?:\s+MITTEILUNGEN:|\s*$)", description)
+                twint_match = re.search(
+                    r"(?:VON|AN)\s+TELEFON-NR\.\s*\S+\s+(.+?)(?:\s+MITTEILUNGEN:|\s*$)", description
+                )
                 if twint_match:
                     merchant = twint_match.group(1).strip()
                 else:
@@ -267,22 +272,25 @@ def parse_postfinance_csv(content: str) -> list[dict]:
 
         # Build a reference for dedup using hash of full description
         import hashlib
+
         desc_hash = hashlib.md5(description.encode()).hexdigest()[:12]
         ref = f"pf-{date_str}-{amount}-{desc_hash}"
 
-        transactions.append({
-            "date": txn_date,
-            "description": description,
-            "merchant": merchant,
-            "amount": amount,
-            "currency": "CHF",
-            "original_amount": None,
-            "original_currency": None,
-            "reference": ref,
-            "counterparty": merchant,
-            "payment_type": "",
-            "pf_category": pf_category,  # PostFinance's own category (useful as hint)
-        })
+        transactions.append(
+            {
+                "date": txn_date,
+                "description": description,
+                "merchant": merchant,
+                "amount": amount,
+                "currency": "CHF",
+                "original_amount": None,
+                "original_currency": None,
+                "reference": ref,
+                "counterparty": merchant,
+                "payment_type": "",
+                "pf_category": pf_category,  # PostFinance's own category (useful as hint)
+            }
+        )
 
     return transactions
 
@@ -337,7 +345,9 @@ async def import_transactions(
         elif fmt == "postfinance":
             raw_transactions = parse_postfinance_csv(content)
         else:
-            raise ValueError("Unsupported file format. Use Valiant CSV, PostFinance CSV/PDF, or camt.053 XML.")
+            raise ValueError(
+                "Unsupported file format. Use Valiant CSV, PostFinance CSV/PDF, or camt.053 XML."
+            )
 
     _log(f"Parsed {len(raw_transactions)} transactions from file")
 
@@ -345,8 +355,10 @@ async def import_transactions(
     if opening_balance is not None and raw_transactions:
         earliest_date = min(t["date"] for t in raw_transactions)
         from datetime import timedelta
+
         # Find Transfer category
         from app.models.finance import Category
+
         cat_result = await db.execute(
             select(Category).where(and_(Category.user_id == user_id, Category.name == "Transfer"))
         )
@@ -443,7 +455,10 @@ async def import_transactions(
 
         # Categorize with full context
         cat_id, merchant_name, method, confidence = await categorize_transaction(
-            db, user_id, desc, raw["amount"],
+            db,
+            user_id,
+            desc,
+            raw["amount"],
             counterparty=raw.get("counterparty", ""),
             payment_method=raw.get("payment_type", ""),
         )
@@ -463,13 +478,15 @@ async def import_transactions(
 
         # Check for pending transaction from email notification (match by date + amount)
         pending_result = await db.execute(
-            select(Transaction).where(and_(
-                Transaction.user_id == user_id,
-                Transaction.account_id == account_id,
-                Transaction.date == raw["date"],
-                Transaction.amount == raw["amount"],
-                Transaction.merchant == "Pending",
-            ))
+            select(Transaction).where(
+                and_(
+                    Transaction.user_id == user_id,
+                    Transaction.account_id == account_id,
+                    Transaction.date == raw["date"],
+                    Transaction.amount == raw["amount"],
+                    Transaction.merchant == "Pending",
+                )
+            )
         )
         pending_txn = pending_result.scalar_one_or_none()
 
@@ -510,12 +527,14 @@ async def import_transactions(
             imported_txns.append(txn)
 
         if not cat_id and txn:
-            uncategorized_txns.append({
-                "id": txn.id,
-                "description": desc,
-                "amount": raw["amount"],
-                "merchant": merchant_name,
-            })
+            uncategorized_txns.append(
+                {
+                    "id": txn.id,
+                    "description": desc,
+                    "amount": raw["amount"],
+                    "merchant": merchant_name,
+                }
+            )
 
     # ── Prune stale placeholders inside the statement period ───────────
     # The statement is authoritative for the period it covers. Email
@@ -538,18 +557,21 @@ async def import_transactions(
     pruned = 0
     if period_start and period_end:
         statement_refs = {
-            t.get("reference") for t in raw_transactions
+            t.get("reference")
+            for t in raw_transactions
             if t.get("reference") and t.get("reference") != "NOTPROVIDED"
         }
         imported_ids = {t.id for t in imported_txns}
         placeholder_result = await db.execute(
-            select(Transaction).where(and_(
-                Transaction.user_id == user_id,
-                Transaction.account_id == account_id,
-                Transaction.date >= period_start,
-                Transaction.date <= period_end,
-                Transaction.merchant.in_(("Pending", "Unknown")),
-            ))
+            select(Transaction).where(
+                and_(
+                    Transaction.user_id == user_id,
+                    Transaction.account_id == account_id,
+                    Transaction.date >= period_start,
+                    Transaction.date <= period_end,
+                    Transaction.merchant.in_(("Pending", "Unknown")),
+                )
+            )
         )
         for placeholder in placeholder_result.scalars().all():
             if placeholder.id in imported_ids:
@@ -572,7 +594,14 @@ async def import_transactions(
 
     # Log categorization breakdown
     for method, count in sorted(method_counts.items(), key=lambda x: -x[1]):
-        label = {"keyword": "Keyword match", "merchant_db": "Merchant DB", "history": "History", "classifier": "ML Classifier", "unmatched": "Unmatched", "upgraded": "Upgraded from email"}.get(method, method)
+        label = {
+            "keyword": "Keyword match",
+            "merchant_db": "Merchant DB",
+            "history": "History",
+            "classifier": "ML Classifier",
+            "unmatched": "Unmatched",
+            "upgraded": "Upgraded from email",
+        }.get(method, method)
         _log(f"  {label}: {count}", "categorized" if method != "unmatched" else "pending")
 
     # Batch AI categorization for unknowns, deduplicated by merchant
@@ -613,9 +642,7 @@ async def import_transactions(
         for t in uncategorized_txns:
             r = merchant_cat_map.get(t["merchant"].lower())
             if r:
-                result = await db.execute(
-                    select(Transaction).where(Transaction.id == t["id"])
-                )
+                result = await db.execute(select(Transaction).where(Transaction.id == t["id"]))
                 txn = result.scalar_one_or_none()
                 if txn:
                     txn.category_id = r["category_id"]
@@ -653,7 +680,10 @@ async def import_transactions(
         source_account = account_result.scalar_one_or_none()
         if source_account is not None:
             settlement_results = await settlement_service.detect_and_settle(
-                db, user_id, source_account, imported_txns,
+                db,
+                user_id,
+                source_account,
+                imported_txns,
             )
             for r in settlement_results:
                 if r["skipped"]:
@@ -680,7 +710,9 @@ async def import_transactions(
     try:
         train_result = await classifier.train_classifier(db, user_id)
         if train_result["status"] == "trained":
-            _log(f"  Classifier trained: {train_result['samples']} samples, {train_result['categories']} categories")
+            _log(
+                f"  Classifier trained: {train_result['samples']} samples, {train_result['categories']} categories"
+            )
         else:
             _log(f"  Classifier: {train_result.get('reason', 'skipped')}")
     except Exception as e:

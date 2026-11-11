@@ -6,18 +6,19 @@ Exercises the *real* import pipeline (services.csv_import.import_transactions)
 against a synthetic camt.053 file, since settlement detection is wired in
 there (piggybacking on its existing dedup) rather than called directly.
 """
+
 from __future__ import annotations
 
 from datetime import date
 
 import pytest
+from sqlalchemy import and_, select
 
 from app.models.account import Account
 from app.models.finance import Category, Transaction
-from app.services import account_service, settlement, stats_service
+from app.services import account_service, stats_service
 from app.services.csv_import import import_transactions
 from app.services.seed_merchants import seed_merchants
-from sqlalchemy import select, and_
 
 
 def _camt053(amount: str, booking_date: str, ref: str, creditor: str = "Cembra Money Bank AG") -> str:
@@ -73,7 +74,9 @@ async def _setup(db, user_id):
 
 
 async def _add_card_purchase(db, user_id, card_id, d: date, amount: float, merchant="Shop"):
-    t = Transaction(user_id=user_id, account_id=card_id, date=d, merchant=merchant, amount=amount, currency="CHF")
+    t = Transaction(
+        user_id=user_id, account_id=card_id, date=d, merchant=merchant, amount=amount, currency="CHF"
+    )
     db.add(t)
     await db.flush()
     await db.commit()
@@ -101,20 +104,25 @@ async def test_settlement_detected_from_camt053_import(db, user_id):
     assert any("Cumulus" in l["msg"] and "1000.00" in l["msg"] for l in result["log"])
 
     # Bank txn categorized Transfer
-    bank_txn = (await db.execute(
-        select(Transaction).where(Transaction.account_id == bank.id)
-    )).scalar_one()
-    transfer_cat = (await db.execute(
-        select(Category).where(and_(Category.user_id == user_id, Category.name == "Transfer"))
-    )).scalar_one()
+    bank_txn = (await db.execute(select(Transaction).where(Transaction.account_id == bank.id))).scalar_one()
+    transfer_cat = (
+        await db.execute(
+            select(Category).where(and_(Category.user_id == user_id, Category.name == "Transfer"))
+        )
+    ).scalar_one()
     assert bank_txn.category_id == transfer_cat.id
 
     # Offsetting "Statement payment" created on the card, dated the settlement date
-    offset = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == card.id, Transaction.merchant == "Statement payment",
-        ))
-    )).scalar_one()
+    offset = (
+        await db.execute(
+            select(Transaction).where(
+                and_(
+                    Transaction.account_id == card.id,
+                    Transaction.merchant == "Statement payment",
+                )
+            )
+        )
+    ).scalar_one()
     assert offset.amount == pytest.approx(1000.0)
     assert offset.date == date(2026, 1, 31)
     assert offset.category_id == transfer_cat.id
@@ -133,7 +141,9 @@ async def test_two_consecutive_settlement_cycles_with_purchases_between(db, user
     await _add_card_purchase(db, user_id, card.id, date(2026, 1, 5), -400)
     await _add_card_purchase(db, user_id, card.id, date(2026, 1, 20), -600)
 
-    r1 = await import_transactions(db, user_id, bank.id, _camt053("1000.00", "2026-01-31", "REF-JAN"), use_ai=False)
+    r1 = await import_transactions(
+        db, user_id, bank.id, _camt053("1000.00", "2026-01-31", "REF-JAN"), use_ai=False
+    )
     assert r1["settlements"][0]["settled_amount"] == pytest.approx(1000.0)
     await db.refresh(card)
     assert await account_service.compute_account_balance(db, user_id, card) == 0
@@ -144,7 +154,9 @@ async def test_two_consecutive_settlement_cycles_with_purchases_between(db, user
     await db.refresh(card)
     assert await account_service.compute_account_balance(db, user_id, card) == pytest.approx(-350)
 
-    r2 = await import_transactions(db, user_id, bank.id, _camt053("350.00", "2026-02-28", "REF-FEB"), use_ai=False)
+    r2 = await import_transactions(
+        db, user_id, bank.id, _camt053("350.00", "2026-02-28", "REF-FEB"), use_ai=False
+    )
     assert r2["settlements"][0]["settled_amount"] == pytest.approx(350.0)
 
     await db.refresh(card)
@@ -153,11 +165,20 @@ async def test_two_consecutive_settlement_cycles_with_purchases_between(db, user
     assert card.balance_date.date() == date(2026, 2, 28)
 
     # No double counting across the previous anchor: exactly 2 offsetting txns total
-    offsets = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == card.id, Transaction.merchant == "Statement payment",
-        ))
-    )).scalars().all()
+    offsets = (
+        (
+            await db.execute(
+                select(Transaction).where(
+                    and_(
+                        Transaction.account_id == card.id,
+                        Transaction.merchant == "Statement payment",
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     assert len(offsets) == 2
     assert sorted(o.amount for o in offsets) == [350.0, 1000.0]
 
@@ -178,14 +199,25 @@ async def test_reimporting_same_bank_file_does_not_double_settle(db, user_id):
     assert r2["skipped"] == 1
     assert r2["settlements"] == []
 
-    offsets = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == card.id, Transaction.merchant == "Statement payment",
-        ))
-    )).scalars().all()
+    offsets = (
+        (
+            await db.execute(
+                select(Transaction).where(
+                    and_(
+                        Transaction.account_id == card.id,
+                        Transaction.merchant == "Statement payment",
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     assert len(offsets) == 1
 
-    bank_txns = (await db.execute(select(Transaction).where(Transaction.account_id == bank.id))).scalars().all()
+    bank_txns = (
+        (await db.execute(select(Transaction).where(Transaction.account_id == bank.id))).scalars().all()
+    )
     assert len(bank_txns) == 1
 
 
@@ -202,11 +234,20 @@ async def test_settlement_skips_when_card_balance_already_zero(db, user_id):
     assert result["settlements"][0]["settled_amount"] == 0.0
 
     # No offsetting transaction was created
-    offsets = (await db.execute(
-        select(Transaction).where(and_(
-            Transaction.account_id == card.id, Transaction.merchant == "Statement payment",
-        ))
-    )).scalars().all()
+    offsets = (
+        (
+            await db.execute(
+                select(Transaction).where(
+                    and_(
+                        Transaction.account_id == card.id,
+                        Transaction.merchant == "Statement payment",
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     assert offsets == []
 
 

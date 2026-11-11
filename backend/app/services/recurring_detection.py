@@ -10,6 +10,7 @@ RecurringExpense, or dismiss it.
 Detection is expense-only (Transaction.amount < 0): a "recurring expense" is
 a recurring bill, not incoming salary etc.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -116,15 +117,17 @@ def detect_from_transactions(
             continue
 
         last = dates[-1]
-        suggestions.append(RecurringSuggestion(
-            merchant=txns_sorted[-1].merchant,
-            amount=round(abs(mean(amounts)), 2),
-            currency=txns_sorted[-1].currency,
-            frequency=frequency,
-            next_due_date=_next_due_date(last, frequency),
-            last_date=last,
-            occurrences=len(txns_sorted),
-        ))
+        suggestions.append(
+            RecurringSuggestion(
+                merchant=txns_sorted[-1].merchant,
+                amount=round(abs(mean(amounts)), 2),
+                currency=txns_sorted[-1].currency,
+                frequency=frequency,
+                next_due_date=_next_due_date(last, frequency),
+                last_date=last,
+                occurrences=len(txns_sorted),
+            )
+        )
 
     suggestions.sort(key=lambda s: s.next_due_date)
     return suggestions
@@ -134,14 +137,10 @@ async def detect_recurring_expenses(db: AsyncSession, user_id: str) -> list[Recu
     """DB-backed entry point: fetch this user's transactions and already
     tracked RecurringExpenses, return detected suggestions excluding
     merchants already covered by an existing RecurringExpense."""
-    txn_result = await db.execute(
-        select(Transaction).where(Transaction.user_id == user_id)
-    )
+    txn_result = await db.execute(select(Transaction).where(Transaction.user_id == user_id))
     transactions = list(txn_result.scalars().all())
 
-    existing_result = await db.execute(
-        select(RecurringExpense).where(RecurringExpense.user_id == user_id)
-    )
+    existing_result = await db.execute(select(RecurringExpense).where(RecurringExpense.user_id == user_id))
     existing_merchants = {normalize_merchant(r.name) for r in existing_result.scalars().all()}
 
     return detect_from_transactions(transactions, existing_merchants)

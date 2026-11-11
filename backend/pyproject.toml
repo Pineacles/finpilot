@@ -35,8 +35,6 @@ dev = [
     "anthropic==0.52.0",
     "pytest==9.2.0",
     "pytest-asyncio==1.4.1.post1",
-    "respx>=0.22.0",
-    "aiosqlite==0.20.0",
     "ruff",
     "mypy",
     "pip-audit",
@@ -65,7 +63,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "DTZ", "TID", "SIM", "RUF
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = [
+"tests/**" = ["S107", 
     "S105", "S106",
     # Legacy tests, cleaned up by the packages that rewrite them.
     "B017", "DTZ011", "E402", "E501", "E741", "F841", "PT006", "PT011", "PT018",
@@ -116,13 +114,11 @@ no_implicit_reexport = true
 module = [
     "app.api.endpoints.agent_finance_router",
     "app.api.endpoints.agent_portfolio_router",
-    "app.api.endpoints.brokers",
     "app.api.endpoints.csv_import",
     "app.api.endpoints.dashboard",
     "app.api.endpoints.portfolio",
     "app.api.endpoints.portfolio_sharing",
     "app.api.endpoints.sync",
-    "app.brokers.saxo.adapter",
     "app.core.client_ip",
     "app.core.database",
     "app.core.security",
@@ -136,7 +132,6 @@ module = [
     "app.services.gmail_poller",
     "app.services.mapped_import",
     "app.services.portfolio_service",
-    "app.services.saxo_scheduler",
     "app.services.seed_merchants",
     "app.services.stats_service",
     "app.services.transaction_service",

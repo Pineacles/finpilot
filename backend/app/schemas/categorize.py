@@ -1,4 +1,5 @@
 """Response schemas for transaction categorization (app.api.endpoints.categorize)."""
+
 from pydantic import BaseModel
 
 

@@ -8,11 +8,11 @@ must normalize before FX conversion or storing to DB.
 # Subunit (minor) currency codes that equal a fraction of a major currency
 # Format: raw_code -> (major_code, divisor)
 SUBUNIT_MAP: dict[str, tuple[str, float]] = {
-    "GBp": ("GBP", 100),    # LSE pence
-    "GBX": ("GBP", 100),    # alternate LSE pence code
-    "ZAC": ("ZAR", 100),    # JSE (Johannesburg) cents
-    "ILA": ("ILS", 100),    # TASE (Tel Aviv) agorot
-    "KWF": ("KWD", 1000),   # Kuwait fils (KWD has 3 decimal places)
+    "GBp": ("GBP", 100),  # LSE pence
+    "GBX": ("GBP", 100),  # alternate LSE pence code
+    "ZAC": ("ZAR", 100),  # JSE (Johannesburg) cents
+    "ILA": ("ILS", 100),  # TASE (Tel Aviv) agorot
+    "KWF": ("KWD", 1000),  # Kuwait fils (KWD has 3 decimal places)
 }
 
 

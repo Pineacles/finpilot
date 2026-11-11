@@ -8,19 +8,19 @@ Model is stored in memory (per-process) and retrained when:
 - Import completes with new categorized transactions
 - Explicitly triggered
 """
+
 import logging
 import os
-import pickle
 from pathlib import Path
 
 import joblib
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import SGDClassifier
 from sklearn.pipeline import Pipeline
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import Transaction, Category
+from app.models.finance import Category, Transaction
 
 logger = logging.getLogger(__name__)
 
@@ -51,16 +51,21 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
     result = await db.execute(
         select(Transaction.merchant, Transaction.notes, Transaction.amount, Category.name)
         .join(Category, Transaction.category_id == Category.id)
-        .where(and_(
-            Transaction.user_id == user_id,
-            Transaction.category_id.isnot(None),
-        ))
+        .where(
+            and_(
+                Transaction.user_id == user_id,
+                Transaction.category_id.isnot(None),
+            )
+        )
     )
     rows = result.all()
 
     if len(rows) < MIN_SAMPLES:
         logger.info(f"Not enough samples to train ({len(rows)}/{MIN_SAMPLES})")
-        return {"status": "skipped", "reason": f"Need {MIN_SAMPLES} categorized transactions, have {len(rows)}"}
+        return {
+            "status": "skipped",
+            "reason": f"Need {MIN_SAMPLES} categorized transactions, have {len(rows)}",
+        }
 
     # Build features: merchant name + notes (description context)
     texts = []
@@ -78,6 +83,7 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
 
     # Filter categories with too few samples
     from collections import Counter
+
     label_counts = Counter(labels)
     valid_labels = {l for l, c in label_counts.items() if c >= MIN_SAMPLES_PER_CLASS}
 
@@ -93,27 +99,33 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
         return {"status": "skipped", "reason": "Need at least 2 categories with enough samples"}
 
     # Build pipeline
-    pipeline = Pipeline([
-        ("tfidf", TfidfVectorizer(
-            max_features=5000,
-            ngram_range=(1, 2),
-            sublinear_tf=True,
-            strip_accents="unicode",
-        )),
-        ("clf", SGDClassifier(
-            loss="modified_huber",  # Gives probability estimates
-            max_iter=1000,
-            random_state=42,
-            class_weight="balanced",  # Handle imbalanced categories
-        )),
-    ])
+    pipeline = Pipeline(
+        [
+            (
+                "tfidf",
+                TfidfVectorizer(
+                    max_features=5000,
+                    ngram_range=(1, 2),
+                    sublinear_tf=True,
+                    strip_accents="unicode",
+                ),
+            ),
+            (
+                "clf",
+                SGDClassifier(
+                    loss="modified_huber",  # Gives probability estimates
+                    max_iter=1000,
+                    random_state=42,
+                    class_weight="balanced",  # Handle imbalanced categories
+                ),
+            ),
+        ]
+    )
 
     pipeline.fit(filtered_texts, filtered_labels)
 
     # Build category name -> id mapping
-    cat_result = await db.execute(
-        select(Category).where(Category.user_id == user_id)
-    )
+    cat_result = await db.execute(select(Category).where(Category.user_id == user_id))
     cat_map = {c.name: c.id for c in cat_result.scalars().all()}
 
     # Cache in memory
@@ -159,7 +171,9 @@ def _load_model(user_id: str) -> tuple[Pipeline, dict[str, str]] | None:
     return None
 
 
-def predict(user_id: str, merchant: str, description: str = "", amount: float = 0) -> tuple[str | None, str | None, float]:
+def predict(
+    user_id: str, merchant: str, description: str = "", amount: float = 0
+) -> tuple[str | None, str | None, float]:
     """Predict category for a transaction.
 
     Returns: (category_id, category_name, confidence)

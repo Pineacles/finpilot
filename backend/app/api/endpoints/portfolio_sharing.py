@@ -1,16 +1,17 @@
 """Public portfolio sharing endpoints: unauthenticated read-only views."""
+
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, and_, desc
+from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models.stock import StockPosition, StockTransaction, PortfolioSnapshot
+from app.models.stock import PortfolioSnapshot, StockPosition, StockTransaction
 from app.models.user import User
-from app.services.prices import get_quotes_batch, get_history
 from app.services import portfolio_service
 from app.services.portfolio_service import build_value_timeline
+from app.services.prices import get_history, get_quotes_batch
 
 # ── Public portfolio view (no auth) ────────────────────────────
 
@@ -39,7 +40,13 @@ async def get_public_portfolio(token: str, db: AsyncSession = Depends(get_db)):
 
 
 @public_router.get("/portfolio/{token}/chart/{ticker}")
-async def get_public_chart(token: str, ticker: str, range: str = "1y", interval: str | None = None, db: AsyncSession = Depends(get_db)):
+async def get_public_chart(
+    token: str,
+    ticker: str,
+    range: str = "1y",
+    interval: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
     """Public price chart. Validates the share token first."""
     await _lookup_public_user(db, token)
     valid_ranges = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "max"}
@@ -60,7 +67,9 @@ async def get_public_chart(token: str, ticker: str, range: str = "1y", interval:
 
 
 @public_router.get("/portfolio/{token}/trades")
-async def get_public_trades(token: str, symbol: str | None = None, limit: int = 100, db: AsyncSession = Depends(get_db)):
+async def get_public_trades(
+    token: str, symbol: str | None = None, limit: int = 100, db: AsyncSession = Depends(get_db)
+):
     """Public trade history. Validates the share token first."""
     user = await _lookup_public_user(db, token)
 
@@ -75,9 +84,14 @@ async def get_public_trades(token: str, symbol: str | None = None, limit: int = 
 
     return [
         {
-            "id": t.id, "symbol": t.symbol, "type": t.type,
-            "quantity": t.quantity, "price": t.price, "fees": t.fees,
-            "currency": t.currency, "date": t.executed_at.isoformat(),
+            "id": t.id,
+            "symbol": t.symbol,
+            "type": t.type,
+            "quantity": t.quantity,
+            "price": t.price,
+            "fees": t.fees,
+            "currency": t.currency,
+            "date": t.executed_at.isoformat(),
             "total": t.quantity * t.price,
             "total_chf": round((t.quantity * t.price) * fx.get(t.currency, 1.0), 2),
             "fees_chf": round(t.fees * fx.get(t.currency, 1.0), 2),
@@ -92,11 +106,13 @@ async def get_public_live_prices(token: str, db: AsyncSession = Depends(get_db))
     user = await _lookup_public_user(db, token)
 
     result = await db.execute(
-        select(StockPosition).where(and_(
-            StockPosition.user_id == user.id,
-            StockPosition.symbol != "CASH",
-            StockPosition.quantity > 0,
-        ))
+        select(StockPosition).where(
+            and_(
+                StockPosition.user_id == user.id,
+                StockPosition.symbol != "CASH",
+                StockPosition.quantity > 0,
+            )
+        )
     )
     positions = result.scalars().all()
     if not positions:
@@ -133,6 +149,7 @@ async def get_public_portfolio_history(token: str, days: int = 365, db: AsyncSes
         .where(and_(PortfolioSnapshot.user_id == user.id, PortfolioSnapshot.snapshot_date >= since))
         .order_by(PortfolioSnapshot.snapshot_date)
     )
-    return [{"date": s.snapshot_date.isoformat(), "value": s.total_value, "pnl": s.total_pnl} for s in result.scalars().all()]
-
-
+    return [
+        {"date": s.snapshot_date.isoformat(), "value": s.total_value, "pnl": s.total_pnl}
+        for s in result.scalars().all()
+    ]

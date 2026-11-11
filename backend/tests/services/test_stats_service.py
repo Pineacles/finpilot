@@ -6,6 +6,7 @@ only ever used as a *merchant*, never a *category*, so the old
 never matched the second name. The category that actually gets assigned to
 Viseca settlement transactions is "Transfer": this test locks that in.
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -35,21 +36,31 @@ async def test_transfer_category_excluded_from_monthly_income_expense(db, user_i
     groceries_cat = await _make_category(db, user_id, "Groceries")
     await db.commit()
 
-    db.add_all([
-        # A large outgoing "Viseca" settlement payment, categorized Transfer,
-        # must NOT count as an expense.
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=date(2026, 1, 10),
-            merchant="Viseca Bill Payment", amount=-500.0, currency="CHF",
-            category_id=transfer_cat.id,
-        ),
-        # A real expense: must count.
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=date(2026, 1, 12),
-            merchant="Migros", amount=-50.0, currency="CHF",
-            category_id=groceries_cat.id,
-        ),
-    ])
+    db.add_all(
+        [
+            # A large outgoing "Viseca" settlement payment, categorized Transfer,
+            # must NOT count as an expense.
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=date(2026, 1, 10),
+                merchant="Viseca Bill Payment",
+                amount=-500.0,
+                currency="CHF",
+                category_id=transfer_cat.id,
+            ),
+            # A real expense: must count.
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=date(2026, 1, 12),
+                merchant="Migros",
+                amount=-50.0,
+                currency="CHF",
+                category_id=groceries_cat.id,
+            ),
+        ]
+    )
     await db.commit()
 
     result = await stats_service.monthly_stats(db, user_id, year=2026, month=1)
@@ -65,17 +76,27 @@ async def test_transfer_category_excluded_from_yearly_income_expense(db, user_id
     transfer_cat = await _make_category(db, user_id, "Transfer")
     await db.commit()
 
-    db.add_all([
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=date(2026, 3, 1),
-            merchant="Viseca Bill Payment", amount=-500.0, currency="CHF",
-            category_id=transfer_cat.id,
-        ),
-        Transaction(
-            user_id=user_id, account_id=acct.id, date=date(2026, 3, 2),
-            merchant="Employer", amount=6000.0, currency="CHF",
-        ),
-    ])
+    db.add_all(
+        [
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=date(2026, 3, 1),
+                merchant="Viseca Bill Payment",
+                amount=-500.0,
+                currency="CHF",
+                category_id=transfer_cat.id,
+            ),
+            Transaction(
+                user_id=user_id,
+                account_id=acct.id,
+                date=date(2026, 3, 2),
+                merchant="Employer",
+                amount=6000.0,
+                currency="CHF",
+            ),
+        ]
+    )
     await db.commit()
 
     result = await stats_service.yearly_stats(db, user_id, year=2026)

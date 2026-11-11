@@ -4,9 +4,10 @@ Shared between the JWT-authenticated dashboard router (finance.py) and the
 API-key agent router (agent_finance_router.py) so the two surfaces can't
 drift out of sync, same pattern as transaction_service.py.
 """
+
 from __future__ import annotations
 
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.finance import Category, RecurringExpense

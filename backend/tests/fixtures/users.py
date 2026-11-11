@@ -1,4 +1,5 @@
 """Helpers for creating the user rows that foreign keys point at."""
+
 from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession

@@ -8,10 +8,11 @@ GET /openapi.json remains the authoritative source for exact request/
 response schemas. This module exists to give an agent (or a human) a fast,
 readable map of what's available, generated rather than hand-maintained.
 """
+
 from __future__ import annotations
 
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
@@ -42,9 +43,22 @@ _GROUP_LABELS = {
 }
 
 _GROUP_ORDER = [
-    "summary", "stats", "transactions", "categorize", "categories",
-    "recurring", "budgets", "merchants", "accounts", "portfolio", "trade",
-    "goals", "milestones", "watchlist", "import", "gmail",
+    "summary",
+    "stats",
+    "transactions",
+    "categorize",
+    "categories",
+    "recurring",
+    "budgets",
+    "merchants",
+    "accounts",
+    "portfolio",
+    "trade",
+    "goals",
+    "milestones",
+    "watchlist",
+    "import",
+    "gmail",
 ]
 
 
@@ -59,7 +73,7 @@ class RouteInfo:
 
 
 def _group_for(path: str) -> str:
-    rest = path[len(AGENT_PREFIX):].lstrip("/")
+    rest = path[len(AGENT_PREFIX) :].lstrip("/")
     segment = rest.split("/", 1)[0] if rest else "root"
     return segment or "root"
 
@@ -82,10 +96,7 @@ def collect_agent_routes(app: FastAPI) -> list[RouteInfo]:
     """Every /api/agent/* route currently registered on `app`, sorted by
     path then method. This IS the live source of truth; nothing here is
     hand-maintained."""
-    routes = [
-        r for r in app.routes
-        if isinstance(r, APIRoute) and r.path.startswith(AGENT_PREFIX)
-    ]
+    routes = [r for r in app.routes if isinstance(r, APIRoute) and r.path.startswith(AGENT_PREFIX)]
     infos = [_route_info(r) for r in routes]
     infos.sort(key=lambda r: (r.path, r.methods))
     return infos
@@ -214,8 +225,7 @@ def render_summary(app: FastAPI) -> dict:
     for key in _ordered_group_keys(groups):
         label = _GROUP_LABELS.get(key, key.replace("_", " ").title())
         summary[key] = [
-            f"{info.methods[0] if info.methods else '?'} {info.path}: {info.summary}"
-            for info in groups[key]
+            f"{info.methods[0] if info.methods else '?'} {info.path}: {info.summary}" for info in groups[key]
         ]
     summary["_meta"] = [
         "GET /openapi.json is the source of truth for exact request/response schemas.",

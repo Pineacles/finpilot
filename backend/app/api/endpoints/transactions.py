@@ -8,11 +8,11 @@ from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.finance import (
+    CategoryCreate,
+    CategoryResponse,
     TransactionCreate,
     TransactionResponse,
     TransactionUpdate,
-    CategoryCreate,
-    CategoryResponse,
 )
 from app.services import transaction_service
 from app.services.transaction_service import TransactionNotFoundError
@@ -32,9 +32,14 @@ async def list_transactions(
     db: AsyncSession = Depends(get_db),
 ):
     return await transaction_service.list_transactions(
-        db, user.id,
-        category_id=category_id, from_date=from_date, to_date=to_date,
-        search=search, limit=limit, offset=offset,
+        db,
+        user.id,
+        category_id=category_id,
+        from_date=from_date,
+        to_date=to_date,
+        search=search,
+        limit=limit,
+        offset=offset,
     )
 
 

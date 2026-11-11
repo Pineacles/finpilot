@@ -7,9 +7,10 @@ account's balance right now", used by both the dashboard overview
 math (anchor balance + sum of transactions dated strictly *after* the
 anchor date; a naive full-history sum only when no anchor has ever been set).
 """
-from datetime import datetime, timezone
 
-from sqlalchemy import select, and_, func
+from datetime import UTC, datetime
+
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -31,7 +32,11 @@ async def compute_account_balance(db: AsyncSession, user_id: str, account: Accou
     - If no anchor at all: naive sum of every transaction on the account.
     """
     if account.balance is not None and account.balance_date is not None:
-        anchor_date = account.balance_date.date() if isinstance(account.balance_date, datetime) else account.balance_date
+        anchor_date = (
+            account.balance_date.date()
+            if isinstance(account.balance_date, datetime)
+            else account.balance_date
+        )
         delta_result = await db.execute(
             select(func.coalesce(func.sum(Transaction.amount), 0)).where(
                 and_(
@@ -103,7 +108,7 @@ async def set_account_balance(
     account = await get_account(db, user_id, account_id)
     previous = account.balance
     account.balance = balance
-    account.balance_date = datetime.now(timezone.utc)
+    account.balance_date = datetime.now(UTC)
     await db.commit()
     await db.refresh(account)
     return previous, account
@@ -117,13 +122,15 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
     out = []
     for acct in accounts:
         balance = await compute_account_balance(db, user_id, acct)
-        out.append({
-            "id": acct.id,
-            "name": acct.name,
-            "type": acct.type,
-            "currency": acct.currency,
-            "balance": balance,
-            "balance_date": acct.balance_date.isoformat() if acct.balance_date else None,
-            "settlement_patterns": acct.settlement_patterns,
-        })
+        out.append(
+            {
+                "id": acct.id,
+                "name": acct.name,
+                "type": acct.type,
+                "currency": acct.currency,
+                "balance": balance,
+                "balance_date": acct.balance_date.isoformat() if acct.balance_date else None,
+                "settlement_patterns": acct.settlement_patterns,
+            }
+        )
     return out
