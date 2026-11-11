@@ -9,6 +9,7 @@ Model is stored in memory (per-process) and retrained when:
 - Explicitly triggered
 """
 
+import asyncio
 import logging
 import os
 from decimal import Decimal
@@ -135,7 +136,8 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
         ]
     )
 
-    pipeline.fit(filtered_texts, filtered_labels)
+    # CPU-bound: off the event loop, so requests and the job runner keep running during training.
+    await asyncio.to_thread(pipeline.fit, filtered_texts, filtered_labels)
 
     # Build category name -> id mapping
     cat_result = await db.execute(select(Category).where(Category.user_id == user_id))
