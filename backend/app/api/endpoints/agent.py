@@ -12,7 +12,9 @@ from fastapi import APIRouter
 
 from app.api.endpoints.agent_finance_router import router as _finance_router
 from app.api.endpoints.agent_portfolio_router import router as _portfolio_router
+from app.api.endpoints.portfolio_import import agent_router as _portfolio_import_router
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 router.include_router(_finance_router)
 router.include_router(_portfolio_router)
+router.include_router(_portfolio_import_router)

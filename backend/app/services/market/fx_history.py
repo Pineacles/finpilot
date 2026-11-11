@@ -6,6 +6,7 @@ in memory (a restart refetches); the `quotes` table keeps only the latest price 
 
 import logging
 import time
+from bisect import bisect_right
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -17,6 +18,23 @@ from app.services.market.yahoo import chart_get, describe_error
 logger = logging.getLogger(__name__)
 
 HISTORY_TTL = 3600.0
+
+
+class DatedSeries:
+    """A dated series with "exact date, else nearest earlier" lookups (binary search)."""
+
+    def __init__(self, data: dict[str, Decimal]) -> None:
+        self.dates = sorted(data)
+        self.values = [data[d] for d in self.dates]
+
+    def at(self, day: str) -> tuple[Decimal | None, bool]:
+        """(value, exact). Value is None when nothing is dated on or before `day`."""
+        i = bisect_right(self.dates, day)
+        if i == 0:
+            return None, False
+        return self.values[i - 1], self.dates[i - 1] == day
+
+
 _cache: dict[tuple[str, str], tuple[float, dict[str, Decimal]]] = {}
 
 

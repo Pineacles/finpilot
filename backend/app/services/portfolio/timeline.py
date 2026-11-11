@@ -1,6 +1,5 @@
 """Day-by-day portfolio value rebuilt from the trade log and historical prices."""
 
-from bisect import bisect_right
 from collections import defaultdict
 from decimal import Decimal
 from typing import Any
@@ -11,32 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockTransaction
 from app.services.market.currency import get_cached_fx_rate, get_fx_rate, normalize_currency
-from app.services.market.fx_history import get_fx_history
+from app.services.market.fx_history import DatedSeries, get_fx_history
 from app.services.market.prices import get_history
 from app.services.user_time import get_base_currency, user_today
 
 _CASH_TYPES = ("dividend", "fee", "interest")
 
 
-class _Series:
-    """A dated series with "exact date, else nearest earlier" lookups (binary search)."""
-
-    def __init__(self, data: dict[str, Decimal]) -> None:
-        self.dates = sorted(data)
-        self.values = [data[d] for d in self.dates]
-
-    def at(self, day: str) -> tuple[Decimal | None, bool]:
-        """(value, exact). Value is None when nothing is dated on or before `day`."""
-        i = bisect_right(self.dates, day)
-        if i == 0:
-            return None, False
-        return self.values[i - 1], self.dates[i - 1] == day
-
-
 class _Fx:
     """Converts to the base currency at each date's rate and remembers when it had to fall back."""
 
-    def __init__(self, base: str, history: dict[str, _Series], current: dict[str, Decimal]) -> None:
+    def __init__(self, base: str, history: dict[str, DatedSeries], current: dict[str, Decimal]) -> None:
         self.base = base
         self.history = history
         self.current = current
@@ -70,12 +54,12 @@ async def _current_rate(ccy: str, base: str) -> Decimal | None:
 
 
 async def _build_fx(base: str, currencies: set[str], yf_range: str) -> _Fx:
-    history: dict[str, _Series] = {}
+    history: dict[str, DatedSeries] = {}
     current: dict[str, Decimal] = {}
     for ccy in sorted(currencies - {base}):
         data = await get_fx_history(ccy, base, yf_range)
         if data:
-            history[ccy] = _Series(data)
+            history[ccy] = DatedSeries(data)
         rate = await _current_rate(ccy, base)
         if rate is not None:
             current[ccy] = rate
@@ -106,11 +90,11 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
     yf_range = _history_range(days_needed)
 
     symbols = {t.symbol for t in all_trades if t.symbol != "CASH"}
-    price_history: dict[str, _Series] = {}
+    price_history: dict[str, DatedSeries] = {}
     for sym in symbols:
         hist = await get_history(sym, range=yf_range, interval="1d")
         if hist:
-            price_history[sym] = _Series({h["date"]: to_decimal(h["close"]) for h in hist})
+            price_history[sym] = DatedSeries({h["date"]: to_decimal(h["close"]) for h in hist})
 
     symbol_currency = {t.symbol: t.currency for t in all_trades if t.symbol != "CASH"}
     # Subunit codes (GBp) are normalized to their major currency inside `_Fx`: a pence trade

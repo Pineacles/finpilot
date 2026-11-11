@@ -42,8 +42,9 @@ def _order(t: StockTransaction) -> tuple[object, int, str, str]:
     return (t.executed_at, _TYPE_RANK.get(t.type, 1), t.external_ref or "", t.id)
 
 
-def replay(symbol: str, trades: Iterable[StockTransaction]) -> Holding | None:
-    """Fold buys and sells in time order; None when nothing is held at the end."""
+def _fold(
+    symbol: str, trades: Iterable[StockTransaction], rejected: list[StockTransaction] | None
+) -> Holding | None:
     qty, avg, currency = ZERO, ZERO, ""
     for t in sorted((t for t in trades if t.type in ("buy", "sell")), key=_order):
         if t.type == "buy":
@@ -52,14 +53,29 @@ def replay(symbol: str, trades: Iterable[StockTransaction]) -> Holding | None:
             qty, currency = new_qty, currency or t.currency
             continue
         if t.quantity > qty:
-            raise NegativePositionError(symbol, t.executed_at.date().isoformat(), qty, t.quantity)
+            if rejected is None:
+                raise NegativePositionError(symbol, t.executed_at.date().isoformat(), qty, t.quantity)
+            rejected.append(t)
+            continue
         qty -= t.quantity
         if qty <= 0:  # closed: the next buy starts a fresh position
             qty, avg, currency = ZERO, ZERO, ""
     return Holding(qty, avg, currency) if qty > 0 else None
 
 
-async def _load(
+def replay(symbol: str, trades: Iterable[StockTransaction]) -> Holding | None:
+    """Fold buys and sells in time order; None when nothing is held at the end."""
+    return _fold(symbol, trades, None)
+
+
+def unsellable(symbol: str, trades: Iterable[StockTransaction]) -> list[StockTransaction]:
+    """The sells that would take the position negative, skipped one by one (imports report them)."""
+    rejected: list[StockTransaction] = []
+    _fold(symbol, trades, rejected)
+    return rejected
+
+
+async def load_trades(
     db: AsyncSession, user_id: str, account_id: str, symbols: Sequence[str]
 ) -> dict[str, list[StockTransaction]]:
     rows = (
@@ -101,7 +117,7 @@ async def recompute_positions(
     wanted = sorted({s for s in symbols if s != "CASH"})
     if not wanted:
         return
-    grouped = await _load(db, user_id, account_id, wanted)
+    grouped = await load_trades(db, user_id, account_id, wanted)
     holdings = {sym: replay(sym, grouped[sym]) for sym in wanted}  # all or nothing
     existing = {
         p.symbol: p

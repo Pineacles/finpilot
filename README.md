@@ -28,8 +28,12 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
   purchases it covers; a difference goes to the review queue. The app shows what is currently owed
   on each card.
 - **Portfolio**: positions and trades with live Yahoo Finance quotes, staleness and FX warnings,
-  asset-type classification (equity, ETF, index, ...), value timeline and price charts, and an
-  optional public read-only share link.
+  asset-type classification (equity, ETF, index, ...), value timeline (each date at that date's
+  exchange rate) and price charts, and an optional public read-only share link. Holdings are
+  entered by hand or imported from a broker's transaction export (Excel or CSV): a built-in
+  profile for the Saxo transactions export, or a column mapping for any other broker. Imports are
+  previewed first, idempotent (the broker's transaction id is the key) and undoable per batch.
+  Edits and deletes of trades recompute positions and cash from the trade log.
 - **Gmail poller**: reads bank notification emails over IMAP and records the transactions.
 - **Planning**: monthly and yearly statistics, budgets, savings goals with milestones, recurring
   payment detection with an upcoming-payments view, and a watchlist.
