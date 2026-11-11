@@ -24,7 +24,7 @@ async def test_currency_mismatch_returns_422_with_suggestion(db, user_id):
     quote = {"price": 10.0, "currency": "GBP", "name": "Vodafone"}
     body = TradeRequest(symbol="VOD", type="buy", quantity=1, currency="USD", deduct_from_cash=False)
 
-    with patch("app.services.portfolio_service.get_quote", return_value=quote):
+    with patch("app.services.portfolio.trades.get_quote", return_value=quote):
         with pytest.raises(HTTPException) as exc_info:
             await trade_endpoint(body=body, user=FakeUser(user_id), db=db)
 
@@ -49,8 +49,8 @@ async def test_confirm_currency_true_proceeds_with_quote_currency(db, user_id):
     )
 
     with (
-        patch("app.services.portfolio_service.get_quote", return_value=quote),
-        patch("app.services.portfolio_service.get_fx_rate", return_value=1.15),
+        patch("app.services.portfolio.trades.get_quote", return_value=quote),
+        patch("app.services.portfolio.trades.get_fx_rate", return_value=1.15),
     ):
         result = await trade_endpoint(body=body, user=FakeUser(user_id), db=db)
 
@@ -64,8 +64,8 @@ async def test_matching_currency_does_not_raise(db, user_id):
     body = TradeRequest(symbol="TEST", type="buy", quantity=1, currency="USD", deduct_from_cash=False)
 
     with (
-        patch("app.services.portfolio_service.get_quote", return_value=quote),
-        patch("app.services.portfolio_service.get_fx_rate", return_value=0.9),
+        patch("app.services.portfolio.trades.get_quote", return_value=quote),
+        patch("app.services.portfolio.trades.get_fx_rate", return_value=0.9),
     ):
         result = await trade_endpoint(body=body, user=FakeUser(user_id), db=db)
 

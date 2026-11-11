@@ -39,6 +39,7 @@ dev = [
     "mypy",
     "pip-audit",
     "types-python-dateutil",
+    "respx>=0.23.1",
 ]
 
 [tool.uv]
@@ -99,6 +100,8 @@ module = [
     "app.ingest.*",
     "app.mail.*",
     "app.services.auth.*",
+    "app.services.portfolio.*",
+    "app.services.market.*",
     "app.jobs.*",
     "app.cli.*",
 ]
@@ -125,7 +128,6 @@ module = [
     "app.services.csv_import",
     "app.services.gmail_poller",
     "app.services.mapped_import",
-    "app.services.portfolio_service",
     "app.services.defaults",
     "app.services.seed_merchants",
     "app.services.stats_service",

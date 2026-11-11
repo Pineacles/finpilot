@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
-from app.services import watchlist_service
-from app.services.watchlist_service import (
+from app.services.market import watchlist as watchlist_service
+from app.services.market.watchlist import (
     WatchlistDuplicateError,
     WatchlistInvalidSymbolError,
     WatchlistItemNotFoundError,
@@ -21,7 +21,7 @@ _QUOTE = {"price": 250.0, "currency": "USD", "name": "Tesla Inc.", "change": 5.0
 
 
 async def test_add_and_list_watchlist_item(db, user_id):
-    with patch("app.services.watchlist_service.get_quote", return_value=_QUOTE):
+    with patch("app.services.market.watchlist.get_quote", return_value=_QUOTE):
         added = await watchlist_service.add_watchlist_item(db, user_id, "tsla")
         assert added["symbol"] == "TSLA"
         assert added["price"] == 250.0
@@ -34,7 +34,7 @@ async def test_add_and_list_watchlist_item(db, user_id):
 
 
 async def test_add_duplicate_symbol_rejected(db, user_id):
-    with patch("app.services.watchlist_service.get_quote", return_value=_QUOTE):
+    with patch("app.services.market.watchlist.get_quote", return_value=_QUOTE):
         await watchlist_service.add_watchlist_item(db, user_id, "TSLA")
         with pytest.raises(WatchlistDuplicateError):
             await watchlist_service.add_watchlist_item(db, user_id, "TSLA")
@@ -42,13 +42,13 @@ async def test_add_duplicate_symbol_rejected(db, user_id):
 
 async def test_add_invalid_symbol_rejected(db, user_id):
     """POST must validate the symbol has a fetchable quote before adding."""
-    with patch("app.services.watchlist_service.get_quote", return_value=None):
+    with patch("app.services.market.watchlist.get_quote", return_value=None):
         with pytest.raises(WatchlistInvalidSymbolError):
             await watchlist_service.add_watchlist_item(db, user_id, "NOTATICKER")
 
 
 async def test_remove_by_symbol(db, user_id):
-    with patch("app.services.watchlist_service.get_quote", return_value=_QUOTE):
+    with patch("app.services.market.watchlist.get_quote", return_value=_QUOTE):
         await watchlist_service.add_watchlist_item(db, user_id, "TSLA")
         await watchlist_service.remove_watchlist_item(db, user_id, "TSLA")
         items = await watchlist_service.list_watchlist(db, user_id)
@@ -61,7 +61,7 @@ async def test_remove_nonexistent_raises(db, user_id):
 
 
 async def test_watchlist_scoped_per_user(db, user_id):
-    with patch("app.services.watchlist_service.get_quote", return_value=_QUOTE):
+    with patch("app.services.market.watchlist.get_quote", return_value=_QUOTE):
         await watchlist_service.add_watchlist_item(db, user_id, "TSLA")
         other_items = await watchlist_service.list_watchlist(db, "00000000-0000-4000-8000-000000000009")
     assert other_items == []

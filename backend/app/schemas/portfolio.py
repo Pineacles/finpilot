@@ -1,5 +1,5 @@
 """Response schemas for portfolio positions, trades, and valuation
-(app.api.endpoints.portfolio / app.services.portfolio_service)."""
+(app.api.endpoints.portfolio / app.services.portfolio)."""
 
 from pydantic import BaseModel
 

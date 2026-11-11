@@ -24,9 +24,19 @@ from app.models.user import User
 from app.schemas.import_profile import ColumnMappingSchema, CsvPreviewResponse, ImportProfileResponse
 from app.schemas.portfolio import PortfolioResponse
 from app.schemas.watchlist import WatchlistItemOut
-from app.services import import_profile_service, mapped_import, portfolio_service, watchlist_service
+from app.services import import_profile_service, mapped_import
+from app.services.market import watchlist as watchlist_service
+from app.services.market.watchlist import (
+    WatchlistDuplicateError,
+    WatchlistInvalidSymbolError,
+    WatchlistItemNotFoundError,
+)
 from app.services.ownership import get_owned
-from app.services.portfolio_service import (
+from app.services.portfolio import positions as position_svc
+from app.services.portfolio import trade_log
+from app.services.portfolio import trades as trade_svc
+from app.services.portfolio import valuation as valuation_svc
+from app.services.portfolio.errors import (
     CurrencyMismatchError,
     FxRateUnavailableError,
     InsufficientCashError,
@@ -36,11 +46,6 @@ from app.services.portfolio_service import (
     suggest_ticker_suffix,
 )
 from app.services.user_time import user_today
-from app.services.watchlist_service import (
-    WatchlistDuplicateError,
-    WatchlistInvalidSymbolError,
-    WatchlistItemNotFoundError,
-)
 
 router = APIRouter(tags=["agent"])
 
@@ -67,7 +72,7 @@ async def agent_portfolio(
     flags, and a `warnings` list for any failed price/FX lookups (never
     silent; see PortfolioResponse.warnings).
     For a smaller human-readable digest, see GET /summary/portfolio."""
-    return await portfolio_service.get_portfolio(db, user.id)
+    return await valuation_svc.get_portfolio(db, user.id)
 
 
 # ── Portfolio Trades ─────────────────────────────────────────────
@@ -94,7 +99,7 @@ async def agent_trade(
 ):
     """Execute a portfolio trade. Same as dashboard but with API key auth."""
     try:
-        return await portfolio_service.execute_trade(
+        return await trade_svc.execute_trade(
             db,
             user.id,
             symbol=body.symbol,
@@ -160,7 +165,7 @@ async def agent_trades(
     db: AsyncSession = Depends(get_db),
 ):
     """Trade history."""
-    trades = await portfolio_service.list_stock_transactions(db, user.id, symbol=symbol, limit=limit)
+    trades = await trade_log.list_stock_transactions(db, user.id, symbol=symbol, limit=limit)
     return [
         {
             "id": t.id,
@@ -195,7 +200,7 @@ async def agent_update_trade(
 ):
     """Update a stock transaction."""
     try:
-        txn = await portfolio_service.update_trade(db, user.id, trade_id, body.model_dump())
+        txn = await trade_log.update_trade(db, user.id, trade_id, body.model_dump())
     except TradeNotFoundError:
         raise HTTPException(status_code=404, detail="Trade not found")
     except ValueError as e:
@@ -211,7 +216,7 @@ async def agent_delete_trade(
 ):
     """Delete a stock transaction."""
     try:
-        await portfolio_service.delete_trade(db, user.id, trade_id)
+        await trade_log.delete_trade(db, user.id, trade_id)
     except TradeNotFoundError:
         raise HTTPException(status_code=404, detail="Trade not found")
     return {"status": "deleted", "id": trade_id}
@@ -578,8 +583,8 @@ async def goals_progress(
     sg_result = await db.execute(select(SavingsGoal).where(SavingsGoal.user_id == user.id))
 
     # Total wealth (portfolio + cash + bank balance), shared with the
-    # dashboard's savings-goal endpoints (finance.py) via portfolio_service.
-    total_wealth = await portfolio_service.compute_total_wealth(db, user.id)
+    # dashboard's savings-goal endpoints (finance.py) via portfolio.positions.
+    total_wealth = await position_svc.compute_total_wealth(db, user.id)
 
     for g in sg_result.scalars().all():
         pct_used = (total_wealth / g.target_amount * 100) if g.target_amount else ZERO
@@ -785,8 +790,8 @@ async def resync_currencies(
         unchanged: [symbols]
         flagged:   [{symbol, reason}]
     """
-    from app.services.currency import normalize_currency
-    from app.services.prices import get_quote
+    from app.services.market.currency import normalize_currency
+    from app.services.market.prices import get_quote
 
     result = await db.execute(select(StockPosition).where(StockPosition.user_id == user.id))
     positions = result.scalars().all()

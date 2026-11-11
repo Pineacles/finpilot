@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.services import classification as classification_svc
+from app.services.market import classification as classification_svc
 
 
 async def test_set_and_get_classification(db, user_id):
@@ -86,20 +86,22 @@ async def test_cash_classified_as_cash(db, user_id):
 
 async def test_unknown_symbol_falls_back_to_equity_when_yahoo_fails(db, user_id):
     """If yfinance lookup fails, fallback is 'equity': safe default for analysis."""
-    with patch("app.services.classification._fetch_quote_type_from_yahoo", return_value=None):
+    with patch("app.services.market.classification._fetch_quote_type_from_yahoo", return_value=None):
         asset_type, _ = await classification_svc.auto_detect_asset_type("OBSCURE-TICKER-XYZ")
     assert asset_type == "equity"
 
 
 async def test_yahoo_quote_type_maps_correctly(db, user_id):
-    with patch("app.services.classification._fetch_quote_type_from_yahoo", return_value="EQUITY"):
+    with patch("app.services.market.classification._fetch_quote_type_from_yahoo", return_value="EQUITY"):
         at, _ = await classification_svc.auto_detect_asset_type("MSFT")
         assert at == "equity"
 
-    with patch("app.services.classification._fetch_quote_type_from_yahoo", return_value="ETF"):
+    with patch("app.services.market.classification._fetch_quote_type_from_yahoo", return_value="ETF"):
         at, _ = await classification_svc.auto_detect_asset_type("FOO")
         assert at == "etf"
 
-    with patch("app.services.classification._fetch_quote_type_from_yahoo", return_value="CRYPTOCURRENCY"):
+    with patch(
+        "app.services.market.classification._fetch_quote_type_from_yahoo", return_value="CRYPTOCURRENCY"
+    ):
         at, _ = await classification_svc.auto_detect_asset_type("DOGE-USD")
         assert at == "crypto"

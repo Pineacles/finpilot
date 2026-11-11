@@ -2,7 +2,7 @@
 total wealth (portfolio + cash + bank balance), not the manual
 SavingsGoal.current_amount column, which the UI never updates and so stays
 0 forever. Mirrors agent_portfolio_router.goals_progress's computation via
-the shared app.services.portfolio_service.compute_total_wealth.
+the shared app.services.portfolio.positions.compute_total_wealth.
 
 Endpoint handlers called directly (no HTTP transport), matching the pattern
 in tests/api/test_agent_scoping.py.

@@ -21,8 +21,9 @@ from app.schemas.dashboard import (
     SetBalanceResponse,
     SettlementPatternsRequest,
 )
-from app.services import account_service, portfolio_service
+from app.services import account_service
 from app.services.account_service import AccountNotFoundError
+from app.services.market.quote_store import last_price_major, load_quotes
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -35,12 +36,9 @@ async def get_overview(
     # Portfolio
     result = await db.execute(select(StockPosition).where(StockPosition.user_id == user.id))
     positions = result.scalars().all()
-    stored = await portfolio_service.load_quotes(db, {p.symbol for p in positions})
+    stored = await load_quotes(db, {p.symbol for p in positions})
     portfolio_value = sum(
-        (
-            (portfolio_service.last_price_major(stored.get(p.symbol)) or p.avg_cost_price) * p.quantity
-            for p in positions
-        ),
+        ((last_price_major(stored.get(p.symbol)) or p.avg_cost_price) * p.quantity for p in positions),
         ZERO,
     )
     portfolio_cost = sum((p.avg_cost_price * p.quantity for p in positions), ZERO)

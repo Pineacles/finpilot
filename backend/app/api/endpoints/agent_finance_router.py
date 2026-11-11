@@ -41,7 +41,6 @@ from app.services import (
     account_service,
     budget_service,
     merchant_service,
-    portfolio_service,
     recurring_detection,
     recurring_service,
     stats_service,
@@ -49,6 +48,7 @@ from app.services import (
 )
 from app.services.account_service import AccountNotFoundError
 from app.services.budget_service import BudgetNotFoundError
+from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.merchant_service import MerchantNotFoundError
 from app.services.recurring_service import RecurringNotFoundError
 from app.services.stats_service import exclude_transfer_category, get_transfer_category_ids
@@ -196,10 +196,10 @@ async def portfolio_summary(
     stock_positions = [p for p in positions if p.symbol != "CASH"]
     cash_pos = next((p for p in positions if p.symbol == "CASH"), None)
 
-    stored = await portfolio_service.load_quotes(db, {p.symbol for p in stock_positions})
+    stored = await load_quotes(db, {p.symbol for p in stock_positions})
 
     def last_price(p: StockPosition) -> Decimal | None:
-        return portfolio_service.last_price_major(stored.get(p.symbol))
+        return last_price_major(stored.get(p.symbol))
 
     total_value = sum(((last_price(p) or p.avg_cost_price) * p.quantity for p in stock_positions), ZERO)
     total_cost = sum((p.avg_cost_price * p.quantity for p in stock_positions), ZERO)

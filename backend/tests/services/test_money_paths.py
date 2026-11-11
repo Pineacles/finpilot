@@ -138,7 +138,7 @@ def test_numeric_column_types_return_decimal(name):
 
 async def test_store_quote_keeps_pence_code_real_timestamp_and_clamps_change_pct(db):
     from app.models.portfolio import Quote
-    from app.services import portfolio_service
+    from app.services.market import quote_store
 
     fetched = dt.datetime(2026, 3, 1, 12, 0, tzinfo=dt.UTC)
     quote = {
@@ -151,7 +151,7 @@ async def test_store_quote_keeps_pence_code_real_timestamp_and_clamps_change_pct
         "as_of": fetched,
         "quote_fetch_failed": True,  # cached fallback, not a fresh fetch
     }
-    await portfolio_service.store_quote(db, "SHEL.L", quote)
+    await quote_store.store_quote(db, "SHEL.L", quote)
 
     row = await db.get(Quote, "SHEL.L")
     assert row is not None
@@ -161,4 +161,4 @@ async def test_store_quote_keeps_pence_code_real_timestamp_and_clamps_change_pct
     assert row.change_pct is None
     assert row.as_of == fetched
     assert row.fetched_at == fetched
-    assert portfolio_service.last_price_major(row) == Decimal("33.405")
+    assert quote_store.last_price_major(row) == Decimal("33.405")

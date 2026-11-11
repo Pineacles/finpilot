@@ -1,7 +1,7 @@
 """Portfolio endpoints: positions, trades, cash, live prices, charts.
 
 Business logic (valuation, trade execution, CRUD) lives in
-app.services.portfolio_service; this router just parses/validates requests,
+app.services.portfolio; this router just parses/validates requests,
 calls the service, and shapes HTTP responses/errors.
 """
 
@@ -27,8 +27,14 @@ from app.schemas.portfolio import (
     TradeHistoryItem,
     ValueTimelinePoint,
 )
-from app.services import portfolio_service
-from app.services.portfolio_service import (
+from app.services.market.prices import get_history
+from app.services.portfolio import positions as position_svc
+from app.services.portfolio import snapshots as snapshot_svc
+from app.services.portfolio import timeline as timeline_svc
+from app.services.portfolio import trade_log
+from app.services.portfolio import trades as trade_svc
+from app.services.portfolio import valuation as valuation_svc
+from app.services.portfolio.errors import (
     CurrencyMismatchError,
     FxRateUnavailableError,
     InsufficientCashError,
@@ -37,7 +43,6 @@ from app.services.portfolio_service import (
     PositionNotFoundError,
     suggest_ticker_suffix,
 )
-from app.services.prices import get_history
 from app.services.user_time import get_base_currency
 
 router = APIRouter(prefix="/api/dashboard/portfolio", tags=["portfolio"])
@@ -71,7 +76,7 @@ async def get_portfolio(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await portfolio_service.get_portfolio(db, user.id)
+    return await valuation_svc.get_portfolio(db, user.id)
 
 
 # ── Trade (buy/sell/deposit/withdraw) ────────────────────────────
@@ -86,7 +91,7 @@ async def execute_trade(
 ):
     """Record a trade. Supports buy, sell, deposit (cash), withdraw (cash)."""
     try:
-        return await portfolio_service.execute_trade(
+        return await trade_svc.execute_trade(
             db,
             user.id,
             symbol=body.symbol,
@@ -158,9 +163,9 @@ async def get_trades(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    trades = await portfolio_service.list_stock_transactions(db, user.id, symbol=symbol, limit=limit)
+    trades = await trade_log.list_stock_transactions(db, user.id, symbol=symbol, limit=limit)
     base = await get_base_currency(db, user.id)
-    fx = await portfolio_service.get_fx_rates_for_trades(trades, base)
+    fx = await trade_log.get_fx_rates_for_trades(trades, base)
     one = Decimal(1)
 
     return [
@@ -192,7 +197,7 @@ async def update_position(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        await portfolio_service.update_position(db, user.id, position_id, body.model_dump())
+        await position_svc.update_position(db, user.id, position_id, body.model_dump())
     except PositionNotFoundError:
         raise HTTPException(status_code=404, detail="Position not found")
     return {"status": "ok"}
@@ -205,7 +210,7 @@ async def delete_position(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        await portfolio_service.delete_position(db, user.id, position_id)
+        await position_svc.delete_position(db, user.id, position_id)
     except PositionNotFoundError:
         raise HTTPException(status_code=404, detail="Position not found")
     return {"status": "ok"}
@@ -247,7 +252,7 @@ async def get_value_timeline(
     db: AsyncSession = Depends(get_db),
 ):
     """Build day-by-day portfolio value from actual transactions + historical prices."""
-    return await portfolio_service.build_value_timeline(db, user.id)
+    return await timeline_svc.build_value_timeline(db, user.id)
 
 
 class ClassifyRequest(BaseModel):
@@ -283,7 +288,7 @@ async def set_classification(
     db: AsyncSession = Depends(get_db),
 ):
     """User sets/overrides a symbol's asset_type. Auto-classifier won't overwrite this."""
-    from app.services import classification as classification_svc
+    from app.services.market import classification as classification_svc
 
     try:
         row = await classification_svc.set_classification(db, user.id, symbol, body.asset_type, source="user")
@@ -298,7 +303,7 @@ async def backfill_classifications(
     db: AsyncSession = Depends(get_db),
 ):
     """Classify every symbol the user has touched that isn't already classified."""
-    from app.services import classification as classification_svc
+    from app.services.market import classification as classification_svc
 
     return await classification_svc.backfill_user_classifications(db, user.id)
 
@@ -315,7 +320,7 @@ async def get_live_prices(
 
     Prices come from Yahoo Finance (yfinance), cached for a few seconds.
     """
-    from app.services.prices import get_quotes_batch
+    from app.services.market.prices import get_quotes_batch
 
     result = await db.execute(
         select(StockPosition).where(
@@ -361,7 +366,7 @@ async def get_portfolio_history(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await portfolio_service.get_portfolio_history(db, user.id, days=days)
+    return await snapshot_svc.get_portfolio_history(db, user.id, days=days)
 
 
 # ── Public sharing ──────────────────────────────────────────────

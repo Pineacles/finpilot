@@ -27,7 +27,7 @@ class FakeUser:
 
 
 async def test_add_list_delete_roundtrip(db, user_id):
-    with patch("app.services.watchlist_service.get_quote", return_value=_QUOTE):
+    with patch("app.services.market.watchlist.get_quote", return_value=_QUOTE):
         added = await add_to_watchlist(WatchlistAddRequest(symbol="tsla"), user=FakeUser(user_id), db=db)
         assert added["symbol"] == "TSLA"
 
@@ -40,7 +40,7 @@ async def test_add_list_delete_roundtrip(db, user_id):
 
 
 async def test_add_duplicate_returns_409(db, user_id):
-    with patch("app.services.watchlist_service.get_quote", return_value=_QUOTE):
+    with patch("app.services.market.watchlist.get_quote", return_value=_QUOTE):
         await add_to_watchlist(WatchlistAddRequest(symbol="TSLA"), user=FakeUser(user_id), db=db)
         with pytest.raises(HTTPException) as exc_info:
             await add_to_watchlist(WatchlistAddRequest(symbol="TSLA"), user=FakeUser(user_id), db=db)
@@ -48,7 +48,7 @@ async def test_add_duplicate_returns_409(db, user_id):
 
 
 async def test_add_invalid_symbol_returns_400(db, user_id):
-    with patch("app.services.watchlist_service.get_quote", return_value=None):
+    with patch("app.services.market.watchlist.get_quote", return_value=None):
         with pytest.raises(HTTPException) as exc_info:
             await add_to_watchlist(WatchlistAddRequest(symbol="NOTATICKER"), user=FakeUser(user_id), db=db)
     assert exc_info.value.status_code == 400
