@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from tests.fixtures.users import ensure_user
 from app.models.account import Account
 from app.models.finance import RecurringExpense, Transaction
 from app.services import recurring_detection
@@ -17,6 +18,7 @@ def _txn(user_id, account_id, d, amount, merchant="Netflix", currency="CHF"):
 
 
 async def _make_account(db, user_id: str, name: str = "Bank") -> Account:
+    await ensure_user(db, user_id)
     acct = Account(user_id=user_id, name=name, type="bank", currency="CHF")
     db.add(acct)
     await db.flush()

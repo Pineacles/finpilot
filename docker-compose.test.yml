@@ -1,0 +1,22 @@
+# Throwaway Postgres for the backend test suite. Not for production.
+#   docker compose -f docker-compose.test.yml up -d
+#   export TEST_DATABASE_URL=postgresql+asyncpg://finpilot_test:finpilot_test@127.0.0.1:55432/finpilot_test
+name: finpilot-test
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+    environment:
+      POSTGRES_USER: finpilot_test
+      POSTGRES_PASSWORD: finpilot_test
+      POSTGRES_DB: finpilot_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finpilot_test -d finpilot_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

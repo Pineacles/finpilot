@@ -40,10 +40,6 @@ async def test_sync_upserts_positions_and_updates_cash(db, user_id, saxo_adapter
     from app.models.stock import StockPosition
     from sqlalchemy import select, and_
 
-    # Insert a fake user row so FK constraints pass on Postgres; SQLite is lax.
-    from app.models.user import User
-    db.add(User(id=user_id, email=f"{user_id}@t.test", password_hash="x",
-                api_key=f"apikey-{user_id}", display_name="t"))
     await db.commit()
 
     broker_account = BrokerAccount(external_id="AK", display_name="SIM", currency="EUR", environment="sim")

@@ -15,15 +15,12 @@ from __future__ import annotations
 import pytest
 
 from app.models.account import Account
-from app.models.user import User
+from tests.fixtures.users import ensure_user
 from app.services import settings as settings_svc
 
 
 async def _seed_user(db, user_id):
-    db.add(User(
-        id=user_id, email=f"{user_id}@t.test",
-        password_hash="x", api_key=f"apikey-{user_id}", display_name="t",
-    ))
+    await ensure_user(db, user_id)
     await db.commit()
 
 
