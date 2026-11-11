@@ -9,7 +9,7 @@ and expose a narrow API for a personal AI agent.
 
 ![Dashboard overview](docs/screenshots/dashboard.png)
 
-The screenshots use a deterministic, fully synthetic demo dataset (`backend/seed.py --demo`).
+The screenshots use a deterministic, fully synthetic demo dataset (`python -m app.cli demo-data`, see below).
 
 ## What it does
 
@@ -57,7 +57,21 @@ Architecture, data model and integrations are described in [docs/architecture.md
 ```bash
 cp .env.example .env        # set POSTGRES_PASSWORD, TOKEN_ENCRYPTION_KEY, APP_ORIGINS (see below)
 docker compose up -d        # web on :3010, api on :8001
-docker compose exec -e SEED_PASSWORD='choose-a-password' api python seed.py --demo
+# create your user: the password is prompted for (twice), never passed as an argument
+docker compose exec api python -m app.cli create-user --email you@example.com --display-name "Your Name"
+# non-interactive: docker compose exec -T api python -m app.cli create-user ... --password-stdin < password.txt
+```
+
+Passwords need 12 to 1024 characters. Other operator commands (run `python -m app.cli --help`):
+`delete-user`, `reset-password`, `unlock-user`, `list-users`, `enable-totp`, `disable-totp`,
+`new-recovery-codes`, `create-agent-key` (the key is printed once; scopes `read`, `write`, `ingest`,
+and `--ingest-source` for ingest keys), `list-agent-keys`, `revoke-agent-key`.
+
+To look around with invented data, add it to a fresh user (it refuses a user that already has
+transactions unless `--force`; never use it on a real account):
+
+```bash
+docker compose exec api python -m app.cli demo-data --email you@example.com
 ```
 
 ## Configuration

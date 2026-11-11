@@ -1,0 +1,49 @@
+"""`python -m app.cli`: user lifecycle and operator commands (plan D.10).
+
+Passwords are never accepted as arguments: they are prompted with getpass (twice) or read
+from the first line of stdin with `--password-stdin`. Every command writes an audit row
+with `actor_kind = 'cli'`. Commands are thin: the logic lives in `app.services`.
+"""
+
+import argparse
+import asyncio
+from collections.abc import Sequence
+
+from app.cli import demo, jobs, keys, totp, users
+from app.cli.context import CliError, Context
+from app.services.auth.admin import AdminError
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m app.cli", description="FinPilot operator commands")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    for module in (users, totp, keys, demo, jobs):
+        module.register(sub)
+    return parser
+
+
+async def execute(ctx: Context, args: argparse.Namespace) -> int:
+    """Run one parsed command on `ctx` and commit. Errors roll back and return exit code 1."""
+    try:
+        code: int = await args.handler(ctx, args)
+        await ctx.db.commit()
+        return code
+    except (CliError, AdminError) as exc:
+        await ctx.db.rollback()
+        print(f"error: {exc}", file=ctx.err)
+        return 1
+
+
+async def _run(args: argparse.Namespace) -> int:
+    from app.core.database import async_session, engine
+
+    try:
+        async with async_session() as db:
+            return await execute(Context(db=db), args)
+    finally:
+        await engine.dispose()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return asyncio.run(_run(args))
