@@ -42,7 +42,7 @@ class BatchDetail(BatchSummary):
 
 
 class ReviewItem(BaseModel):
-    kind: str  # batch | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule
+    kind: str  # batch | card_statement | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule
     id: str
     reason: str
     account_id: str | None = None
@@ -51,7 +51,7 @@ class ReviewItem(BaseModel):
     detail: dict[str, Any] = Field(default_factory=dict)
     actions: list[str] = Field(
         default_factory=list
-    )  # restore | swap_match | assign_account | reparse | dismiss
+    )  # restore | swap_match | assign_account | reparse | dismiss | resolve
 
 
 class ReviewQueue(BaseModel):

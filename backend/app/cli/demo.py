@@ -4,7 +4,7 @@ Everything here is invented: no real person, employer, account number or figure.
 is deterministic (fixed RNG seed and a fixed calendar window), so two runs on fresh users
 give identical results. Each month is written as a synthetic CSV file and goes through
 `ingest_statement_file`, the same pipeline a real import uses. The card bill on the bank side is
-marked as a settlement by a rule until the card settlement package links bills to cards.
+recognised as that card's bill by the card's settlement settings, so it never counts as spending.
 """
 
 import argparse
@@ -157,7 +157,7 @@ def bank_month(rng: random.Random, year: int, month: int, card_total: Decimal) -
         ),
         row(3, "Standing order travelcard", "Example Rail", Decimal("-79.00"), "ICDT", "rail"),
         row(15, "Mobile payment to a friend", "Friend A", -_money(rng.uniform(10, 60)), "", "friend"),
-        # A rule marks this row as a settlement, so it never counts as spending.
+        # The card's settlement settings recognise this row as the bill, so it never counts as spending.
         row(28, SETTLEMENT_TEXT, "Example Card Issuer", -card_total, "ICDT", "card"),
     ]
 
@@ -318,6 +318,9 @@ async def build_demo_data(db: AsyncSession, user: User) -> None:
     bank = await _account(db, user.id, BANK_NAME, "bank")
     card = await _account(db, user.id, CARD_NAME, "card")
     broker = await _account(db, user.id, BROKER_NAME, "broker")
+    card.settlement_account_id = bank.id
+    card.settlement_match = {"patterns": [SETTLEMENT_TEXT.lower()]}
+    await db.flush()
     existing_rules = await rules.list_rules(db, user.id)
     if not any(r.pattern == SETTLEMENT_TEXT for r in existing_rules):
         await rules.create_rule(

@@ -243,6 +243,22 @@ _ROUTES: list[tuple[str, str, str, dict | None, dict | None, dict | None]] = [
         None,
         None,
     ),
+    (
+        "card-statements-foreign",
+        "GET",
+        "/api/cards/{f_card}/statements",
+        None,
+        None,
+        None,
+    ),
+    (
+        "card-settlement-foreign",
+        "PUT",
+        "/api/cards/{f_card}/settlement",
+        {"patterns": ["x"]},
+        None,
+        None,
+    ),
     # budgets
     (
         "budget-create-foreign-category",

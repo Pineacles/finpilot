@@ -22,8 +22,11 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
   genuinely unknown merchants. It is a per-user setting: Anthropic, any OpenAI-compatible
   endpoint, or a custom gateway, optionally enriched by a SearXNG lookup. User-supplied URLs go
   through an SSRF guard.
-- **Credit card settlement**: being rebuilt (the old auto-reset is gone; bill matching comes with
-  the card settlement work).
+- **Credit card settlement**: card purchases count as spending on the day of purchase, in their own
+  category. The monthly bill debited from the bank is recognised (by the card's settlement account
+  and patterns), kept as a settlement transfer that never counts as spending, and checked against the
+  purchases it covers; a difference goes to the review queue. The app shows what is currently owed
+  on each card.
 - **Portfolio**: positions and trades with live Yahoo Finance quotes, staleness and FX warnings,
   asset-type classification (equity, ETF, index, ...), value timeline and price charts, and an
   optional public read-only share link.

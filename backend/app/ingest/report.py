@@ -56,6 +56,8 @@ class StatementReport(BaseModel):
     categorized: int = 0
     uncategorized: int = 0
     voided: int = 0
+    bills_linked: int = 0  # card bills this statement's debits were recognised as (plan B.6)
+    bills_mismatched: int = 0  # ... of which do not equal the purchases they should cover
     reconciliation: str = "not_applicable"
     reconciliation_diff: MoneyOut | None = None
     needs_review: bool = False

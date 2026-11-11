@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, case, extract, func, select
+from sqlalchemy import and_, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -30,6 +30,7 @@ from app.services import budget_service, recurring_detection, recurring_service
 from app.services.budget_service import BudgetNotFoundError
 from app.services.portfolio.positions import compute_total_wealth
 from app.services.recurring_service import RecurringNotFoundError
+from app.services.stats import counts_in_flow, income_amount, spend_amount
 from app.services.user_time import user_today
 
 router = APIRouter(prefix="/api/dashboard", tags=["finance"])
@@ -259,10 +260,10 @@ async def get_cashflow(
         select(
             extract("year", Transaction.date).label("year"),
             extract("month", Transaction.date).label("month"),
-            func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)).label("income"),
-            func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)).label("expenses"),
+            func.sum(income_amount()).label("income"),
+            func.sum(spend_amount()).label("expenses"),
         )
-        .where(and_(Transaction.user_id == user.id, Transaction.date >= start))
+        .where(and_(Transaction.user_id == user.id, counts_in_flow(), Transaction.date >= start))
         .group_by("year", "month")
         .order_by("year", "month")
     )

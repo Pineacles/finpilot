@@ -114,9 +114,22 @@ Schema changes go through Alembic (`backend/alembic/versions`, notes in
    re-import does not bring it back; the review queue can restore it, and can swap an ambiguous
    merge using the per-row `merge_log`.
 
+9. **Card bills** (`ingest/settle.py`, a post-apply hook). A booked debit on a bank account that is
+   the `settlement_account_id` of a card, and that matches the card's `settlement_match` (IBANs,
+   patterns; connector defaults when empty), becomes a `settlement` row linked to a
+   `card_statements` row. Until the card CSV brings the real payment credit, a derived credit
+   (`source = derived`, `pending`) is booked on the card so owed drops on the payment date; the
+   real row replaces it in place (no double credit), in either import order. The bill must equal
+   the exact sum of the oldest uncovered card rows (a prefix); otherwise it is `mismatch`, nothing
+   is assigned or adjusted, and the review queue shows the difference and the likely cause. Both
+   accounts of a link are locked up front by the pipeline (`settle.lock_with_linked`). Both legs are
+   `settlement` rows: never spending, never income.
+
 Balances are computed, never stored: booked = opening balance + booked rows, available = booked +
-pending rows, card owed = minus the available balance. Statistics count only `regular`, non-`void`
-rows (pending rows count on their event date).
+pending rows, card owed = minus the available balance (`owed_pending` is the part from pending purchases).
+Statistics count only `regular`, non-`void` rows (pending rows count on their event date); money
+coming back to a card account (a refund) reduces spending in its category instead of counting as
+income. Budgets, cash flow and recurring detection use the same rule.
 
 ## Live notification ingest (`ingest/live.py`)
 
