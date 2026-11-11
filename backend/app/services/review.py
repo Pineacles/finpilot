@@ -1,9 +1,12 @@
 """The review queue: everything an import or a live event could not settle on its own.
 
 - statements that failed, do not add up, or are missing a neighbour (`mismatch`, `gap`),
+- card bills that do not equal the purchases they should cover (`card_statement`, plan B.6),
 - transactions flagged `needs_review` (ambiguous or changed matches, pending rows a statement
   did not contain),
-- notifications that could not be parsed or routed,
+- notifications that could not be parsed or routed (assign an account, dismiss, or reparse after a
+  pattern change: see `app.ingest.live`),
+- balances a notification reported that differ from the ledger (something is missing),
 - pending rows that expired in the last 14 days (they can still be revived by a late statement).
 
 Reminders and the monthly review come with the agent package.
@@ -21,13 +24,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.errors import Conflict, Invalid
 from app.ingest import apply as apply_module
-from app.ingest import batches, dedup, expire, reconcile
-from app.models.account import Account
+from app.ingest import batches, dedup, expire, reconcile, settle
+from app.models.account import Account, BalanceObservation
 from app.models.categorization import CategorizationRule
-from app.models.enums import BatchStatus, NotificationStatus
+from app.models.enums import BatchStatus, NotificationStatus, ObservationSource
 from app.models.ledger import ImportBatch, Notification, Transaction
 from app.schemas.imports import ReviewItem, ReviewQueue
-from app.services import audit
+from app.services import audit, card_statements
 from app.services.actor import Actor
 from app.services.ownership import get_owned
 
@@ -90,6 +93,30 @@ async def _batch_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
         )
         for b in rows
     ]
+
+
+async def _card_statement_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
+    items = []
+    for statement in await card_statements.mismatched_statements(db, user_id):
+        view = await card_statements.statement_view(db, user_id, statement)
+        items.append(
+            ReviewItem(
+                kind="card_statement",
+                id=statement.id,
+                reason="bill_mismatch",
+                account_id=statement.card_account_id,
+                occurred_at=statement.updated_at,
+                difference=statement.difference,
+                detail={
+                    "bill_date": statement.bill_date.isoformat(),
+                    "amount_due": str(statement.amount_due),
+                    "items_total": str(statement.items_total) if statement.items_total is not None else None,
+                    **view["explanation"],
+                },
+                actions=["resolve"],
+            )
+        )
+    return items
 
 
 async def _transaction_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
@@ -210,9 +237,78 @@ async def _notification_items(db: AsyncSession, user_id: str) -> list[ReviewItem
             reason=n.status,
             account_id=n.account_id,
             occurred_at=n.event_at,
-            detail={"source": n.source},
+            detail=_notification_detail(n),
+            actions=_notification_actions(n),
         )
         for n in rows
+    ]
+
+
+def _notification_detail(n: Notification) -> dict[str, Any]:
+    """What the review screen shows of a notification. Unparsed ones carry no fields (the raw text
+    is encrypted and never listed)."""
+    detail: dict[str, Any] = {"source": n.source, "parser_version": n.parser_version}
+    if n.status == NotificationStatus.UNROUTED.value:
+        detail.update(
+            amount=str(n.amount) if n.amount is not None else None,
+            currency=n.currency,
+            merchant=n.merchant_raw,
+            card_last4=n.card_last4,
+            account_label=n.account_label,
+        )
+    return detail
+
+
+def _notification_actions(n: Notification) -> list[str]:
+    if n.status == NotificationStatus.UNROUTED.value:
+        return ["assign_account", "dismiss"]
+    return ["reparse", "dismiss"]
+
+
+async def _observation_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
+    """The latest balance a notification reported per account, when it differs from the ledger."""
+    latest = (
+        select(BalanceObservation.account_id, func.max(BalanceObservation.observed_at).label("at"))
+        .where(
+            BalanceObservation.user_id == user_id,
+            BalanceObservation.source == ObservationSource.NOTIFICATION.value,
+        )
+        .group_by(BalanceObservation.account_id)
+        .subquery()
+    )
+    rows = (
+        (
+            await db.execute(
+                select(BalanceObservation)
+                .join(
+                    latest,
+                    (BalanceObservation.account_id == latest.c.account_id)
+                    & (BalanceObservation.observed_at == latest.c.at),
+                )
+                .where(
+                    BalanceObservation.user_id == user_id,
+                    BalanceObservation.source == ObservationSource.NOTIFICATION.value,
+                    BalanceObservation.difference.is_not(None),
+                    BalanceObservation.difference != 0,
+                )
+                .order_by(desc(BalanceObservation.observed_at))
+                .limit(MAX_ITEMS)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        ReviewItem(
+            kind="balance_observation",
+            id=o.id,
+            reason="balance_difference",
+            account_id=o.account_id,
+            occurred_at=o.observed_at,
+            difference=o.difference,
+            detail={"reported": str(o.balance), "ledger": str(o.ledger_balance)},
+        )
+        for o in rows
     ]
 
 
@@ -252,8 +348,10 @@ async def get_queue(db: AsyncSession, user_id: str) -> ReviewQueue:
     """Open review items of one user, newest first within each kind."""
     items = [
         *await _batch_items(db, user_id),
+        *await _card_statement_items(db, user_id),
         *await _transaction_items(db, user_id),
         *await _notification_items(db, user_id),
+        *await _observation_items(db, user_id),
         *await _expired_items(db, user_id),
         *await _deleted_items(db, user_id),
         *await _rule_items(db, user_id),
@@ -348,7 +446,9 @@ async def restore_transaction(
         for flagged in (row, twin):
             flagged.needs_review, flagged.review_reason = True, POSSIBLE_DUPLICATE
     await db.flush()
-    await reconcile.refresh_accounts(db, user_id, [row.account_id])
+    await settle.on_restored(db, user_id, row)  # re-link a bill, adopt a payment credit
+    await db.flush()
+    await reconcile.refresh_accounts(db, user_id, [row.account_id])  # both sides of a settlement pair
     await db.commit()
     return row
 

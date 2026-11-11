@@ -59,12 +59,15 @@ def _default_booking_date(context: DefaultExecutionContext) -> dt.date | None:
 # A pending row that nobody gave an expiry still ends: the longest connector time to live (the card
 # policy). Connectors and the live ingest set their own; this is the guarantee behind them.
 DEFAULT_PENDING_TTL_DAYS = 40
+# The one exemption: a derived row (the card-side stand-in for a bill payment) is pending on purpose
+# and has NO expiry (NULL); the real payment replaces it. Statement authority and the expiry job skip it.
+NEVER_EXPIRES_SOURCE = "derived"
 
 
 def _default_pending_expiry(context: DefaultExecutionContext) -> dt.datetime | None:
     """Pending rows built without `pending_expires_at` get one, so the daily expiry job sees them."""
     params = context.get_current_parameters()
-    if params.get("status") != "pending":
+    if params.get("status") != "pending" or params.get("source") == NEVER_EXPIRES_SOURCE:
         return None
     return now_utc() + dt.timedelta(days=DEFAULT_PENDING_TTL_DAYS)
 
@@ -86,7 +89,10 @@ class Transaction(Base):
             name="category_source",
         ),
         CheckConstraint("status <> 'booked' OR booking_date IS NOT NULL", name="booked_has_booking_date"),
-        CheckConstraint("status <> 'pending' OR pending_expires_at IS NOT NULL", name="pending_has_expiry"),
+        CheckConstraint(
+            "status <> 'pending' OR pending_expires_at IS NOT NULL OR source = 'derived'",
+            name="pending_has_expiry",
+        ),
         CheckConstraint(in_list("notes_source", NotesSource, nullable=True), name="notes_source"),
         CheckConstraint(
             "original_currency IS NULL OR original_amount IS NOT NULL", name="original_currency_amount"
@@ -183,7 +189,11 @@ class Transaction(Base):
 def _pending_keeps_an_expiry(_mapper: object, _connection: object, target: Transaction) -> None:
     """A row that BECOMES pending (restored, reverted) gets an expiry too: no pending row can live
     forever. The CHECK constraint is the backstop for writes that bypass the ORM."""
-    if target.status == "pending" and target.pending_expires_at is None:
+    if (
+        target.status == "pending"
+        and target.pending_expires_at is None
+        and target.source != NEVER_EXPIRES_SOURCE
+    ):
         target.pending_expires_at = now_utc() + dt.timedelta(days=DEFAULT_PENDING_TTL_DAYS)
 
 

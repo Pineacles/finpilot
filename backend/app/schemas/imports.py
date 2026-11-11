@@ -44,16 +44,29 @@ class BatchDetail(BatchSummary):
 
 
 class ReviewItem(BaseModel):
-    kind: str  # batch | transaction | deleted_transaction | notification | expired_pending | rule
+    """One open item of the review queue (`GET /api/review`, the only endpoint). Every action is a POST
+    (under `/api/review`, `resolve` under the card statements API) that checks the item belongs to the caller (404 otherwise).
+
+    kind -> actions:
+    - `batch` (statement failed, mismatch, gap): `accept_difference` (mismatch only)
+    - `card_statement` (bill that does not match its purchases): `resolve`
+    - `transaction` (needs_review): `restore` (void), `move_to_booked` (void, not in statement, edited),
+      `swap_match` (ambiguous match), `dismiss` (possible duplicate or ambiguous match)
+    - `deleted_transaction` and `expired_pending`: `restore`
+    - `notification` (unrouted or unparsed): `assign_account` and `dismiss` (unrouted), `reparse` and
+      `dismiss` (unparsed)
+    - `balance_observation` (a bank balance the ledger does not reproduce): none
+    - `rule` (disabled by repeated regex timeouts): none
+    """
+
+    kind: str  # batch | card_statement | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule
     id: str
     reason: str
     account_id: str | None = None
     occurred_at: datetime | None = None
     difference: MoneyOut | None = None
     detail: dict[str, Any] = Field(default_factory=dict)
-    actions: list[str] = Field(
-        default_factory=list
-    )  # restore | swap_match | dismiss | move_to_booked | accept_difference
+    actions: list[str] = Field(default_factory=list)  # see ReviewItem docstring for every kind and action
 
 
 class ReviewQueue(BaseModel):

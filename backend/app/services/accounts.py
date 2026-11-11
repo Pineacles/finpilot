@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.ledger import Transaction
+from app.services import card_statements
 from app.services.user_time import user_today
 
 # The HTTP API keeps its historical account type labels while the schema uses
@@ -63,6 +64,27 @@ async def compute_account_balance(db: AsyncSession, user_id: str, account: Accou
     return await available_balance(db, user_id, account)
 
 
+async def card_owed(db: AsyncSession, user_id: str, account: Account) -> dict[str, Decimal]:
+    """What is owed on a card: purchases minus payments, exact. `owed_pending` is the part that comes
+    from pending purchases (not yet booked by the issuer); `owed_confirmed` is the rest, so
+    `owed = owed_confirmed + owed_pending`. A derived payment (a bill the bank paid whose card CSV is
+    not imported yet) already counts as a payment."""
+    owed = -await available_balance(db, user_id, account)
+    pending_purchases = to_decimal(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+                    Transaction.user_id == user_id,
+                    Transaction.account_id == account.id,
+                    Transaction.status == "pending",
+                    Transaction.kind == "regular",
+                )
+            )
+        ).scalar()
+    )
+    return {"owed": owed, "owed_pending": -pending_purchases, "owed_confirmed": owed + pending_purchases}
+
+
 async def get_accounts(db: AsyncSession, user_id: str) -> list[Account]:
     result = await db.execute(select(Account).where(Account.user_id == user_id))
     return list(result.scalars().all())
@@ -86,23 +108,13 @@ async def get_account(db: AsyncSession, user_id: str, account_id: str) -> Accoun
 async def update_settlement_patterns(
     db: AsyncSession, user_id: str, account_id: str, patterns: list[str] | None
 ) -> Account:
-    """Set (or clear, with None/[]) the issuer-match keywords for a
-    credit_card account. Patterns are lower-cased and stripped for
-    case-insensitive matching in the settlement code."""
+    """Set (or clear, with None/[]) the issuer-match keywords for a credit_card account. Patterns
+    are lower-cased and stripped for case-insensitive matching in the settlement code; debits that
+    are already imported are scanned for bills with the new patterns."""
     account = await get_account(db, user_id, account_id)
     if account.kind != "card":
         raise ValueError("settlement_patterns can only be set on credit_card accounts")
-
-    cleaned = [p.strip().lower() for p in (patterns or []) if p and p.strip()]
-    match = dict(account.settlement_match or {})
-    if cleaned:
-        match["patterns"] = cleaned
-    else:
-        match.pop("patterns", None)
-    account.settlement_match = match or None
-    await db.commit()
-    await db.refresh(account)
-    return account
+    return await card_statements.configure_settlement(db, user_id, account_id, patterns=patterns)
 
 
 async def set_account_balance(
@@ -142,6 +154,7 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
     for acct in accounts:
         booked = await booked_balance(db, user_id, acct)
         balance = await available_balance(db, user_id, acct)
+        owed = await card_owed(db, user_id, acct) if acct.kind == "card" else None
         out.append(
             {
                 "id": acct.id,
@@ -151,7 +164,10 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
                 "balance": balance,
                 "booked_balance": booked,
                 "available_balance": balance,
-                "owed": -balance if acct.kind == "card" else None,
+                "owed": owed["owed"] if owed else None,
+                "owed_pending": owed["owed_pending"] if owed else None,
+                "owed_confirmed": owed["owed_confirmed"] if owed else None,
+                "settlement_account_id": acct.settlement_account_id,
                 "reconciled_through": acct.reconciled_through.isoformat()
                 if acct.reconciled_through
                 else None,

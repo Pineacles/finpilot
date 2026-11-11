@@ -948,7 +948,8 @@ async def test_locks_are_taken_in_sorted_account_order(db, user_id, monkeypatch)
     assert taken == sorted(a.id for a in mine)
     taken.clear()
     await transaction_service.bulk_delete_transactions(db, user_id, [r.id for r in reversed(rows)])
-    assert taken == sorted(a.id for a in mine)
+    assert taken[:3] == sorted(a.id for a in mine)  # all locks first, sorted (settle's hooks re-enter later)
+    assert set(taken) == {a.id for a in mine}
 
 
 async def test_a_reread_under_the_lock_sees_a_row_an_import_just_merged(db, user_id):

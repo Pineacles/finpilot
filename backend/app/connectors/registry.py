@@ -15,7 +15,9 @@ from app.connectors.postfinance_csv import PostfinanceCsv
 from app.connectors.postfinance_pdf import PostfinancePdf
 from app.connectors.valiant_camt053 import ValiantCamt053
 from app.connectors.valiant_csv import ValiantCsv
+from app.connectors.valiant_mail import ValiantMail
 from app.connectors.viseca_csv import VisecaCsv
+from app.connectors.viseca_notification import VisecaNotification
 
 SNIFF_BYTES = 8192
 MIN_SNIFF_SCORE = 0.5
@@ -35,8 +37,9 @@ STATEMENT_CONNECTORS: tuple[StatementConnector, ...] = (
     GenericCsv(),
 )
 
-# Filled by the live-notification package; each entry is enabled by its own user settings.
-LIVE_CONNECTORS: tuple[LiveConnector, ...] = ()
+# Each entry is enabled by its own user settings (`enabled_live_connectors`); an event source
+# (`LiveEvent.source`, also the `ingest_source` of a phone key) belongs to exactly one of them.
+LIVE_CONNECTORS: tuple[LiveConnector, ...] = (ValiantMail(), VisecaNotification())
 
 
 def disabled_codes(settings: _HasDisabled) -> frozenset[str]:
@@ -65,6 +68,18 @@ def sniff(filename: str, head: bytes, settings: _HasDisabled) -> StatementConnec
         if score > best_score:
             best, best_score = connector, score
     return best if best_score >= MIN_SNIFF_SCORE else None
+
+
+def live_connector_for_source(source: str) -> LiveConnector | None:
+    """The live connector that produces events of this source, or None for an unknown source."""
+    for connector in LIVE_CONNECTORS:
+        if source in connector.sources:
+            return connector
+    return None
+
+
+def live_sources() -> frozenset[str]:
+    return frozenset(source for connector in LIVE_CONNECTORS for source in connector.sources)
 
 
 def enabled_live_connectors(

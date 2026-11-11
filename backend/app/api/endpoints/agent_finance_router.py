@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_user_by_api_key
@@ -51,7 +51,7 @@ from app.services.budget_service import BudgetNotFoundError
 from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.merchant_service import MerchantNotFoundError
 from app.services.recurring_service import RecurringNotFoundError
-from app.services.stats import counts_in_flow
+from app.services.stats import counts_in_flow, income_amount, is_spending_row, spend_amount
 from app.services.transaction_service import TransactionNotFoundError
 from app.services.user_time import user_today
 
@@ -77,12 +77,8 @@ async def financial_summary(
 
     result = await db.execute(
         select(
-            func.coalesce(func.sum(case((Transaction.amount > 0, Transaction.amount), else_=0)), 0).label(
-                "income"
-            ),
-            func.coalesce(
-                func.sum(case((Transaction.amount < 0, func.abs(Transaction.amount)), else_=0)), 0
-            ).label("expenses"),
+            func.coalesce(func.sum(income_amount()), 0).label("income"),
+            func.coalesce(func.sum(spend_amount()), 0).label("expenses"),
             func.count(Transaction.id).label("txn_count"),
         ).where(and_(*conditions))
     )
@@ -91,18 +87,18 @@ async def financial_summary(
 
     # Category breakdown
     cat_result = await db.execute(
-        select(Category.name, func.coalesce(func.sum(func.abs(Transaction.amount)), 0).label("total"))
+        select(Category.name, func.coalesce(func.sum(spend_amount()), 0).label("total"))
         .outerjoin(Category, Transaction.category_id == Category.id)
         .where(
             and_(
                 Transaction.user_id == user.id,
                 Transaction.date >= month_start,
-                Transaction.amount < 0,
+                is_spending_row(),
                 counts_in_flow(),
             )
         )
         .group_by(Category.name)
-        .order_by(func.sum(func.abs(Transaction.amount)).desc())
+        .order_by(func.sum(spend_amount()).desc())
         .limit(10)
     )
     categories = [{"name": r.name or "Uncategorized", "total": to_decimal(r.total)} for r in cat_result.all()]
@@ -115,13 +111,13 @@ async def financial_summary(
         spent_conditions = [
             Transaction.user_id == user.id,
             Transaction.date >= month_start,
-            Transaction.amount < 0,
+            is_spending_row(),
             counts_in_flow(),
         ]
         if b.category_id:
             spent_conditions.append(Transaction.category_id == b.category_id)
         spent_result = await db.execute(
-            select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(and_(*spent_conditions))
+            select(func.coalesce(func.sum(spend_amount()), 0)).where(and_(*spent_conditions))
         )
         spent = to_decimal(spent_result.scalar())
         budgets.append(

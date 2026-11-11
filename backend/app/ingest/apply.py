@@ -187,6 +187,8 @@ def _snapshot(row: Transaction, notification: tuple[str, str] | None = None) -> 
         "needs_review": row.needs_review,
         "review_reason": row.review_reason,
         "card_statement_id": row.card_statement_id,
+        "transfer_peer_id": row.transfer_peer_id,
+        "source_refs": dict(row.source_refs or {}),
         "notification_id": notification[0] if notification else None,
         "notification_status": notification[1] if notification else None,
     }
@@ -200,6 +202,7 @@ _SNAPSHOT_PLAIN_FIELDS = (
     "needs_review",
     "review_reason",
     "card_statement_id",
+    "transfer_peer_id",
 )
 
 
@@ -219,6 +222,8 @@ def restore_snapshot(row: Transaction, snap: dict[str, Any]) -> None:
     for name in _SNAPSHOT_PLAIN_FIELDS:
         if name in snap:
             setattr(row, name, snap[name])
+    if "source_refs" in snap:
+        row.source_refs = dict(snap["source_refs"])
     if "category_confidence" in snap:
         confidence = snap["category_confidence"]
         row.category_confidence = Decimal(confidence) if confidence is not None else None

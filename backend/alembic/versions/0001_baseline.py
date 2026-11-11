@@ -768,7 +768,7 @@ def upgrade() -> None:
             name=op.f("ck_transactions_notes_source"),
         ),
         sa.CheckConstraint(
-            "status <> 'pending' OR pending_expires_at IS NOT NULL",
+            "status <> 'pending' OR pending_expires_at IS NOT NULL OR source = 'derived'",
             name=op.f("ck_transactions_pending_has_expiry"),
         ),
         sa.CheckConstraint("status IN ('pending', 'booked', 'void')", name=op.f("ck_transactions_status")),

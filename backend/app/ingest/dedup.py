@@ -285,7 +285,9 @@ async def _cross_source(
     """
     if not new:
         return KnownSplit(new=(), duplicates=tuple(duplicates))
-    days = {ln.booking_date or ln.date for ln in new}
+    # settlement lines belong to `settle`: they are never compared with purchases
+    comparable = [ln for ln in new if ln.hint_kind != "settlement"]
+    days = {ln.booking_date or ln.date for ln in comparable}
     rows = (
         (
             await db.execute(
@@ -299,6 +301,9 @@ async def _cross_source(
                         and_(Transaction.status == "void", Transaction.void_reason == DELETED_BY_USER),
                     ),
                     Transaction.source != source,
+                    # card settlement rows and stand-ins are bill payments, never a purchase's twin
+                    Transaction.kind != "settlement",
+                    Transaction.source != "derived",
                     Transaction.booking_date.in_(sorted(days)),
                 )
                 .order_by(Transaction.created_at, Transaction.id)
@@ -313,7 +318,7 @@ async def _cross_source(
             continue  # already linked to a line of this source
         candidates.setdefault(_pair_key(row.booking_date, row.amount), []).append(row)
     groups: dict[object, list[NormalizedLine]] = {}
-    for line in new:
+    for line in comparable:
         groups.setdefault(_pair_key(line.booking_date or line.date, line.amount), []).append(line)
 
     recognised: set[int] = set()

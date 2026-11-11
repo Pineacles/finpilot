@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.connectors.base import MatchPolicy
 from app.core import clock
 from app.ingest import batches
-from app.models.ledger import Transaction
+from app.models.ledger import NEVER_EXPIRES_SOURCE, Transaction
 
 NOT_IN_STATEMENT = "not_in_statement"
 EXPIRED = "expired"
@@ -64,6 +64,7 @@ async def apply_statement_authority(
         Transaction.user_id == user_id,
         Transaction.account_id == account_id,
         Transaction.status == "pending",
+        Transaction.source != NEVER_EXPIRES_SOURCE,  # the card stand-in credit waits for its payment
         Transaction.date >= period_start,
         Transaction.date <= last,
     )
@@ -102,6 +103,7 @@ async def expire_pending(
     moment = now or clock.utcnow()
     due = (
         Transaction.status == "pending",
+        Transaction.source != NEVER_EXPIRES_SOURCE,
         Transaction.pending_expires_at.is_not(None),
         Transaction.pending_expires_at < moment,
     )

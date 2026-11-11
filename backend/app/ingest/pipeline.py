@@ -34,7 +34,7 @@ from app.connectors.base import ColumnMapping, ParsedStatement, ParseError, Pars
 from app.core import clock
 from app.core.config import settings
 from app.core.errors import DomainError, Invalid, NotFound, Unprocessable
-from app.ingest import apply, batches, categorize_step, dedup, matching, reconcile, routing
+from app.ingest import apply, batches, categorize_step, dedup, matching, reconcile, routing, settle
 from app.ingest.normalize import normalize_lines
 from app.ingest.report import ImportReport, LogEntry, StatementReport
 from app.models.account import Account
@@ -70,10 +70,12 @@ class StatementContext:
     connector: StatementConnector
     inserted: list[Transaction] = field(default_factory=list)
     merged: list[Transaction] = field(default_factory=list)
+    bills_linked: int = 0  # filled by `settle.run`
+    bills_mismatched: int = 0
 
 
 AfterApplyHook = Callable[[StatementContext], Awaitable[None]]
-AFTER_APPLY: list[AfterApplyHook] = []
+AFTER_APPLY: list[AfterApplyHook] = [settle.run]
 
 
 def _select_connector(filename: str, data: bytes, connector_code: str | None) -> StatementConnector:
@@ -230,6 +232,8 @@ async def _import_statement_rows(
         sr.warnings.append(
             f"{split.cross_source_matches} lines were already imported from another source of this account"
         )
+    sr.bills_linked = context.bills_linked
+    sr.bills_mismatched = context.bills_mismatched
     reason = _reconciliation_reason(sr.reconciliation)
     if reason:
         sr.review_reasons.append(reason)
@@ -237,13 +241,20 @@ async def _import_statement_rows(
         sr.review_reasons.append(
             f"{flagged_duplicates} lines may be the same payment as a row another source imported"
         )
+    if context.bills_mismatched:
+        sr.review_reasons.append(
+            f"{context.bills_mismatched} card bills do not equal the purchases they should cover"
+        )
     if applied.flagged:
         sr.review_reasons.append(f"{applied.flagged} merged transactions need a second look")
     sr.needs_review = bool(sr.review_reasons)
     sr.log = _summary_log(sr, outcome, voided)
     await batches.store_report(db, batch, sr, parts_total)
     await reconcile.record_observations(db, account, batch, span)
-    return [r.id for r in (*applied.inserted, *applied.merged) if r.category_id is None]
+    # settlement rows are never categorized: they are no spending
+    return [
+        r.id for r in (*applied.inserted, *applied.merged) if r.category_id is None and r.kind == "regular"
+    ]
 
 
 _RECONCILIATION_REASONS = {"gap": reconcile.GAP_REASON, "mismatch": reconcile.MISMATCH_REASON}
@@ -312,8 +323,8 @@ async def _prepare(
         if account is not None and explicit_id is not None:
             routing.check_explicit_account(account, statement.account)
         prepared[index] = account.id if account is not None else None
-    for account_id in sorted({v for v in prepared.values() if isinstance(v, str)}):
-        await batches.lock_account(db, account_id)
+    # The settlement hook writes to the linked card or bank account too: lock those as well.
+    await settle.lock_with_linked(db, {v for v in prepared.values() if isinstance(v, str)})
     return prepared
 
 

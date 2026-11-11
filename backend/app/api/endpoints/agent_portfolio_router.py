@@ -44,6 +44,7 @@ from app.services.portfolio.errors import (
     TradeNotFoundError,
     suggest_ticker_suffix,
 )
+from app.services.stats import counts_in_flow, is_spending_row, spend_amount
 from app.services.user_time import user_today
 
 
@@ -485,14 +486,15 @@ async def goals_progress(
         # Calculate actual spending for this budget's category
         conditions = [
             Transaction.user_id == user.id,
+            counts_in_flow(),
             Transaction.date >= month_start,
-            Transaction.amount < 0,
+            is_spending_row(),
         ]
         if b.category_id:
             conditions.append(Transaction.category_id == b.category_id)
 
         spent_result = await db.execute(
-            select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(and_(*conditions))
+            select(func.coalesce(func.sum(spend_amount()), 0)).where(and_(*conditions))
         )
         actual = to_decimal(spent_result.scalar())
         remaining = max(b.amount - actual, ZERO)

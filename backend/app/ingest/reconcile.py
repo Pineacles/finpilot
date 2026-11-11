@@ -381,15 +381,20 @@ async def refresh_chain(db: AsyncSession, account: Account) -> dt.date | None:
 
 
 async def lock_accounts(db: AsyncSession, account_ids: Iterable[str]) -> None:
-    """Take the advisory lock of every account, in sorted order (the one order all writers use)."""
-    for account_id in sorted(set(account_ids)):
-        await batches.lock_account(db, account_id)
+    """Take the advisory lock of every account AND of the accounts linked to it by card settlement
+    (a bill on the bank account and its card), in sorted order: the one order all writers use."""
+    from app.ingest import settle
+
+    await settle.lock_with_linked(db, account_ids)
 
 
 async def refresh_accounts(db: AsyncSession, user_id: str, account_ids: Iterable[str]) -> None:
-    """Re-read each account (the locks are held by the caller) and refresh its chain. Used after a
-    ledger row changes outside an import: delete, restore, swap, manual entries."""
-    for account_id in sorted(set(account_ids)):
+    """Re-read each account (the locks are held by the caller) and refresh its chain, linked
+    accounts included. Used after a ledger row changes outside an import."""
+    from app.ingest import settle
+
+    ids = set(account_ids)
+    for account_id in sorted(ids | await settle.linked_account_ids(db, ids)):
         account = await db.get(Account, account_id, populate_existing=True)
         if account is not None and account.user_id == user_id:
             await refresh_chain(db, account)

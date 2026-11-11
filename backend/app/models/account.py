@@ -84,6 +84,12 @@ class Account(Base):
         patterns = (self.settlement_match or {}).get("patterns")
         return list(patterns) if patterns else None
 
+    @property
+    def counterparty_ibans(self) -> list[str] | None:
+        """Bill debit IBANs from `settlement_match["counterparty_ibans"]` (None when unset)."""
+        ibans = (self.settlement_match or {}).get("counterparty_ibans")
+        return list(ibans) if ibans else None
+
 
 class BalanceObservation(Base):
     """A balance reported by a source. Used as a check, never as the ledger."""

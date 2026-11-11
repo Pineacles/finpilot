@@ -201,6 +201,9 @@ step "backup: self-test (retention and round trip on throwaway databases)"
 dc --profile backup run --rm --no-deps -T backup --self-test >"$WORK/bk.log" 2>&1 || { cat "$WORK/bk.log" >&2; fail "backup self-test failed"; }
 
 step "backup: a dump of the real database, encrypted to a public key, restores with the same row counts"
+# The app keeps writing (job runner, queued work) while it runs, so stop it first: the
+# database must stand still between the dump and the row count for the comparison to be exact.
+dc stop web api >/dev/null 2>&1 || fail "could not stop the app before the backup check"
 KEY="$(dc --profile backup run --rm --no-deps -T --entrypoint age-keygen backup 2>/dev/null)"
 RECIPIENT="$(printf '%s\n' "$KEY" | sed -n 's/^# public key: //p')"
 printf '%s\n' "$KEY" | grep -q '^AGE-SECRET-KEY-' && [ -n "$RECIPIENT" ] || fail "could not generate an age key"

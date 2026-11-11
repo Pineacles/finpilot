@@ -26,6 +26,7 @@ __all__ = [
     "LiveEvent",
     "MatchPolicy",
     "NotSupported",
+    "NotificationIgnored",
     "ParseError",
     "ParseOptions",
     "ParsedStatement",
@@ -52,6 +53,15 @@ class ParseError(ValueError):
 
 class NotSupported(Exception):
     """A live connector has no parser for this input kind (for example no push format)."""
+
+
+class NotificationIgnored(Exception):
+    """A live parser recognised the text and decided it must not touch the ledger (a declined
+    card payment, for example). The reason is a short fixed code, never the text itself."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class MatchPolicy(BaseModel, frozen=True):
@@ -155,12 +165,14 @@ class RawMessage(BaseModel, frozen=True):
 
 
 class PushPayload(BaseModel, frozen=True):
-    """A phone notification forwarded to the ingest endpoint."""
+    """A phone notification forwarded to the ingest endpoint (docs/notification-ingest.md)."""
 
     source: str
+    app: str  # package or app name the forwarder reports; informational
     title: str
     text: str
-    received_at: dt.datetime  # aware
+    posted_at: dt.datetime  # aware
+    event_id: str | None = None  # the forwarder's own id; without one a content hash is used
 
 
 class ColumnMapping(BaseModel, frozen=True):
@@ -211,10 +223,16 @@ class StatementConnector(Protocol):
 
 class LiveConnector(Protocol):
     code: ClassVar[str]
+    sources: ClassVar[tuple[str, ...]]  # `LiveEvent.source` values this connector produces
+    account_kind: ClassVar[AccountKind]  # kind of account its events belong to
+    institution: ClassVar[str | None]
+    MATCH_POLICY: ClassVar[MatchPolicy]
+    parser_version: ClassVar[int]  # stored with each notification; bump when patterns change
     mail_senders: ClassVar[tuple[str, ...]]  # default From addresses, overridable in settings
 
     def parse_mail(self, msg: RawMessage) -> LiveEvent | None: ...
 
     def parse_push(self, payload: PushPayload) -> LiveEvent | None:
-        """May raise NotSupported."""
+        """May raise `NotSupported` (no push format) or `NotificationIgnored` (recognised, but
+        not a ledger event, for example a declined payment). Returns None when not understood."""
         ...

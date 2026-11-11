@@ -12,7 +12,7 @@ from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.ingest import reconcile
+from app.ingest import reconcile, settle
 from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
@@ -200,11 +200,16 @@ async def _locked_rows(db: AsyncSession, user_id: str, ids: list[str]) -> list[T
 
 
 async def _soft_delete_rows(db: AsyncSession, user_id: str, rows: list[Transaction]) -> None:
-    booked_accounts = {r.account_id for r in rows if r.status == "booked"}
+    accounts = {r.account_id for r in rows}
+    changed_balance = any(r.status == "booked" for r in rows)
     for row in rows:
         _soft_delete(row)
     await db.flush()
-    await reconcile.refresh_accounts(db, user_id, booked_accounts)  # the balance moved
+    for row in rows:
+        await settle.on_voided(db, user_id, row)  # a deleted bill voids its card stand-in, and so on
+    await db.flush()
+    if changed_balance:
+        await reconcile.refresh_accounts(db, user_id, accounts)  # the balance moved (linked accounts too)
     await db.commit()
 
 
