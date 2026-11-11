@@ -17,7 +17,7 @@ from app.models.settings import UserSetting
 from app.services import settings as settings_svc
 from app.services.camt053 import parse_camt053
 from app.services.gmail_poller import has_passing_dkim, sender_filter_is_safe, sender_matches
-from app.services.prices import get_history, get_quote, is_valid_ticker
+from app.services.market.prices import get_history, get_quote, is_valid_ticker
 
 
 def _msg(from_hdr: str, auth_results: list[str]):
@@ -253,7 +253,7 @@ def test_invalid_tickers(t):
 async def test_invalid_ticker_makes_no_request(monkeypatch):
     import httpx
 
-    from app.services import prices
+    from app.services.market import prices
 
     def boom(*a, **k):
         raise AssertionError("network call attempted")

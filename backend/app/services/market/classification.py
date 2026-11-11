@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import logging
 
-import httpx
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
-from app.models.portfolio import SymbolClassification
+from app.models.portfolio import StockPosition, StockTransaction, SymbolClassification
+from app.services.market.yahoo import chart_get, describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -90,18 +90,13 @@ _QUOTE_TYPE_MAP: dict[str, str] = {
 async def _fetch_quote_type_from_yahoo(symbol: str) -> str | None:
     """Return quoteType from Yahoo Finance chart meta, or None on failure."""
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            resp = await client.get(
-                f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
-                params={"interval": "1d", "range": "5d"},
-                headers={"User-Agent": "Mozilla/5.0"},
-            )
-            if resp.status_code != 200:
-                return None
-            meta = resp.json()["chart"]["result"][0]["meta"]
-            return (meta.get("instrumentType") or "").upper() or None
+        resp = await chart_get(symbol, {"interval": "1d", "range": "5d"}, timeout_s=8)
+        if resp.status_code != 200:
+            return None
+        meta = resp.json()["chart"]["result"][0]["meta"]
+        return (meta.get("instrumentType") or "").upper() or None
     except Exception as e:
-        logger.warning(f"quoteType lookup failed for {symbol}: {e}")
+        logger.warning("quoteType lookup failed for %s: %s", symbol, describe_error(e))
         return None
 
 
@@ -206,8 +201,6 @@ async def ensure_classified(db: AsyncSession, user_id: str, symbol: str) -> Symb
 async def backfill_user_classifications(db: AsyncSession, user_id: str) -> dict[str, int]:
     """Classify every symbol the user owns or has ever traded that isn't already
     classified. Returns {'created': N, 'skipped': M}."""
-    from app.models.portfolio import StockPosition, StockTransaction
-
     # Collect all symbols this user has touched
     pos_result = await db.execute(
         select(StockPosition.symbol).where(StockPosition.user_id == user_id).distinct()
@@ -232,6 +225,6 @@ async def backfill_user_classifications(db: AsyncSession, user_id: str) -> dict[
             await ensure_classified(db, user_id, sym)
             created += 1
         except Exception as e:
-            logger.warning(f"backfill classify failed for {sym}: {e}")
+            logger.warning("backfill classify failed for %s: %s", sym, describe_error(e))
 
     return {"created": created, "skipped": skipped, "total_symbols": len(symbols)}

@@ -13,9 +13,10 @@ from app.core.money import quantize_to
 from app.core.ratelimit import PUBLIC_LIMIT, limiter
 from app.models.portfolio import PortfolioSnapshot, StockPosition, StockTransaction
 from app.models.user import User
-from app.services import portfolio_service
-from app.services.portfolio_service import build_value_timeline
-from app.services.prices import get_history, get_quotes_batch
+from app.services.market.prices import get_history, get_quotes_batch
+from app.services.portfolio import sharing as sharing_svc
+from app.services.portfolio.timeline import build_value_timeline
+from app.services.portfolio.trade_log import get_fx_rates_for_trades
 
 # ── Public portfolio view (no auth) ────────────────────────────
 
@@ -53,10 +54,10 @@ async def _lookup_public_user(db: AsyncSession, token: str) -> User:
 async def get_public_portfolio(request: Request, token: str, db: AsyncSession = Depends(get_db)):
     """Mirrors the private dashboard's valuation logic exactly (same
     honesty guarantees: no silent FX=1.0, staleness/warnings surfaced) via
-    portfolio_service.get_public_portfolio; this router only resolves the
+    get_public_portfolio; this router only resolves the
     share token and adds the display name."""
     user = await _lookup_public_user(db, token)
-    data = await portfolio_service.get_public_portfolio(db, user.id)
+    data = await sharing_svc.get_public_portfolio(db, user.id)
     return {"display_name": user.display_name, **data}
 
 
@@ -112,7 +113,7 @@ async def get_public_trades(
     result = await db.execute(query)
     trades = result.scalars().all()
 
-    fx = await portfolio_service.get_fx_rates_for_trades(trades, user.base_currency)
+    fx = await get_fx_rates_for_trades(trades, user.base_currency)
     one = Decimal(1)
 
     return [

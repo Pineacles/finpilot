@@ -5,12 +5,14 @@ API-key agent router (agent_portfolio_router.py) so both surfaces stay in
 sync. Just live price + day change; nothing predictive.
 """
 
+from typing import Any
+
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
 from app.models.watchlist import WatchlistItem
-from app.services.prices import get_quote
+from app.services.market.prices import get_quote
 
 
 class WatchlistDuplicateError(Exception):
@@ -31,7 +33,7 @@ class WatchlistItemNotFoundError(Exception):
         super().__init__(f"{symbol} is not on the watchlist")
 
 
-def _shape_item(item: WatchlistItem, quote: dict | None) -> dict:
+def _shape_item(item: WatchlistItem, quote: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "id": item.id,
         "symbol": item.symbol,
@@ -45,7 +47,7 @@ def _shape_item(item: WatchlistItem, quote: dict | None) -> dict:
     }
 
 
-async def list_watchlist(db: AsyncSession, user_id: str) -> list[dict]:
+async def list_watchlist(db: AsyncSession, user_id: str) -> list[dict[str, Any]]:
     result = await db.execute(
         select(WatchlistItem).where(WatchlistItem.user_id == user_id).order_by(WatchlistItem.added_at)
     )
@@ -57,7 +59,7 @@ async def list_watchlist(db: AsyncSession, user_id: str) -> list[dict]:
     return out
 
 
-async def add_watchlist_item(db: AsyncSession, user_id: str, symbol: str) -> dict:
+async def add_watchlist_item(db: AsyncSession, user_id: str, symbol: str) -> dict[str, Any]:
     ticker = symbol.upper().strip()
 
     existing = await db.execute(

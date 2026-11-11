@@ -26,8 +26,9 @@ from app.schemas.finance import (
     SavingsGoalResponse,
     SavingsGoalUpdate,
 )
-from app.services import budget_service, portfolio_service, recurring_detection, recurring_service
+from app.services import budget_service, recurring_detection, recurring_service
 from app.services.budget_service import BudgetNotFoundError
+from app.services.portfolio.positions import compute_total_wealth
 from app.services.recurring_service import RecurringNotFoundError
 from app.services.user_time import user_today
 
@@ -93,7 +94,7 @@ async def list_goals(
 ):
     result = await db.execute(select(SavingsGoal).where(SavingsGoal.user_id == user.id))
     goals = result.scalars().all()
-    total_wealth = await portfolio_service.compute_total_wealth(db, user.id)
+    total_wealth = await compute_total_wealth(db, user.id)
     return [_goal_response(g, total_wealth) for g in goals]
 
 
@@ -107,7 +108,7 @@ async def create_goal(
     db.add(goal)
     await db.commit()
     await db.refresh(goal)
-    total_wealth = await portfolio_service.compute_total_wealth(db, user.id)
+    total_wealth = await compute_total_wealth(db, user.id)
     return _goal_response(goal, total_wealth)
 
 
@@ -128,7 +129,7 @@ async def update_goal(
         setattr(goal, field, value)
     await db.commit()
     await db.refresh(goal)
-    total_wealth = await portfolio_service.compute_total_wealth(db, user.id)
+    total_wealth = await compute_total_wealth(db, user.id)
     return _goal_response(goal, total_wealth)
 
 
