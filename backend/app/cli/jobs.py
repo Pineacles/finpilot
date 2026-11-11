@@ -40,7 +40,7 @@ async def run_job(ctx: Context, args: argparse.Namespace) -> int:
     user = await ctx.find_user(args.email) if args.email else None
     failed = 0
     for user_id in await _targets(ctx, job, args.email):
-        outcome = await execute_job(ctx.db, job, user_id, clock=ctx.now)
+        outcome = await execute_job(ctx.db, job, user_id, clock=ctx.now, manual=True)
         failed += outcome.status == "failed"
         ctx.say(_line(job.name, user_id, outcome.status, outcome.items, outcome.error))
     await ctx.audit("job.run", user, after={"job": job.name, "failed": failed})

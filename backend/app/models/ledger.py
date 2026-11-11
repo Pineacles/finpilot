@@ -340,4 +340,11 @@ class MailCursor(Base):
     uidvalidity: Mapped[int] = mapped_column(BigInteger, nullable=False)
     last_uid: Mapped[int] = mapped_column(BigInteger, nullable=False)
     last_success_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(
+        String(500), nullable=True
+    )  # fixed error class, never server text
+    # Backoff state of the connection (P2-08): consecutive failures, when the current streak began
+    # and the earliest next attempt. `uidvalidity = 0` means no folder has been read yet.
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    failing_since: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_attempt_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

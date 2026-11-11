@@ -19,16 +19,20 @@ const DEFAULT_SETTLEMENT_PATTERNS = ["cembra", "cumulus", "migros bank cumulus",
 
 const LABELS: Record<string, string> = {
   agent_endpoint: "Agent API Endpoint", agent_auth_header: "Agent Auth Header",
-  gmail_address: "Gmail Address", gmail_app_password: "App Password",
-  gmail_poll_interval: "Auto-poll Interval (minutes)", gmail_sender_filter: "Sender Emails to Monitor",
+  mail_imap_host: "IMAP Server", mail_imap_port: "IMAP Port", mail_username: "Mail Username",
+  mail_password: "Password / App Password", mail_folder: "Folder",
+  mail_poll_minutes: "Auto-poll Interval (minutes)", mail_sender_overrides: "Sender Addresses (JSON per connector)",
+  mail_trusted_authserv: "Provider Authentication Host",
 };
 const PLACEHOLDERS: Record<string, string> = {
   agent_endpoint: "https://your-agent.example.com/api/finpilot", agent_auth_header: "Bearer sk-your-token",
-  gmail_address: "your-email@gmail.com", gmail_app_password: "16-char app password",
-  gmail_poll_interval: "15 (minutes), 0 = manual", gmail_sender_filter: "noreply@valiant.ch",
+  mail_imap_host: "imap.example.com", mail_imap_port: "993", mail_username: "you@example.com",
+  mail_password: "app password", mail_folder: "INBOX",
+  mail_poll_minutes: "5 (minutes), 0 = manual", mail_sender_overrides: '{"valiant_mail": "noreply@bank.example"}',
+  mail_trusted_authserv: "mx.example.com",
 };
-const SENSITIVE = new Set(["agent_auth_header", "gmail_app_password"]);
-const GROUP_ICONS: Record<string, typeof Brain> = { agent: Bot, gmail: Mail };
+const SENSITIVE = new Set(["agent_auth_header", "mail_password"]);
+const GROUP_ICONS: Record<string, typeof Brain> = { agent: Bot, mail: Mail };
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -37,7 +41,7 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [syncing, setSyncing] = useState<string | null>(null);
-  const [gmailResult, setGmailResult] = useState<string | null>(null);
+  const [mailResult, setMailResult] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus[]>([]);
 
   useEffect(() => {
@@ -56,16 +60,16 @@ export default function SettingsPage() {
     } finally { setSaving(false); }
   };
 
-  const handleSync = async (source: "gmail") => {
-    setSyncing(source); setGmailResult(null);
+  const handleSync = async (source: "mail") => {
+    setSyncing(source); setMailResult(null);
     if (Object.keys(edits).length > 0) {
       await api.updateSettings(edits);
       const d = await api.getSettings();
       setSettings(d.settings); setEdits({});
     }
     try {
-      const r = await api.syncGmail();
-      setGmailResult(
+      const r = await api.syncMail();
+      setMailResult(
         r.balance !== null
           ? `${r.new_transactions} new. Balance: CHF ${r.balance.toLocaleString("de-CH", { minimumFractionDigits: 2 })}`
           : `${r.new_transactions} new.${r.errors.length ? " " + r.errors.join(", ") : ""}`
@@ -119,7 +123,7 @@ export default function SettingsPage() {
           <div className="flex-1 min-w-0">
             <p className="text-[16px] font-bold">FinPilot User</p>
             <p className="text-[13px] text-muted-foreground truncate">
-              {settings["gmail_address"] || "your-gmail@example.com"} · FinPilot
+              {settings["mail_username"] || "your-mailbox@example.com"} · FinPilot
             </p>
           </div>
           <div className="hidden sm:flex gap-6 text-[12px] shrink-0">
@@ -182,7 +186,7 @@ export default function SettingsPage() {
               })}
             </div>
 
-            {groupKey === "gmail" && (
+            {groupKey === "mail" && (
               <div className="mt-5 pt-5 border-t border-border">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -197,15 +201,15 @@ export default function SettingsPage() {
                   </div>
                   <Button
                     variant="outline"
-                    onClick={() => handleSync("gmail")}
-                    disabled={syncing === "gmail"}
+                    onClick={() => handleSync("mail")}
+                    disabled={syncing === "mail"}
                     className="rounded-xl"
                   >
-                    <RefreshCw className={`h-4 w-4 mr-1.5 ${syncing === "gmail" ? "animate-spin" : ""}`} />
+                    <RefreshCw className={`h-4 w-4 mr-1.5 ${syncing === "mail" ? "animate-spin" : ""}`} />
                     Poll now
                   </Button>
                 </div>
-                {gmailResult && <p className="text-[13px] text-emerald-500 mt-2">{gmailResult}</p>}
+                {mailResult && <p className="text-[13px] text-emerald-500 mt-2">{mailResult}</p>}
               </div>
             )}
           </GlassCard>

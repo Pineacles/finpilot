@@ -103,7 +103,7 @@ class Settings(BaseSettings):
     # --- end authentication block ---
 
     # Fernet key(s) (comma-separated; the first encrypts, all decrypt) used to
-    # encrypt Gmail, AI and agent credentials at rest. Required in production;
+    # encrypt mail, AI and agent credentials at rest. Required in production;
     # there is no plaintext mode. Generate with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     # Losing the key makes the encrypted settings unreadable (re-enter them).
@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     # Everything else must resolve to a public address (SSRF guard). Empty by default.
     # DANGEROUS on a public deployment: every listed host is exempt from the guard.
     ALLOWED_PRIVATE_HOSTS: str = ""
+
+    # TLS ports the mail reader may connect to (comma separated). 993 is IMAP over TLS.
+    MAIL_ALLOWED_PORTS: str = "993"
 
     # Honour CF-Connecting-IP / X-Forwarded-For for rate limiting. Off by
     # default: only enable when every request reaches the app through a proxy

@@ -28,7 +28,7 @@ from app.ingest import batches, dedup, expire, reconcile, settle
 from app.models.account import Account, BalanceObservation
 from app.models.categorization import CategorizationRule
 from app.models.enums import BatchStatus, NotificationStatus, ObservationSource
-from app.models.ledger import ImportBatch, Notification, Transaction
+from app.models.ledger import ImportBatch, MailCursor, Notification, Transaction
 from app.schemas.imports import ReviewItem, ReviewQueue
 from app.services import audit, card_statements
 from app.services.actor import Actor
@@ -344,6 +344,37 @@ async def _expired_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
     ]
 
 
+MAIL_FAILING_AFTER = 3  # consecutive failed polls before the connection shows up as a review item
+
+
+async def _mail_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
+    """The mailbox connection has been failing for a while ("mail connection failing since ...")."""
+    rows = (
+        (
+            await db.execute(
+                select(MailCursor).where(
+                    MailCursor.user_id == user_id, MailCursor.failure_count >= MAIL_FAILING_AFTER
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        ReviewItem(
+            kind="mail_connection",
+            id=c.id,
+            reason=c.last_error or "failing",
+            occurred_at=c.failing_since,
+            detail={
+                "failures": c.failure_count,
+                "next_attempt_at": c.next_attempt_at.isoformat() if c.next_attempt_at else None,
+            },
+        )
+        for c in rows
+    ]
+
+
 async def get_queue(db: AsyncSession, user_id: str) -> ReviewQueue:
     """Open review items of one user, newest first within each kind."""
     items = [
@@ -353,6 +384,7 @@ async def get_queue(db: AsyncSession, user_id: str) -> ReviewQueue:
         *await _notification_items(db, user_id),
         *await _observation_items(db, user_id),
         *await _expired_items(db, user_id),
+        *await _mail_items(db, user_id),
         *await _deleted_items(db, user_id),
         *await _rule_items(db, user_id),
     ]

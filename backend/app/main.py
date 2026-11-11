@@ -31,12 +31,6 @@ from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.headers import SecurityHeadersMiddleware
 from app.core.ratelimit import limiter
-from app.services.gmail_scheduler import (
-    start_scheduler as start_gmail_scheduler,
-)
-from app.services.gmail_scheduler import (
-    stop_scheduler as stop_gmail_scheduler,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +44,6 @@ def _log_startup_warnings() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _log_startup_warnings()
-    start_gmail_scheduler()
     runner = None
     if settings.JOBS_ENABLED:
         from app.jobs.runner import build_default_runner
@@ -61,7 +54,6 @@ async def lifespan(app: FastAPI):
     yield
     if runner is not None:
         await runner.stop()
-    stop_gmail_scheduler()
 
 
 def create_app(environment: str | None = None) -> FastAPI:

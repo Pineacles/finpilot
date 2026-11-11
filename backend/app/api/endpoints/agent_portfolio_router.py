@@ -308,18 +308,25 @@ async def agent_list_import_profiles(
     return await import_profile_service.list_profiles(db, user.id)
 
 
-# ── Gmail Poll ───────────────────────────────────────────────────
+# ── Mail poll ───────────────────────────────────────────────────
 
 
-@router.post("/gmail/poll")
-async def agent_poll_gmail(
+@router.post("/mail/poll")
+async def agent_poll_mail(
     user: User = Depends(get_user_by_api_key),
     db: AsyncSession = Depends(get_db),
 ):
-    """Poll Gmail for bank notifications."""
-    from app.services.gmail_poller import poll_gmail
+    """Poll the mailbox for bank notifications now (any IMAP provider; the route name is historic)."""
+    from app.jobs import mail_poll
+    from app.jobs.runner import execute_job
 
-    return await poll_gmail(db, user.id)
+    outcome = await execute_job(db, mail_poll.JOB, user.id, manual=True)
+    failed = outcome.status == "failed"
+    return {
+        "new_transactions": outcome.items,
+        "balance": None,
+        "errors": [outcome.error] if failed and outcome.error else [],
+    }
 
 
 # ── Goals & Budget Targets ───────────────────────────────────────

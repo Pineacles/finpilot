@@ -57,9 +57,10 @@ class ReviewItem(BaseModel):
       `dismiss` (unparsed)
     - `balance_observation` (a bank balance the ledger does not reproduce): none
     - `rule` (disabled by repeated regex timeouts): none
+    - `mail_connection` (the mail reader has failed several polls in a row): none
     """
 
-    kind: str  # batch | card_statement | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule
+    kind: str  # batch | card_statement | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule | mail_connection
     id: str
     reason: str
     account_id: str | None = None

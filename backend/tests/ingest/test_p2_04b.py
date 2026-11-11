@@ -127,44 +127,6 @@ async def test_a_pending_row_without_an_explicit_expiry_is_still_expired_by_the_
     assert (row.status, row.void_reason) == ("void", "expired")
 
 
-async def test_the_legacy_poller_sets_an_expiry_and_system_notes(db, user_id, monkeypatch):
-    from app.services import gmail_poller
-    from app.services import settings as settings_svc
-
-    raw = (
-        b"From: noreply@valiant.ch\n"
-        b"Authentication-Results: mx.google.com; dkim=pass header.i=@valiant.ch header.s=s\n"
-        b"Date: Mon, 02 Nov 2026 10:00:00 +0000\n\n"
-        b"Belastung von CHF 30.02 auf dem Konto main. Neuer Saldo CHF 6'170.84."
-    )
-
-    class FakeIMAP:
-        def __init__(self, *a, **k):
-            pass
-
-        def login(self, *a):
-            pass
-
-        def select(self, *a):
-            pass
-
-        def logout(self):
-            pass
-
-        def uid(self, cmd, _charset, *args):
-            return ("OK", [b"5"]) if cmd == "search" else ("OK", [(b"5", raw)])
-
-    monkeypatch.setattr(gmail_poller.imaplib, "IMAP4_SSL", FakeIMAP)
-    await settings_svc.set_setting(db, user_id, "gmail_address", "me@example.com")
-    await settings_svc.set_setting(db, user_id, "gmail_app_password", "pw")
-    await db.commit()
-    assert (await gmail_poller.poll_gmail(db, user_id))["new_transactions"] == 1
-    row = (await db.execute(select(Transaction).where(Transaction.user_id == user_id))).scalar_one()
-    assert row.status == "pending" and row.pending_expires_at is not None
-    # the poller's own note is not an edit by a person
-    assert row.notes and row.notes_source == "system" and not expire.edited_by_person(row)
-
-
 # --------------------------------------------------------------------------- 1b. authority at refresh time
 
 

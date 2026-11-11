@@ -218,7 +218,7 @@ async def test_secret_never_returned(auth_client, db):
     assert stored.is_secret is True
     assert stored.value.startswith(crypto.PREFIX)
     assert SECRET_VALUE not in stored.value
-    for group in ("ai_auth_header", "agent_auth_header", "gmail_app_password"):
+    for group in ("ai_auth_header", "agent_auth_header", "mail_password"):
         assert got.json()["settings"][group] == ""
 
 
@@ -254,7 +254,7 @@ async def test_is_secret_has_no_silent_default(db, user):
 
 
 def test_secret_registry():
-    assert settings_svc.is_secret("gmail_app_password")
+    assert settings_svc.is_secret("mail_password")
     assert not settings_svc.is_secret("ai_model")
     assert settings_svc.is_unchanged_secret("ai_api_key", "********")
     assert not settings_svc.is_unchanged_secret("ai_model", "")

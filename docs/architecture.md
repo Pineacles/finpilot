@@ -9,7 +9,7 @@ graph TD
     Agent["Personal AI agent"] -->|"X-API-Key, /api/agent/*"| API
     API --> Services["Service layer"]
     Services --> DB[(PostgreSQL)]
-    Gmail["Gmail scheduler"] -.-> Services
+    Mail["Mail reader (job mail_poll)"] -.-> Services
     Services --> Yahoo["Yahoo Finance quotes"]
     Services --> LLM["LLM categorization fallback"]
 ```
@@ -17,8 +17,8 @@ graph TD
 The browser only talks to Next.js. `frontend/src/app/api/[...path]/route.ts` proxies same-origin
 requests to the API, so there is no cross-origin traffic. Route handlers in
 `backend/app/api/endpoints/` are thin; the logic lives in `backend/app/services/`, which both the
-dashboard routes and the agent routes call, so the two cannot drift. A background scheduler
-(Gmail poll) starts in the FastAPI lifespan handler in `app/main.py`.
+dashboard routes and the agent routes call, so the two cannot drift. The job runner
+(which includes the `mail_poll` job) starts in the FastAPI lifespan handler in `app/main.py`.
 
 ## Backend layout
 
@@ -30,7 +30,8 @@ dashboard routes and the agent routes call, so the two cannot drift. A backgroun
 - `services/`: `imports` (upload entry point and batch history), categorization (`categorization`
   rule chain, `rules`, `ai_categorize`, `classifier`, `merchant_service`, `defaults`), `review`,
   `accounts` (balances), `stats`, `recurring_detection`, `portfolio`, `market`, `budget_service`,
-  `gmail_poller`, `url_guard`, `settings`.
+  `url_guard`, `settings`.
+- `mail/`: the IMAP mail reader (`imap_client`, `dkim`, `mime`, `config`, `reader`), see `docs/mail-reader.md`.
 - `ingest/`: the statement pipeline and the live notification ingest (see below).
 - `connectors/`: pure statement parsers (no database, network or clock) behind one contract in
   `base.py`: `valiant_camt053`, `valiant_csv`, `viseca_csv`, `postfinance_csv`, `postfinance_pdf`,
@@ -66,7 +67,7 @@ constraint and index list is in `docs/revival-plan.md`, section A.
 | `watchlist_items` | Tracked tickers |
 | `import_profiles` | Saved column mappings for generic CSV import |
 | `user_settings` | Per-user key/value settings; sensitive values are encrypted at rest |
-| `job_runs` | One row per background job run (for example the Gmail poll) |
+| `job_runs` | One row per background job run (for example the mail poll) |
 
 Schema changes go through Alembic (`backend/alembic/versions`, notes in
 `backend/MIGRATIONS.md`).
@@ -197,7 +198,7 @@ removes everything again. CI runs it as the `smoke` job.
 
 Ports bind to loopback by default, login and sensitive routes are rate limited using a
 trusted-proxy-aware client IP, user-supplied AI and search URLs pass an SSRF guard, and stored
-Gmail, AI and agent credentials are always encrypted with `TOKEN_ENCRYPTION_KEY` (there is no plaintext
+Mail, AI and agent credentials are always encrypted with `TOKEN_ENCRYPTION_KEY` (there is no plaintext
 mode) and the settings API only ever returns the constant mask `********` for them. Production is the
 default environment and refuses to start without an encryption key, https `APP_ORIGINS` and secure
 cookies; interactive docs and `/openapi.json` exist only in development, `/api/docs/agent*` needs an

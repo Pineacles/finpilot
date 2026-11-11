@@ -43,12 +43,15 @@ SETTING_KEYS = {
     # Agent: can scrape banks, fetch data, run tasks
     "agent_endpoint": None,  # e.g. https://your-agent.example.com/api/finpilot
     "agent_auth_header": None,
-    # Gmail (for bank email notifications)
-    "gmail_address": None,
-    "gmail_app_password": None,
-    "gmail_last_uid": None,
-    "gmail_poll_interval": None,
-    "gmail_sender_filter": None,
+    # Mail reader: any IMAP provider over TLS (docs/mail-reader.md)
+    "mail_imap_host": None,
+    "mail_imap_port": None,  # default 993
+    "mail_username": None,
+    "mail_password": None,  # secret: an app password
+    "mail_folder": None,  # default INBOX
+    "mail_poll_minutes": None,  # default 5, 0 = off
+    "mail_sender_overrides": None,  # JSON: {"<connector code>": "sender, other.example", ...}
+    "mail_trusted_authserv": None,  # authserv-id(s) of the mailbox provider, comma separated
     # Dashboard customization: JSON-encoded, read/written verbatim by the
     # frontend (this table is a plain string k/v store; no schema needed).
     "dashboard_layout": None,  # JSON: [{id, visible, order}] widget config
@@ -72,7 +75,7 @@ DEPRECATED_KEYS = set(LEGACY_ALIASES.values())
 # returned by the API. GET shows MASK when one is set and "" when not.
 SECRET_KEYS = frozenset(
     {
-        "gmail_app_password",
+        "mail_password",
         "ai_api_key",
         "anthropic_api_key",
         "ai_auth_header",

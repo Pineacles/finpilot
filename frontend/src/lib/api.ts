@@ -314,7 +314,7 @@ export const api = {
     request<AiTestResult>("/api/settings/ai/test", { method: "POST" }),
 
   // Sync
-  syncGmail: () => request<{ status: string; new_transactions: number; balance: number | null; errors: string[] }>("/api/sync/gmail", { method: "POST" }),
+  syncMail: () => request<{ status: string; new_transactions: number; balance: number | null; errors: string[] }>("/api/sync/mail", { method: "POST" }),
   syncStatus: () => request<SyncStatus[]>("/api/sync/status"),
 
 
