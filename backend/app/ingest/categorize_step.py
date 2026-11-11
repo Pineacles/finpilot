@@ -1,17 +1,19 @@
 """Categorize the rows an import wrote (plan C.3, after `apply`).
 
 The rule chain runs over new rows and over merged rows that carry no user or agent category.
-The optional AI step runs only when `use_ai` is set and the user configured a backend; it sees
-only the uncategorized rows of this import and can only write to them (`apply_results`).
+The optional AI step (`run_ai`) runs after the import has committed, only when asked for and
+configured; it sees only the uncategorized rows of this import and can only write to them.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ingest.report import LogEntry
@@ -20,6 +22,7 @@ from app.models.ledger import Transaction
 from app.services import ai_categorize, rules
 from app.services.categorization import Categorizer
 
+logger = logging.getLogger(__name__)
 PROTECTED_SOURCES = frozenset({CategorySource.USER.value, CategorySource.AGENT.value})
 MERCHANT_MAX = 255
 PLACEHOLDER_MERCHANTS = frozenset({"", "pending", "unknown"})  # names that mean "not known yet"
@@ -43,6 +46,7 @@ async def _chain(
     user_id: str,
     rows: Sequence[Transaction],
     keep_merchant: set[str],
+    keep_category: set[str],
     out: CategorizeOutcome,
 ) -> None:
     categorizer = await Categorizer.load(db, user_id)
@@ -62,56 +66,82 @@ async def _chain(
             row.merchant = (result.merchant or row.merchant)[:MERCHANT_MAX]
         if result.merchant_id:
             row.merchant_id = result.merchant_id
-        row.category_id = result.category_id
-        row.category_source = result.source if result.category_id else None
-        row.category_confidence = _confidence(result.confidence) if result.category_id else None
+        if result.category_id is not None or row.id not in keep_category:
+            row.category_id = result.category_id
+            row.category_source = result.source if result.category_id else None
+            row.category_confidence = _confidence(result.confidence) if result.category_id else None
         if result.kind:
             row.kind = result.kind
         out.by_method[result.method] = out.by_method.get(result.method, 0) + 1
     rules.record_hits(list({r.id: r for r in categorizer.hits}.values()))
 
 
-async def _ai(db: AsyncSession, user_id: str, rows: Sequence[Transaction], out: CategorizeOutcome) -> None:
-    open_rows = [r for r in rows if r.category_id is None]
-    if not open_rows:
-        return
-    config = await ai_categorize.load_ai_config(db, user_id)
-    if not config.enabled:
-        out.log.append(LogEntry(msg="AI categorization is not configured: skipped"))
-        return
-    groups: dict[str, list[Transaction]] = {}
-    for row in open_rows:
-        groups.setdefault(row.merchant.lower(), []).append(row)
-    representatives: list[dict[str, Any]] = [
-        {"id": g[0].id, "description": g[0].description, "amount": g[0].amount, "merchant": g[0].merchant}
-        for g in groups.values()
-    ]
-    results, errors = await ai_categorize.batch_categorize_with_ai(db, user_id, representatives)
-    for message in errors:
-        out.log.append(LogEntry(msg=f"AI error: {message}", detail="error"))
-    by_rep = {r["id"]: r for r in results}
-    expanded: list[dict[str, Any]] = []
-    for group in groups.values():
-        answer = by_rep.get(group[0].id)
-        if answer is None:
-            continue
-        expanded.extend(
-            {
-                "id": row.id,
-                "category_id": answer.get("category_id"),
-                "confidence": answer.get("confidence", 0),
-            }
-            for row in group
+async def run_ai(db: AsyncSession, user_id: str, row_ids: Sequence[str]) -> int:
+    """The optional AI step, for rows an import left uncategorized. Never raises: any failure is a
+    logged warning and the rows simply stay uncategorized. Call it AFTER the import committed, in its
+    own short transaction (this function commits). It reads and writes only rows and categories of
+    `user_id`. Returns how many rows were placed."""
+    try:
+        rows = list(
+            (
+                await db.execute(
+                    select(Transaction).where(
+                        Transaction.user_id == user_id,
+                        Transaction.id.in_(list(row_ids)),
+                        Transaction.category_id.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
-    changed = await ai_categorize.apply_results(
-        db,
-        user_id,
-        expanded,
-        allowed_ids=[r.id for r in open_rows],
-        min_confidence=ai_categorize.MIN_IMPORT_CONFIDENCE,
-    )
-    out.by_method["ai"] = len(changed)
-    out.log.append(LogEntry(msg=f"AI categorization: {len(changed)} of {len(open_rows)} rows placed"))
+        if not rows:
+            return 0
+        config = await ai_categorize.load_ai_config(db, user_id)
+        if not config.enabled:
+            return 0
+        groups: dict[str, list[Transaction]] = {}
+        for row in rows:
+            groups.setdefault(row.merchant.lower(), []).append(row)
+        representatives: list[dict[str, Any]] = [
+            {
+                "id": g[0].id,
+                "description": g[0].description,
+                "amount": str(g[0].amount),
+                "merchant": g[0].merchant,
+            }
+            for g in groups.values()
+        ]
+        results, errors = await ai_categorize.batch_categorize_with_ai(db, user_id, representatives)
+        for message in errors:
+            logger.warning("AI categorization: %s", message)
+        by_rep = {r["id"]: r for r in results if isinstance(r, dict) and "id" in r}
+        expanded: list[dict[str, Any]] = []
+        for group in groups.values():
+            answer = by_rep.get(group[0].id)
+            if answer is None:
+                continue
+            expanded.extend(
+                {
+                    "id": row.id,
+                    "category_id": answer.get("category_id"),
+                    "confidence": answer.get("confidence", 0),
+                }
+                for row in group
+            )
+        changed = await ai_categorize.apply_results(
+            db,
+            user_id,
+            expanded,
+            allowed_ids=[r.id for r in rows],
+            min_confidence=ai_categorize.MIN_IMPORT_CONFIDENCE,
+        )
+        await db.commit()
+        return len(changed)
+    except Exception as exc:  # the AI step must never fail an import
+        logger.warning("AI categorization skipped: %s", type(exc).__name__)
+        await db.rollback()
+        return 0
 
 
 async def run(
@@ -119,8 +149,6 @@ async def run(
     user_id: str,
     inserted: Sequence[Transaction],
     merged: Sequence[Transaction] = (),
-    *,
-    use_ai: bool = False,
 ) -> CategorizeOutcome:
     """Categorize the rows of one import and return the counts.
 
@@ -131,9 +159,7 @@ async def run(
     out = CategorizeOutcome()
     rows = [r for r in (*inserted, *merged) if r.user_id == user_id]
     keep_merchant = {r.id for r in merged if r.merchant.strip().lower() not in PLACEHOLDER_MERCHANTS}
-    await _chain(db, user_id, rows, keep_merchant, out)
-    if use_ai:
-        await _ai(db, user_id, rows, out)
+    await _chain(db, user_id, rows, keep_merchant, {r.id for r in merged}, out)
     out.categorized = sum(1 for r in rows if r.category_id is not None)
     out.uncategorized = len(rows) - out.categorized
     return out

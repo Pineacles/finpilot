@@ -122,3 +122,74 @@ async def test_lock_helpers_are_reentrant_in_one_session(db, user_id, _):
     await batches.lock_file(db, user_id, "abc")
     await batches.lock_file(db, user_id, "abc")
     await batches.lock_account(db, str(uuid.uuid4()))
+
+
+async def test_files_naming_the_same_accounts_in_opposite_order_do_not_deadlock(engine, committed_user):
+    from tests.ingest.helpers import OTHER_IBAN, camt_file, stmt
+
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        s.add_all(
+            [
+                Account(user_id=committed_user, name="A", kind="bank", currency="CHF", iban=IBAN),
+                Account(user_id=committed_user, name="B", kind="bank", currency="CHF", iban=OTHER_IBAN),
+            ]
+        )
+        await s.commit()
+
+    def part(iban, ref, day, stmt_id):
+        return stmt(
+            [entry(day, "-1.00", "X", ref=ref)],
+            start="2026-03-01",
+            end="2026-03-31",
+            opening=None,
+            iban=iban,
+            stmt_id=stmt_id,
+        )
+
+    one = camt_file(part(IBAN, "A1", "2026-03-05", "S1"), part(OTHER_IBAN, "B1", "2026-03-06", "S2"))
+    two = camt_file(part(OTHER_IBAN, "B2", "2026-03-07", "S3"), part(IBAN, "A2", "2026-03-08", "S4"))
+
+    async def upload(data: bytes, name: str):
+        async with AsyncSession(engine, expire_on_commit=False) as s:
+            return await run_import(s, committed_user, data, name)
+
+    reports = await asyncio.gather(upload(one, "one.xml"), upload(two, "two.xml"))
+    assert all(st.status == "committed" for r in reports for st in r.statements)
+    assert await _total(engine, committed_user) == 4
+
+
+async def test_ai_step_runs_after_the_commit_without_holding_locks(engine, committed_user, monkeypatch):
+    from sqlalchemy import text
+
+    from app.services import ai_categorize
+
+    seen = {}
+
+    async def fake_config(db_, uid):
+        return ai_categorize.AiConfig(True, "custom", "", "m", "https://ai.example.test", "", "")
+
+    async def fake_batch(db_, uid, txns, custom_rules=None):
+        seen["locks"] = (
+            await db_.execute(
+                text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")
+            )
+        ).scalar_one()
+        async with AsyncSession(engine) as other:  # another connection sees the committed import
+            seen["visible"] = (
+                await other.execute(
+                    select(func.count()).select_from(Transaction).where(Transaction.user_id == uid)
+                )
+            ).scalar_one()
+        return [], []
+
+    monkeypatch.setattr(ai_categorize, "load_ai_config", fake_config)
+    monkeypatch.setattr(ai_categorize, "batch_categorize_with_ai", fake_batch)
+    data = camt(
+        [entry("2026-03-07", "-3.00", "Zzzqx Unknownplace", ref="R3")],
+        start="2026-03-01",
+        end="2026-03-31",
+        opening=None,
+    )
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        await run_import(s, committed_user, data, use_ai=True)
+    assert seen == {"locks": 0, "visible": 1}

@@ -25,6 +25,7 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "pyotp>=2.10.0",
     "tzdata>=2026.6",
+    "regex>=2026.11.9",
 ]
 
 [project.optional-dependencies]

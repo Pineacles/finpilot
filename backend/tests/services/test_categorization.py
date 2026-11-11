@@ -284,3 +284,66 @@ async def test_rule_ids_are_checked_for_ownership(db, user_id):
         )
     with pytest.raises(NotOwnedError):
         await rules.delete_rule(db, user_id, "00000000-0000-4000-8000-0000000000ff")
+
+
+# ── catastrophic regular expressions ─────────────────────────────────────
+
+BAD_PATTERNS = ["(a+)+$", "((a+))+$", "(a|aa)+$", "^(a|a)*$"]
+SLOW_FOR_THE_ENGINE = {"(a|aa)+$", "^(a|a)*$"}  # the regex module short-cuts the first two
+
+
+@pytest.mark.parametrize("pattern", BAD_PATTERNS)
+async def test_slow_regex_is_cut_off_disabled_and_flagged(db, user_id, pattern):
+    import asyncio
+    import time
+
+    from app.models.categorization import CategorizationRule
+    from app.services import review
+
+    bank = await _rule_world(db, user_id)
+    rule = CategorizationRule(
+        user_id=user_id,
+        match_field="description",
+        match_type="regex",
+        pattern=pattern,
+        set_kind="transfer",
+        created_by="user",
+    )
+    db.add(rule)
+    await db.flush()
+    categorizer = await Categorizer.load(db, user_id)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    task = asyncio.create_task(ticker())
+    started = time.monotonic()
+    result = await categorizer.categorize(
+        db, description="a" * 40 + "!", amount=Decimal("-5"), account_id=bank.id
+    )
+    elapsed = time.monotonic() - started
+    task.cancel()
+    assert elapsed < 2 and result.kind is None  # the rule gave up instead of hanging the import
+    if pattern not in SLOW_FOR_THE_ENGINE:
+        assert rule.enabled  # finished at once, nothing to switch off
+        return
+    assert ticks >= 2  # evaluation ran off the event loop
+    assert rule.enabled is False and rule.disabled_reason == "regex_timeout"
+    again = await Categorizer.load(db, user_id)
+    assert rule not in again._rules  # a disabled rule is not loaded again
+    queue = await review.get_queue(db, user_id)
+    assert any(i.kind == "rule" and i.id == rule.id and i.reason == "regex_timeout" for i in queue.items)
+
+
+async def test_long_regex_is_refused(db, user_id):
+    from app.core.errors import Invalid
+    from app.services import rules
+
+    with pytest.raises(Invalid):
+        await rules.create_rule(
+            db, user_id, match_field="description", match_type="regex", pattern="a" * 101, set_kind="transfer"
+        )

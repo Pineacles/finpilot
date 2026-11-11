@@ -67,6 +67,7 @@ class BatchStatus(StrEnum):
 
 class Reconciliation(StrEnum):
     NOT_APPLICABLE = "not_applicable"
+    UNVERIFIED = "unverified"  # lines import fine, but nothing independent confirms completeness
     BALANCED = "balanced"
     MISMATCH = "mismatch"
     GAP = "gap"

@@ -142,6 +142,14 @@ class Transaction(Base):
     review_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     pending_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     void_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # References of other sources for the same real payment: {source: external_ref}.
+    source_refs: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    # What each upgrade of this row from a statement replaced and why (newest last), for review.
+    merge_log: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )

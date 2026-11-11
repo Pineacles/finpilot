@@ -25,6 +25,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,8 +33,8 @@ from app.connectors import registry
 from app.connectors.base import ColumnMapping, ParsedStatement, ParseError, ParseOptions, StatementConnector
 from app.core import clock
 from app.core.config import settings
-from app.core.errors import DomainError, Invalid, NotFound
-from app.ingest import apply, batches, categorize_step, dedup, expire, matching, reconcile, routing, training
+from app.core.errors import DomainError, Invalid, NotFound, Unprocessable
+from app.ingest import apply, batches, categorize_step, dedup, expire, matching, reconcile, routing
 from app.ingest.normalize import normalize_lines
 from app.ingest.report import ImportReport, LogEntry, StatementReport
 from app.models.account import Account
@@ -46,6 +47,7 @@ from app.services.ownership import get_owned
 logger = logging.getLogger(__name__)
 
 MAX_MERGE_NOTES = 200
+POSSIBLE_DUPLICATE = "possible_duplicate"
 
 
 class StatementRejected(Invalid):
@@ -136,26 +138,35 @@ async def _import_statement_rows(
     base_currency: str,
     connector: StatementConnector,
     statement: ParsedStatement,
-    found: Account | None,
+    found_id: str | None,
     sr: StatementReport,
     part_index: int,
     parts_total: int,
     file_sha256: str,
     filename: str,
     data: bytes,
-    use_ai: bool,
-) -> None:
-    """The body of one statement's savepoint. Fills `sr`; raises on anything that must roll back."""
+    raw_token: bytes | None,
+) -> list[str]:
+    """The body of one statement's savepoint. Fills `sr`; raises on anything that must roll back.
+    Returns the ids of the rows left uncategorized (for the optional AI step after the commit)."""
     if not statement.lines and statement.opening_balance is None:
         raise Invalid("The file contains no transactions")
     internal = reconcile.check_internal(statement)
     if internal.status == "mismatch":
         raise StatementRejected(internal)
 
-    account = found or await routing.create_account(db, user_id, base_currency, statement.account, connector)
-    await batches.lock_account(db, account.id)
-    if found is not None:
-        await db.refresh(account)  # the lock was taken after the first read: see the other import's rows
+    if found_id is not None:
+        # The locks were taken up front (`_prepare`); reload so another import's rows are visible.
+        found = await db.get(Account, found_id, populate_existing=True)
+        if found is None:
+            raise Invalid("The account no longer exists")
+        account = found
+    else:
+        # An earlier statement of this file may have created the account since `_prepare` looked.
+        existing = await routing.find_account(db, user_id, statement.account, None)
+        account = existing or await routing.create_account(
+            db, user_id, base_currency, statement.account, connector
+        )
     _check_currencies(account, statement)
     sr.account_id = account.id
 
@@ -169,9 +180,8 @@ async def _import_statement_rows(
         part_index=part_index,
         size_bytes=len(data),
         statement=statement,
-        raw=data,
+        raw_token=raw_token,
     )
-    await reconcile.anchor_account(db, account, statement)
 
     lines = normalize_lines(account.id, statement.lines)
     split = await dedup.split_known(db, account, connector.code, lines, statement)
@@ -185,7 +195,8 @@ async def _import_statement_rows(
         lines=split.new,
         matches=pending,
     )
-    outcome = await categorize_step.run(db, user_id, applied.inserted, applied.merged, use_ai=use_ai)
+    outcome = await categorize_step.run(db, user_id, applied.inserted, applied.merged)
+    flagged_duplicates = await _flag_possible_duplicates(db, user_id, split, applied)
 
     context = StatementContext(
         db, user_id, account, batch, statement, connector, inserted=applied.inserted, merged=applied.merged
@@ -200,7 +211,9 @@ async def _import_statement_rows(
         statement.opening_balance,
         statement.closing_balance,
     )
-    check = await reconcile.evaluate(db, account, span)
+    anchor_kept = await reconcile.reanchor(db, account, span)
+    others = await reconcile.statements_with_balances(db, account.id, batch.id)
+    check = await reconcile.evaluate(db, account, span, independent=bool(others) or anchor_kept)
     voided = await expire.apply_statement_authority(
         db,
         user_id=user_id,
@@ -214,6 +227,10 @@ async def _import_statement_rows(
     sr.rows_inserted = len(applied.inserted)
     sr.rows_merged = len(applied.merged)
     sr.rows_duplicate = len(split.duplicates)
+    if split.cross_source_matches:
+        sr.warnings.append(
+            f"{split.cross_source_matches} lines were already imported from another source of this account"
+        )
     sr.categorized = outcome.categorized
     sr.uncategorized = outcome.uncategorized
     sr.voided = voided
@@ -223,6 +240,10 @@ async def _import_statement_rows(
     sr.warnings = list(statement.warnings)
     if check.status in ("gap", "mismatch") and check.reason:
         sr.review_reasons.append(check.reason)
+    if flagged_duplicates:
+        sr.review_reasons.append(
+            f"{flagged_duplicates} lines may be the same payment as a row another source imported"
+        )
     if applied.flagged:
         sr.review_reasons.append(f"{applied.flagged} merged transactions need a second look")
     sr.needs_review = bool(sr.review_reasons)
@@ -230,6 +251,31 @@ async def _import_statement_rows(
     await batches.commit_part(db, batch, sr, parts_total)
     await reconcile.refresh_chain(db, account)
     await reconcile.record_observations(db, account, batch, span)
+    return [r.id for r in (*applied.inserted, *applied.merged) if r.category_id is None]
+
+
+async def _flag_possible_duplicates(
+    db: AsyncSession, user_id: str, split: dedup.KnownSplit, applied: apply.ApplyResult
+) -> int:
+    """Flag both sides of an uncertain cross-source repeat: the rows just inserted and the old ones."""
+    flagged = 0
+    for index in split.suspect_lines:
+        row = applied.inserted_by_index.get(index)
+        if row is not None and not row.needs_review:
+            row.needs_review, row.review_reason = True, POSSIBLE_DUPLICATE
+            flagged += 1
+    if split.suspect_row_ids:
+        await db.execute(
+            update(Transaction)
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.id.in_(sorted(split.suspect_row_ids)),
+                Transaction.review_reason.is_(None),
+            )
+            .values(needs_review=True, review_reason=POSSIBLE_DUPLICATE)
+            .execution_options(synchronize_session="fetch")
+        )
+    return flagged
 
 
 def _new_report(statement: ParsedStatement, part_index: int) -> StatementReport:
@@ -243,6 +289,35 @@ def _new_report(statement: ParsedStatement, part_index: int) -> StatementReport:
     )
 
 
+async def _prepare(
+    db: AsyncSession, user_id: str, statements: list[ParsedStatement], explicit_id: str | None
+) -> dict[int, str | DomainError | None]:
+    """Resolve every statement's account and take ALL advisory locks of the file up front.
+
+    Locks come in a fixed order (route keys sorted, then account ids sorted), outside any
+    savepoint: two files naming the same accounts in opposite order queue up instead of
+    deadlocking, and a lock taken inside a savepoint would be released when it rolls back.
+    `None` means "create the account"; a `DomainError` is that statement's failure (for example
+    an ambiguous account). A chosen account that contradicts the statement raises `Unprocessable`.
+    """
+    if explicit_id is None:
+        for key in sorted({routing.routing_key(s.account) for s in statements}):
+            await batches.lock_routing(db, user_id, key)
+    prepared: dict[int, str | DomainError | None] = {}
+    for index, statement in enumerate(statements):
+        try:
+            account = await routing.find_account(db, user_id, statement.account, explicit_id)
+        except Invalid as exc:
+            prepared[index] = exc
+            continue
+        if account is not None and explicit_id is not None:
+            routing.check_explicit_account(account, statement.account)
+        prepared[index] = account.id if account is not None else None
+    for account_id in sorted({v for v in prepared.values() if isinstance(v, str)}):
+        await batches.lock_account(db, account_id)
+    return prepared
+
+
 async def _import_statement(
     db: AsyncSession,
     *,
@@ -250,39 +325,38 @@ async def _import_statement(
     base_currency: str,
     connector: StatementConnector,
     statement: ParsedStatement,
-    explicit_account_id: str | None,
+    prepared: str | DomainError | None,
     part_index: int,
     parts_total: int,
     file_sha256: str,
     filename: str,
     data: bytes,
-    use_ai: bool,
-) -> StatementReport:
-    """One statement in its own savepoint; a failure is reported and recorded, never raised."""
+    raw_token: bytes | None,
+) -> tuple[StatementReport, list[str]]:
+    """One statement in its own savepoint; a failure is reported and recorded, never raised.
+    Returns the report and the ids of rows left uncategorized."""
     sr = _new_report(statement, part_index)
-    found_id: str | None = None
+    found_id = prepared if isinstance(prepared, str) else None
     try:
-        if explicit_account_id is None:
-            await batches.lock_routing(db, user_id, routing.routing_key(statement.account))
-        found = await routing.find_account(db, user_id, statement.account, explicit_account_id)
-        found_id = found.id if found is not None else None
+        if isinstance(prepared, DomainError):
+            raise prepared
         async with db.begin_nested():
-            await _import_statement_rows(
+            open_ids = await _import_statement_rows(
                 db,
                 user_id=user_id,
                 base_currency=base_currency,
                 connector=connector,
                 statement=statement,
-                found=found,
+                found_id=found_id,
                 sr=sr,
                 part_index=part_index,
                 parts_total=parts_total,
                 file_sha256=file_sha256,
                 filename=filename,
                 data=data,
-                use_ai=use_ai,
+                raw_token=raw_token,
             )
-        return sr
+        return sr, open_ids
     except (ParseError, DomainError, IntegrityError) as exc:
         sr.status = "failed"
         sr.rows_inserted = sr.rows_merged = sr.rows_duplicate = 0
@@ -314,8 +388,9 @@ async def _import_statement(
             statement=statement,
             report=sr,
             parts_total=parts_total,
+            raw_token=raw_token,
         )
-        return sr
+        return sr, []
 
 
 async def ingest_statement_file(
@@ -374,30 +449,40 @@ async def ingest_statement_file(
         await db.commit()
         raise
 
+    if explicit_id is not None and len(statements) > 1:
+        raise Unprocessable(
+            "An account can only be chosen for a file with a single statement; "
+            "import this file without choosing an account"
+        )
+    raw_token = batches.raw_token_for(data)
+    prepared = await _prepare(db, user_id, statements, explicit_id)
+    open_ids: list[str] = []
     for part_index, statement in enumerate(statements):
         earlier = started.committed.get(part_index)
         if earlier is not None:
             report.statements.append(batches.stored_statement(earlier))
             continue
-        report.statements.append(
-            await _import_statement(
-                db,
-                user_id=user_id,
-                base_currency=base_currency,
-                connector=connector,
-                statement=statement,
-                explicit_account_id=explicit_id,
-                part_index=part_index,
-                parts_total=len(statements),
-                file_sha256=started.file_sha256,
-                filename=filename,
-                data=data,
-                use_ai=use_ai,
-            )
+        sr, ids = await _import_statement(
+            db,
+            user_id=user_id,
+            base_currency=base_currency,
+            connector=connector,
+            statement=statement,
+            prepared=prepared[part_index],
+            part_index=part_index,
+            parts_total=len(statements),
+            file_sha256=started.file_sha256,
+            filename=filename,
+            data=data,
+            raw_token=raw_token,
         )
+        report.statements.append(sr)
+        open_ids.extend(ids)
 
     if report.inserted_or_merged:
-        await training.request_training(db, user_id)
+        from app.jobs.classifier_train import request_training
+
+        await request_training(db, user_id)
     if actor.kind.value != "user":
         await audit.record_for_actor(
             db,
@@ -415,7 +500,21 @@ async def ingest_statement_file(
             },
         )
     await db.commit()
+    if use_ai and open_ids:
+        placed = await categorize_step.run_ai(db, user_id, open_ids)
+        if placed:
+            report.log.append(LogEntry(msg=f"AI categorization placed {placed} transactions"))
+            _credit_ai(report, placed)
     return report
+
+
+def _credit_ai(report: ImportReport, placed: int) -> None:
+    """Move the AI's placements from `uncategorized` to `categorized` in the returned counts."""
+    for statement in report.statements:
+        take = min(placed, statement.uncategorized)
+        statement.categorized += take
+        statement.uncategorized -= take
+        placed -= take
 
 
 __all__ = ["AFTER_APPLY", "StatementContext", "StatementRejected", "ingest_statement_file"]

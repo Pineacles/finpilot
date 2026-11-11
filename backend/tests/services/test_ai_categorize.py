@@ -214,7 +214,8 @@ async def test_call_ai_anthropic_provider_uses_async_client(monkeypatch):
             return _FakeAnthropicResponse('[{"m":"Migros","c":"Supermarket","s":0.7}]')
 
     class _FakeAsyncAnthropic:
-        def __init__(self, api_key=None):
+        def __init__(self, api_key=None, timeout=None):
+            assert timeout and timeout > 0  # every outbound client has a timeout
             self.api_key = api_key
             self.messages = _FakeMessages()
 
@@ -476,3 +477,48 @@ async def test_outbound_ai_urls_go_through_the_url_guard(db, user_id, monkeypatc
     config = ai_categorize.AiConfig(True, "custom", "", "m", "http://127.0.0.1:9/categorize", "", "")
     results, error = await ai_categorize._call_ai(config, "prompt", [{"id": "x"}])
     assert results == [] and error is not None
+
+
+def test_answers_are_mapped_by_number_and_validated():
+    chunk = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+    cats = {"Fuel": "cat-fuel", "Rent": "cat-rent"}
+    answers = [
+        {"n": 3, "c": "Rent", "s": 7},  # confidence clamped
+        "not an object",
+        {"n": 1, "c": "Fuel", "s": "high"},  # not numeric: unknown confidence
+        {"n": 99, "c": "Fuel", "s": 0.9},  # unknown number: ignored
+        {"n": 1, "c": "Rent", "s": 0.9},  # a repeated number: the first answer wins
+    ]
+    by_id = {r["id"]: r for r in ai_categorize._parse_ai_results(answers, chunk, cats)}
+    assert by_id["c"]["category_id"] == "cat-rent" and by_id["c"]["confidence"] == 1.0
+    assert by_id["a"]["category_id"] == "cat-fuel" and by_id["a"]["confidence"] == 0.5
+    assert by_id["b"]["category_id"] is None and by_id["b"]["confidence"] == 0.0
+
+
+def test_answers_without_numbers_fall_back_to_position():
+    chunk = [{"id": "a"}, {"id": "b"}]
+    out = ai_categorize._parse_ai_results([{"c": "Fuel", "s": 0.8}], chunk, {"Fuel": "f"})
+    assert out[0]["category_id"] == "f" and out[1]["category_id"] is None
+
+
+async def test_amounts_are_sent_as_strings_to_a_custom_gateway(db, user_id, monkeypatch):
+    from decimal import Decimal
+
+    seen = {}
+
+    async def fake_config(db_, uid):
+        return ai_categorize.AiConfig(True, "custom", "", "m", "https://ai.example.test", "", "")
+
+    async def fake_call(config, prompt, transactions):
+        seen["transactions"] = transactions
+        import json
+
+        json.dumps(transactions)  # a Decimal would raise here
+        return [], None
+
+    monkeypatch.setattr(ai_categorize, "load_ai_config", fake_config)
+    monkeypatch.setattr(ai_categorize, "_call_ai", fake_call)
+    await ai_categorize.batch_categorize_with_ai(
+        db, user_id, [{"id": "x", "merchant": "M", "amount": Decimal("-5.10")}]
+    )
+    assert seen["transactions"][0]["amount"] == "-5.10"

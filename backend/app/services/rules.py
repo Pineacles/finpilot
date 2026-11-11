@@ -5,9 +5,12 @@ A rule matches one text field of a line (`description`, `merchant_raw`, `counter
 and/or a transaction kind (for example an own savings account's IBAN becomes `transfer`).
 Rules whose `merchant_id` is set are the legacy merchant patterns (see `merchant_patterns`).
 
-Regular expressions come from users and agents, so they are limited: at most 255 characters, no
+Regular expressions come from users and agents, so they are limited: at most 100 characters, no
 back references and no nested quantifiers such as `(a+)+`, and they run against at most 500
-characters of the field. This is a guard, not a proof against every slow pattern.
+characters of the field. The static checks cannot catch every catastrophic pattern, so the real
+guard is a hard time limit on every match (the `regex` module's timeout): a rule that exceeds it
+is switched off (`enabled = false`, `disabled_reason = 'regex_timeout'`) and shows in the review
+queue. Evaluation runs in a worker thread, never on the event loop.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
+import regex
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +32,9 @@ from app.models.enums import MatchField, MatchType, RuleAuthor, TransactionKind
 from app.services.ownership import check_owned, get_owned
 
 PATTERN_MAX = 255
+REGEX_MAX = 100  # a regular expression this long is already a program
+REGEX_TIMEOUT_S = 0.05  # per match
+TIMEOUT_REASON = "regex_timeout"
 TEXT_MAX = 500
 _BACKREFERENCE = re.compile(r"\\[1-9]|\(\?P=|\(\?\(")
 _NESTED_QUANTIFIER = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d)")
@@ -41,11 +48,13 @@ def validate_pattern(match_type: str, pattern: str) -> str:
     if len(cleaned) > PATTERN_MAX:
         raise Invalid(f"A rule pattern can have at most {PATTERN_MAX} characters")
     if match_type == MatchType.REGEX.value:
+        if len(cleaned) > REGEX_MAX:
+            raise Invalid(f"A regular expression can have at most {REGEX_MAX} characters")
         if _BACKREFERENCE.search(cleaned) or _NESTED_QUANTIFIER.search(cleaned):
             raise Invalid("This regular expression is not allowed (back references and nested repeats)")
         try:
-            re.compile(cleaned)
-        except re.error as exc:
+            regex.compile(cleaned)
+        except regex.error as exc:
             raise Invalid(f"Invalid regular expression: {exc}") from exc
     return cleaned
 
@@ -72,11 +81,20 @@ def _field_text(rule: CategorizationRule, data: RuleInput) -> str:
     return (value or "")[:TEXT_MAX]
 
 
+class RuleTimeout(Exception):
+    """A regular expression ran past its time limit."""
+
+
 def _text_matches(match_type: str, pattern: str, text: str) -> bool:
     if match_type == MatchType.REGEX.value:
         try:
-            return re.search(pattern, text, re.IGNORECASE) is not None
-        except re.error:
+            return (
+                regex.search(pattern, text, flags=regex.IGNORECASE, timeout=REGEX_TIMEOUT_S, concurrent=True)
+                is not None
+            )
+        except TimeoutError as exc:
+            raise RuleTimeout from exc
+        except regex.error:
             return False
     left, right = text.casefold(), pattern.casefold()
     if match_type == MatchType.EQUALS.value:
@@ -97,12 +115,25 @@ def rule_matches(rule: CategorizationRule, data: RuleInput) -> bool:
     return bool(text) and _text_matches(rule.match_type, rule.pattern, text)
 
 
-def first_match(rules: Iterable[CategorizationRule], data: RuleInput) -> CategorizationRule | None:
-    """The first rule (the caller passes them in priority order) that matches."""
+def first_match(
+    rules: Iterable[CategorizationRule], data: RuleInput, timed_out: list[CategorizationRule] | None = None
+) -> CategorizationRule | None:
+    """The first rule (the caller passes them in priority order) that matches. A rule that runs
+    past its time limit is skipped and appended to `timed_out` for the caller to switch off."""
     for rule in rules:
-        if rule_matches(rule, data):
-            return rule
+        try:
+            if rule_matches(rule, data):
+                return rule
+        except RuleTimeout:
+            if timed_out is not None:
+                timed_out.append(rule)
     return None
+
+
+def disable_slow(rule: CategorizationRule) -> None:
+    """Switch a rule off after a timeout; the review queue lists it."""
+    rule.enabled = False
+    rule.disabled_reason = TIMEOUT_REASON
 
 
 async def list_rules(
@@ -111,6 +142,7 @@ async def list_rules(
     """The user's rules, lower priority number first. `standalone_only` leaves out the merchant patterns."""
     stmt = select(CategorizationRule).where(CategorizationRule.user_id == user_id)
     if standalone_only:
+        stmt = stmt.where(CategorizationRule.enabled)
         stmt = stmt.where(CategorizationRule.merchant_id.is_(None))
     stmt = stmt.order_by(CategorizationRule.priority, CategorizationRule.created_at, CategorizationRule.id)
     return list((await db.execute(stmt)).scalars().all())

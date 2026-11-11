@@ -9,7 +9,6 @@ this module, shape the response.
 from datetime import date
 
 from sqlalchemy import and_, desc, select
-from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -167,15 +166,29 @@ async def update_transaction(
     return TransactionResponse.model_validate(txn)
 
 
+DELETED_BY_USER = "deleted_by_user"
+
+
+def _soft_delete(txn: Transaction) -> None:
+    """Void instead of delete: the row keeps its reference and key, so re-importing an overlapping
+    statement does not bring it back. It is hidden from lists and stats and can be restored from
+    the review queue."""
+    txn.status = "void"
+    txn.void_reason = DELETED_BY_USER
+    txn.pending_expires_at = None
+    txn.needs_review = False
+    txn.review_reason = None
+
+
 async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> None:
-    """Delete a single transaction. Scoped to the owning user."""
+    """Delete a single transaction (soft: see `_soft_delete`). Scoped to the owning user."""
     result = await db.execute(
         select(Transaction).where(and_(Transaction.id == transaction_id, Transaction.user_id == user_id))
     )
     txn = result.scalar_one_or_none()
     if not txn:
         raise TransactionNotFoundError(transaction_id)
-    await db.delete(txn)
+    _soft_delete(txn)
     await db.commit()
 
 
@@ -205,21 +218,18 @@ async def bulk_categorize(
 
 
 async def bulk_delete_transactions(db: AsyncSession, user_id: str, transaction_ids: list[str]) -> int:
-    """Delete every transaction in the list.
+    """Delete (soft) every transaction in the list.
 
-    Every id must belong to user_id (NotOwnedError otherwise, nothing is
-    deleted). Returns the number of rows deleted.
+    Every id must belong to user_id (NotOwnedError otherwise, nothing is deleted). Returns the
+    number of rows deleted.
     """
     if not transaction_ids:
         return 0
     txns = await get_owned_many(db, Transaction, user_id, transaction_ids)
-    result = await db.execute(
-        sa_delete(Transaction).where(
-            and_(Transaction.user_id == user_id, Transaction.id.in_([t.id for t in txns]))
-        )
-    )
+    for txn in txns:
+        _soft_delete(txn)
     await db.commit()
-    return result.rowcount or 0
+    return len(txns)
 
 
 async def upsert_merchant_rule(

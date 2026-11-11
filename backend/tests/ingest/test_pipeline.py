@@ -13,7 +13,6 @@ from app.ingest.pipeline import ingest_statement_file
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.enums import ActorKind
-from app.models.jobs import JobRun
 from app.models.ledger import ImportBatch, Notification, Transaction
 from app.services.ownership import NotOwnedError
 from tests.fixtures.users import ensure_user
@@ -336,12 +335,22 @@ async def test_expired_pending_is_revived_by_a_late_statement(db, user_id):
 
 
 async def test_balanced_statement_voids_unmatched_pending(db, user_id):
-    account = await make_account(db, user_id)
+    # February gives the account an independent anchor; March continues it and is balanced.
+    feb = camt(
+        [entry("2026-02-10", "-5.00", "Earlier", ref="F1")],
+        start="2026-02-01",
+        end="2026-02-28",
+        opening="105.00",
+    )
+    await run_import(db, user_id, feb, "feb.xml")
+    account = (await db.execute(select(Account).where(Account.user_id == user_id))).scalar_one()
     stale = await add_pending(db, user_id, account.id, date(2026, 3, 5), "-99.00", pending_expires_at=None)
     recent = await add_pending(
         db, user_id, account.id, date(2026, 3, 30), "-8.00"
     )  # after period_end - window
-    edited = await add_pending(db, user_id, account.id, date(2026, 3, 6), "-1.00", notes="keep me")
+    edited = await add_pending(
+        db, user_id, account.id, date(2026, 3, 6), "-1.00", notes="keep me", merchant="Mine"
+    )
     outside = await add_pending(db, user_id, account.id, date(2026, 4, 15), "-3.00")
     data = camt(
         [entry("2026-03-10", "-12.30", "Bakery", ref="R1")],
@@ -351,20 +360,38 @@ async def test_balanced_statement_voids_unmatched_pending(db, user_id):
     )
     report = await run_import(db, user_id, data)
     assert report.statements[0].reconciliation == "balanced"
+    assert report.total("voided") == 2
     for row in (stale, recent, edited, outside):
         await db.refresh(row)
-    assert report.total("voided") == 1
-    assert (stale.status, stale.void_reason) == ("void", "not_in_statement")
+    assert (stale.status, stale.void_reason, stale.needs_review) == ("void", "not_in_statement", False)
     assert recent.status == "pending"
     assert outside.status == "pending"
-    # A row the user edited is never removed from the ledger by an import: flagged instead.
-    assert edited.status == "pending" and edited.needs_review and edited.review_reason == "not_in_statement"
+    # An edited row is voided too (kept pending it would count twice) but flagged, with notes intact.
+    assert (edited.status, edited.void_reason) == ("void", "not_in_statement")
+    assert edited.needs_review and edited.notes == "keep me"
+
+
+async def test_a_lone_statement_is_unverified_and_never_voids_pending(db, user_id):
+    """The ledger check of a first statement only repeats its own sums: no independent anchor."""
+    account = await make_account(db, user_id)
+    stale = await add_pending(db, user_id, account.id, date(2026, 3, 5), "-99.00")
+    data = camt(
+        [entry("2026-03-10", "-12.30", "Bakery", ref="R1")],
+        start="2026-03-01",
+        end="2026-03-31",
+        opening="100.00",
+    )
+    report = await run_import(db, user_id, data)
+    assert report.statements[0].reconciliation == "unverified"
+    assert report.total("voided") == 0
+    await db.refresh(stale)
+    assert stale.status == "pending"
 
 
 async def test_mismatch_statement_keeps_pending_and_flags_review(db, user_id):
     # The account's anchor disagrees with the statement: the ledger check fails after the import.
     account = await make_account(
-        db, user_id, opening_balance=Decimal("105.00"), opening_balance_date=date(2026, 3, 1)
+        db, user_id, opening_balance=Decimal("105.00"), opening_balance_date=date(2026, 2, 1)
     )
     stale = await add_pending(db, user_id, account.id, date(2026, 3, 5), "-99.00")
     data = camt(
@@ -485,7 +512,6 @@ async def test_currency_mismatch_fails_the_statement(db, user_id):
 
 
 async def test_one_bad_statement_does_not_discard_others(db, user_id):
-    account = await make_account(db, user_id)
     good = stmt(
         [entry("2026-03-10", "-12.30", "Bakery", ref="R1")],
         start="2026-03-01",
@@ -515,9 +541,10 @@ async def test_one_bad_statement_does_not_discard_others(db, user_id):
         opening=None,
         stmt_id="S4",
     )
-    report = await run_import(db, user_id, camt_file(good, bad, broken, later), account_id=account.id)
+    report = await run_import(db, user_id, camt_file(good, bad, broken, later))
     assert [s.status for s in report.statements] == ["committed", "committed", "failed", "committed"]
     assert report.statements[2].reconciliation == "mismatch"
+    account = (await db.execute(select(Account).where(Account.user_id == user_id))).scalar_one()
     assert {r.external_ref for r in await rows_of(db, account.id)} == {"R1", "R2", "R4"}
     failed = (await db.execute(select(ImportBatch).where(ImportBatch.status == "failed"))).scalar_one()
     assert failed.part_index == 2 and failed.error
@@ -596,60 +623,48 @@ async def test_empty_mapped_file_can_be_retried_with_another_mapping(db, user_id
 
 
 async def test_classifier_training_enqueued_not_inline(db, user_id, monkeypatch):
+    from app.models.settings import UserSetting
     from app.services import classifier
 
     async def boom(*args, **kwargs):
         raise AssertionError("classifier training must not run inside the request")
 
     monkeypatch.setattr(classifier, "train_classifier", boom)
-    data = camt(
-        [entry("2026-03-10", "-12.30", "Bakery", ref="R1")],
-        start="2026-03-01",
-        end="2026-03-31",
-        opening=None,
-    )
-    await run_import(db, user_id, data)
-    open_requests = (
-        (
+
+    async def marker():
+        return (
             await db.execute(
-                select(JobRun).where(
-                    JobRun.job == "classifier_train", JobRun.user_id == user_id, JobRun.finished_at.is_(None)
+                select(UserSetting).where(
+                    UserSetting.user_id == user_id, UserSetting.key == "classifier_train_requested"
                 )
             )
+        ).scalar_one_or_none()
+
+    def one(ref, day="2026-03-11", amount="-1.00"):
+        return camt(
+            [entry(day, amount, "Kiosk", ref=ref)], start="2026-03-01", end="2026-03-31", opening=None
         )
-        .scalars()
-        .all()
-    )
-    assert len(open_requests) == 1 and open_requests[0].error == "queued"
+
     await run_import(
         db,
         user_id,
         camt(
-            [entry("2026-03-11", "-1.00", "Kiosk", ref="R2")],
+            [entry("2026-03-10", "-12.30", "Bakery", ref="R1")],
             start="2026-03-01",
             end="2026-03-31",
             opening=None,
         ),
-        "b.xml",
     )
-    assert await count(db, JobRun, job="classifier_train", user_id=user_id) == 1  # still one open request
+    first = await marker()
+    assert first is not None and first.is_secret is False  # the marker the classifier_train_queued job reads
+    await run_import(db, user_id, one("R2"), "b.xml")
+    assert await count(db, UserSetting, user_id=user_id, key="classifier_train_requested") == 1  # one marker
 
     # an import that changes nothing asks for nothing
-    open_requests[0].finished_at = open_requests[0].started_at
+    await db.delete(await marker())
     await db.flush()
-    await run_import(
-        db,
-        user_id,
-        camt(
-            [entry("2026-03-11", "-1.00", "Kiosk", ref="R2")],
-            start="2026-03-01",
-            end="2026-03-31",
-            opening=None,
-        )
-        + b"\n",
-        "c.xml",
-    )
-    assert await count(db, JobRun, job="classifier_train", user_id=user_id) == 1
+    await run_import(db, user_id, one("R2") + b"\n", "c.xml")
+    assert await marker() is None
 
 
 async def test_agent_import_writes_an_audit_row_without_amounts(db, user_id):
@@ -827,7 +842,6 @@ async def test_database_constraint_failure_rolls_back_only_that_statement(db, us
 
     from app.ingest import apply as apply_module
 
-    account = await make_account(db, user_id)
     real_apply = apply_module.apply
     calls = {"n": 0}
 
@@ -849,9 +863,10 @@ async def test_database_constraint_failure_rolls_back_only_that_statement(db, us
         opening=None,
         stmt_id="S2",
     )
-    report = await run_import(db, user_id, camt_file(first, second), account_id=account.id)
+    report = await run_import(db, user_id, camt_file(first, second))
     assert [s.status for s in report.statements] == ["failed", "committed"]
     assert "conflicts with data" in (report.statements[0].error or "")
+    account = (await db.execute(select(Account).where(Account.user_id == user_id))).scalar_one()
     assert {r.external_ref for r in await rows_of(db, account.id)} == {"R2"}
 
 

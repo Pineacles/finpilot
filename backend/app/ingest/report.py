@@ -100,7 +100,8 @@ class ImportReport(BaseModel):
             "format": self.format,
             "imported": self.inserted_or_merged,
             "skipped": self.total("rows_duplicate"),
-            "failed": self.total("rows_failed") + len(self.failed_statements),
+            # a failed statement already counts all of its rows as failed (one for an empty one)
+            "failed": sum(s.rows_failed or (1 if s.status == "failed" else 0) for s in self.statements),
             "categorized": self.total("categorized"),
             "uncategorized": self.total("uncategorized"),
             "pruned": self.total("voided"),

@@ -96,13 +96,22 @@ Schema changes go through Alembic (`backend/alembic/versions`, notes in
 5. **Merging.** A pending row (created from a live notification) that matches a line is upgraded in
    place: same id, notes and user or agent categories kept; booking facts, source, reference and
    batch come from the statement. Ambiguous or amount-changed merges go to the review queue.
-6. **Reconciliation.** Statements with balances are checked internally (opening + lines =
-   closing, else rejected), against the previous statement (`gap`) and against the ledger
-   (`mismatch`). Only a `balanced` statement may void pending rows (never rows a user edited);
-   `accounts.reconciled_through` is the end of the balanced chain from the first statement.
-7. **After the import.** A classifier training request is recorded (a `job_runs` row read by the
-   jobs runner); nothing trains inside the request. The optional AI step runs only on request and
-   when configured, and can only write to the caller's own rows and categories.
+6. **Reconciliation.** `accounts.opening_balance` is the balance before the first known booked
+   transaction: the earliest statement's opening balance minus every booked row dated before it, kept
+   up to date in any import order. Statements with balances are checked internally (opening + lines
+   = closing, else rejected), against the previous statement (`gap`) and against the ledger
+   (`mismatch`). `balanced` also needs an independent anchor (another statement); a lone statement
+   is `unverified`. Only a `balanced` statement may void pending rows (an edited one is voided
+   too, flagged, and restorable); `accounts.reconciled_through` is the end of the balanced chain.
+7. **Other sources.** The same payment exported by camt.053 and a CSV of one account is recognised
+   (same booking date, value date, amount, similar text; the other source's reference is kept in
+   `source_refs`); uncertain cases insert and flag both rows `possible_duplicate`.
+8. **After the import.** A classifier training marker is written (consumed by the
+   `classifier_train_queued` job); nothing trains inside the request. The optional AI step runs
+   after the commit, in its own short transaction, never fails the import, and can only write to
+   the caller's own rows and categories. Deleting a transaction voids it (`deleted_by_user`) so a
+   re-import does not bring it back; the review queue can restore it, and can swap an ambiguous
+   merge using the per-row `merge_log`.
 
 Balances are computed, never stored: booked = opening balance + booked rows, available = booked +
 pending rows, card owed = minus the available balance. Statistics count only `regular`, non-`void`

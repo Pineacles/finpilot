@@ -42,13 +42,14 @@ class BatchDetail(BatchSummary):
 
 
 class ReviewItem(BaseModel):
-    kind: str  # batch | transaction | notification | expired_pending
+    kind: str  # batch | transaction | deleted_transaction | notification | expired_pending | rule
     id: str
     reason: str
     account_id: str | None = None
     occurred_at: datetime | None = None
     difference: MoneyOut | None = None
     detail: dict[str, Any] = Field(default_factory=dict)
+    actions: list[str] = Field(default_factory=list)  # restore | swap_match
 
 
 class ReviewQueue(BaseModel):

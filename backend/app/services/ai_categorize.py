@@ -205,8 +205,8 @@ Category hierarchy (Parent > Subcategories):
 Transactions:
 {txn_lines}
 {context_block}
-Return ONLY a JSON array, one object per transaction in order:
-[{{"m":"merchant","c":"SUBCATEGORY name","s":0.9}}]
+Return ONLY a JSON array, one object per transaction, \"n\" is the transaction's number above:
+[{{"n":1,"m":"merchant","c":"SUBCATEGORY name","s":0.9}}]
 
 Rules:
 - c MUST be a SUBCATEGORY name whenever the parent has subcategories (the names in parentheses above); a parent name is only valid when it has no subcategories listed
@@ -229,38 +229,46 @@ Rules:
 JSON only, no explanation."""
 
 
-def _parse_ai_results(chunk_results: list[dict], chunk: list[dict], categories: dict[str, str]) -> list[dict]:
-    """Map raw AI result dicts onto the chunk's transaction ids."""
+def _confidence(raw: Any) -> float:
+    """A confidence from a model answer: a real number clamped to 0..1, else 0.5 (unknown)."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float) or raw != raw:
+        return 0.5
+    return min(max(float(raw), 0.0), 1.0)
+
+
+def _parse_ai_results(
+    chunk_results: list[Any], chunk: list[dict[str, Any]], categories: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Map the model's answer items onto the chunk's transactions, by the number `n` the prompt
+    gave each one (by position only when no item carries a number). Items that are not objects,
+    carry an unknown number or a non-text category are ignored; confidences are clamped to 0..1."""
+    items = [r for r in chunk_results if isinstance(r, dict)]
+    numbered = any(isinstance(r.get("n"), int) and not isinstance(r.get("n"), bool) for r in items)
+    answers: dict[int, dict[str, Any]] = {}
+    if numbered:
+        for r in items:
+            n = r.get("n")
+            if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(chunk):
+                answers.setdefault(n - 1, r)
+    else:
+        answers = {i: r for i, r in enumerate(items[: len(chunk)])}
     results = []
     for i, txn in enumerate(chunk):
-        if i < len(chunk_results):
-            r = chunk_results[i]
-            cat_name = r.get("c") or r.get("category", "Other")
-            cat_id = categories.get(cat_name)
-            # Explicit None checks: `or` would turn a legitimate confidence
-            # of 0.0 into the 0.5 fallback.
-            confidence = r.get("s")
-            if confidence is None:
-                confidence = r.get("confidence")
-            if confidence is None:
-                confidence = 0.5
-            results.append(
-                {
-                    "id": txn["id"],
-                    "category_id": cat_id,
-                    "category_name": cat_name,
-                    "confidence": float(confidence),
-                }
-            )
-        else:
-            results.append(
-                {
-                    "id": txn["id"],
-                    "category_id": None,
-                    "category_name": "Other",
-                    "confidence": 0.0,
-                }
-            )
+        found = answers.get(i)
+        cat_name = (found.get("c") or found.get("category") or "Other") if found else "Other"
+        if not isinstance(cat_name, str):
+            cat_name = "Other"
+        confidence_raw = (
+            (found.get("s") if found.get("s") is not None else found.get("confidence")) if found else None
+        )
+        results.append(
+            {
+                "id": txn["id"],
+                "category_id": categories.get(cat_name) if found else None,
+                "category_name": cat_name,
+                "confidence": _confidence(confidence_raw) if found else 0.0,
+            }
+        )
     return results
 
 
@@ -280,6 +288,8 @@ async def batch_categorize_with_ai(
     """
     if not transactions:
         return [], []
+    # Amounts travel as strings: a Decimal is not JSON, and the model needs no more than the text.
+    transactions = [{**t, "amount": str(t.get("amount", ""))} for t in transactions]
 
     config = await load_ai_config(db, user_id)
     if not config.enabled:
@@ -324,7 +334,7 @@ async def _call_ai(
     """
     try:
         if config.provider == "anthropic":
-            ai_client = anthropic.AsyncAnthropic(api_key=config.api_key)
+            ai_client = anthropic.AsyncAnthropic(api_key=config.api_key, timeout=60.0)
             response = await ai_client.messages.create(
                 model=config.model,
                 max_tokens=2048,
@@ -444,9 +454,11 @@ async def apply_results(
     parent_of = {cid: parent for cid, parent in cats}
     changed: list[str] = []
     for result in results:
+        if not isinstance(result, Mapping):
+            continue
         txn_id = result.get("id")
         cat_id = result.get("category_id")
-        confidence = float(result.get("confidence") or 0.0)
+        confidence = _confidence(result.get("confidence")) if result.get("confidence") is not None else 0.0
         if not isinstance(txn_id, str) or cat_id not in parent_of or confidence < min_confidence:
             continue
         if allowed is not None and txn_id not in allowed:

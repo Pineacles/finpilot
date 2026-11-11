@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import func, or_, update
+from sqlalchemy import case, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import MatchPolicy
@@ -32,8 +32,8 @@ async def apply_statement_authority(
     """B.3.7: a statement that reconciled `balanced` is authoritative for its period. Every pending
     row of the account dated from `period_start` to `period_end - window_before` that no line
     claimed becomes `void / not_in_statement`. Any other statement leaves pending rows alone.
-    A row edited by the user or an agent is flagged for review instead of voided. Returns how many
-    rows were voided. Call it after the merge, so matched rows are `booked`."""
+    A row edited by the user or an agent is voided too but also flagged for review (restorable).
+    Returns how many rows were voided. Call it after the merge, so matched rows are `booked`."""
     if not balanced or period_start is None or period_end is None:
         return 0
     last = period_end - dt.timedelta(days=policy.window_before_days)
@@ -51,23 +51,18 @@ async def apply_statement_authority(
         func.coalesce(Transaction.category_source, "").in_(("user", "agent")),
         func.coalesce(Transaction.notes, "") != "",
     )
-    # A row the user or an agent has edited is never removed from the ledger by an import: it is
-    # flagged for review instead and keeps counting until someone decides.
-    await db.execute(
-        update(Transaction)
-        .where(*in_period, edited)
-        .values(needs_review=True, review_reason=NOT_IN_STATEMENT, updated_at=clock.utcnow())
-        .execution_options(synchronize_session="fetch")
-    )
+    # A row the user or an agent has edited is voided like any other (leaving it pending would
+    # count it twice: the statement's own line is inserted too) but is also flagged for review.
+    # Void keeps id, notes and category, and the review queue can restore it.
     result = await db.execute(
         update(Transaction)
-        .where(*in_period, ~edited)
+        .where(*in_period)
         .values(
             status="void",
             void_reason=NOT_IN_STATEMENT,
             pending_expires_at=None,
-            needs_review=False,
-            review_reason=None,
+            needs_review=case((edited, True), else_=False),
+            review_reason=case((edited, NOT_IN_STATEMENT), else_=None),
             updated_at=clock.utcnow(),
         )
         .execution_options(synchronize_session="fetch")

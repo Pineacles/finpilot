@@ -35,7 +35,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import ParsedStatement
 from app.ingest import batches
-from app.ingest.normalize import NormalizedLine, dedup_key
+from app.ingest.matching import similarity_percent
+from app.ingest.normalize import NormalizedLine, dedup_key, normalize_merchant
 from app.models.account import Account
 from app.models.ledger import Transaction
 
@@ -47,6 +48,11 @@ _Identity = tuple[date | None, date | None, str, str]
 class KnownSplit:
     new: tuple[NormalizedLine, ...]
     duplicates: tuple[NormalizedLine, ...]
+    # Lines inserted although another source holds a row that may be the same payment: both the
+    # new row (by line index) and the existing rows are flagged `possible_duplicate`.
+    suspect_lines: frozenset[int] = frozenset()
+    suspect_row_ids: frozenset[str] = frozenset()
+    cross_source_matches: int = 0  # lines recognised as a row another source already imported
 
 
 def _chunks(values: Sequence[str]) -> Iterator[list[str]]:
@@ -67,6 +73,15 @@ async def _known_refs(db: AsyncSession, account: Account, source: str, refs: lis
             )
         )
         found.update(r for r in rows.scalars() if r is not None)
+        # references this source gave to rows that another source imported first
+        linked = await db.execute(
+            select(Transaction.source_refs[source].as_string()).where(
+                Transaction.user_id == account.user_id,
+                Transaction.account_id == account.id,
+                Transaction.source_refs[source].as_string().in_(chunk),
+            )
+        )
+        found.update(r for r in linked.scalars() if r is not None)
     return found
 
 
@@ -154,4 +169,116 @@ async def split_known(
         key = _key(str(account.id), line, occurrence)
         keyed = replace(line, occurrence=occurrence, dedup_key=key)
         (duplicates if key in known_keys else new).append(keyed)
-    return KnownSplit(new=tuple(new), duplicates=tuple(duplicates))
+    return await _cross_source(db, account, source, new, duplicates)
+
+
+TEXT_SIMILARITY_MIN = 60  # percent; token-set similarity of the two descriptions
+
+
+def _line_text(line: NormalizedLine) -> str:
+    return normalize_merchant(
+        " ".join(t for t in (line.description, line.merchant_raw, line.counterparty_name) if t)
+    )
+
+
+def _row_text(row: Transaction) -> str:
+    return normalize_merchant(" ".join(t for t in (row.description, row.merchant_raw, row.merchant) if t))
+
+
+def _similarity(line: NormalizedLine, row: Transaction) -> int:
+    a, b = _line_text(line), _row_text(row)
+    return similarity_percent(a, b) if a and b else 0
+
+
+def _triple(
+    booking: date | None, value: date | None, amount: object
+) -> tuple[date | None, date | None, object]:
+    return (booking, value, amount)
+
+
+async def _cross_source(
+    db: AsyncSession,
+    account: Account,
+    source: str,
+    new: list[NormalizedLine],
+    duplicates: list[NormalizedLine],
+) -> KnownSplit:
+    """The same payment exported by two sources (camt.053 and a CSV of the same account).
+
+    A booked row of ANOTHER source with the same booking date, value date and amount is the same
+    payment when the lines pair up one to one and their texts are similar: the line is a duplicate,
+    and a reference it carries is recorded on the row (`source_refs`) so later imports from either
+    source find it by reference. Anything less certain inserts the line and flags it and the
+    existing rows `possible_duplicate`: never silently double counted, never silently dropped.
+    """
+    if not new:
+        return KnownSplit(new=(), duplicates=tuple(duplicates))
+    days = {ln.booking_date or ln.date for ln in new}
+    rows = (
+        (
+            await db.execute(
+                select(Transaction)
+                .where(
+                    Transaction.user_id == account.user_id,
+                    Transaction.account_id == account.id,
+                    Transaction.status == "booked",
+                    Transaction.source != source,
+                    Transaction.booking_date.in_(sorted(days)),
+                )
+                .order_by(Transaction.created_at, Transaction.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    candidates: dict[object, list[Transaction]] = {}
+    for row in rows:
+        if source in (row.source_refs or {}):
+            continue  # already linked to a line of this source
+        candidates.setdefault(_triple(row.booking_date, row.value_date, row.amount), []).append(row)
+    groups: dict[object, list[NormalizedLine]] = {}
+    for line in new:
+        groups.setdefault(_triple(line.booking_date or line.date, line.value_date, line.amount), []).append(
+            line
+        )
+
+    recognised: set[int] = set()
+    suspect_lines: set[int] = set()
+    suspect_rows: set[str] = set()
+    for key, lines in groups.items():
+        cands = candidates.get(key, [])
+        if not cands:
+            continue
+        pairing = _pair(lines, cands) if len(lines) == len(cands) else None
+        if pairing is None:
+            suspect_lines.update(ln.index for ln in lines)
+            suspect_rows.update(r.id for r in cands)
+            continue
+        for line, row in pairing:
+            recognised.add(line.index)
+            if line.external_ref:
+                row.source_refs = {**(row.source_refs or {}), source: line.external_ref}
+    still_new = tuple(ln for ln in new if ln.index not in recognised)
+    found = tuple(ln for ln in new if ln.index in recognised)
+    return KnownSplit(
+        new=still_new,
+        duplicates=tuple(duplicates) + found,
+        suspect_lines=frozenset(suspect_lines),
+        suspect_row_ids=frozenset(suspect_rows),
+        cross_source_matches=len(found),
+    )
+
+
+def _pair(
+    lines: list[NormalizedLine], rows: list[Transaction]
+) -> list[tuple[NormalizedLine, Transaction]] | None:
+    """One-to-one pairing by best text similarity; None when any pair is not similar enough."""
+    free = list(rows)
+    pairs: list[tuple[NormalizedLine, Transaction]] = []
+    for line in sorted(lines, key=lambda ln: ln.index):
+        best = max(free, key=lambda r: (_similarity(line, r), -free.index(r)))
+        if _similarity(line, best) < TEXT_SIMILARITY_MIN:
+            return None
+        free.remove(best)
+        pairs.append((line, best))
+    return pairs

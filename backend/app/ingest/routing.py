@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import AccountHint, StatementConnector
-from app.core.errors import Invalid
+from app.core.errors import Invalid, Unprocessable
 from app.core.money import default_currency
 from app.models.account import Account
 from app.models.enums import AccountKind
@@ -49,11 +49,17 @@ async def find_account(
         ).scalar_one_or_none()
         return found
     if hint.label:
-        found = (
-            await db.execute(select(Account).where(mine, Account.external_label == hint.label[:64]))
-        ).scalar_one_or_none()
-        if found is not None:
-            return found
+        labelled = list(
+            (await db.execute(select(Account).where(mine, Account.external_label == hint.label[:64])))
+            .scalars()
+            .all()
+        )
+        if len(labelled) > 1:
+            raise Invalid(
+                f"{len(labelled)} accounts share the label this file names. Choose the account and import again."
+            )
+        if labelled:
+            return labelled[0]
     candidates = list(
         (
             await db.execute(
@@ -124,3 +130,15 @@ async def create_account(
     db.add(account)
     await db.flush()
     return account
+
+
+def check_explicit_account(account: Account, hint: AccountHint) -> None:
+    """A chosen account must agree with the identifiers the statement itself carries (422)."""
+    if hint.iban and account.iban and hint.iban != account.iban:
+        raise Unprocessable(
+            "The statement belongs to a different account (its IBAN does not match the chosen account)"
+        )
+    if hint.card_last4 and account.card_last4 and hint.card_last4 != account.card_last4:
+        raise Unprocessable(
+            "The statement belongs to a different card (its card number does not match the chosen account)"
+        )

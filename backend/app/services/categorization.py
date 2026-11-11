@@ -16,6 +16,8 @@ thousands of lines does not repeat those queries per line.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from dataclasses import dataclass
 from decimal import Decimal
@@ -29,6 +31,8 @@ from app.models.enums import CategorySource
 from app.models.ledger import Transaction
 from app.services import classifier, rules
 from app.services.merchant_patterns import load_patterns
+
+logger = logging.getLogger(__name__)
 
 # Swiss transaction normalization
 PREFIXES = [
@@ -219,17 +223,22 @@ class Categorizer:
         pm = payment_method or parsed["payment_method"] or ""
 
         # 0. Explicit rules: the user's own instructions come first.
-        hit = rules.first_match(
-            self._rules,
-            rules.RuleInput(
+        timed_out: list[CategorizationRule] = []
+        hit = None
+        if self._rules:
+            data = rules.RuleInput(
                 description=description,
                 merchant_raw=merchant_raw,
                 counterparty_name=counterparty or None,
                 counterparty_iban=counterparty_iban,
                 amount=amount,
                 account_id=account_id,
-            ),
-        )
+            )
+            hit = await asyncio.to_thread(rules.first_match, self._rules, data, timed_out)
+        for slow in timed_out:  # too slow: off, and out of this run
+            rules.disable_slow(slow)
+            self._rules = [r for r in self._rules if r is not slow]
+            logger.warning("categorization rule disabled after a timeout")
         if hit is not None and (hit.category_id is not None or hit.set_kind is not None):
             self.hits.append(hit)
             return Categorization(hit.category_id, merchant_name, "rule", 1.0, kind=hit.set_kind)

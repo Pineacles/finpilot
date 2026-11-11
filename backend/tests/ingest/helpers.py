@@ -60,6 +60,7 @@ def stmt(
     iban: str | None = IBAN,
     currency: str = "CHF",
     stmt_id: str = "S1",
+    label: str | None = None,
 ) -> str:
     """One `<Stmt>`. `closing` defaults to opening plus the entries (a consistent statement)."""
     if opening is not None and closing is None:
@@ -76,7 +77,7 @@ def stmt(
     balances = ""
     if opening is not None and closing is not None:
         balances = bal("OPBD", opening, start) + bal("CLBD", closing, end)
-    acct_id = f"<Id><IBAN>{iban}</IBAN></Id>" if iban else ""
+    acct_id = (f"<Id><IBAN>{iban}</IBAN></Id>" if iban else "") + (f"<Nm>{label}</Nm>" if label else "")
     return (
         f"<Stmt><Id>{stmt_id}</Id>"
         f"<FrToDt><FrDtTm>{start}T00:00:00</FrDtTm><ToDtTm>{end}T23:59:59</ToDtTm></FrToDt>"

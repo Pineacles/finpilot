@@ -56,8 +56,13 @@ async def test_continuity_balanced_sets_reconciled_through(db, user_id):
     april = month("2026-04-01", "2026-04-30", "490.00", [entry("2026-04-05", "-20.00", "B", ref="R2")], "S2")
     first = await run_import(db, user_id, march, "march.xml")
     second = await run_import(db, user_id, april, "april.xml")
-    assert first.statements[0].reconciliation == "balanced"
+    assert first.statements[0].reconciliation == "unverified"  # nothing independent yet
     assert second.statements[0].reconciliation == "balanced"
+    batches = (await db.execute(select(ImportBatch).order_by(ImportBatch.period_end))).scalars().all()
+    assert [b.reconciliation for b in batches] == [
+        "balanced",
+        "balanced",
+    ]  # the second one verified the first
     assert (await _account(db, user_id)).reconciled_through == date(2026, 4, 30)
     observations = (await db.execute(select(BalanceObservation))).scalars().all()
     assert {o.source for o in observations} == {"statement_open", "statement_close"}

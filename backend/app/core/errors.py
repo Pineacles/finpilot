@@ -27,6 +27,13 @@ class Invalid(DomainError):
     status_code = 400
 
 
+class Unprocessable(DomainError):
+    """The request is well formed but contradicts itself (for example the chosen account and the
+    statement's own IBAN)."""
+
+    status_code = 422
+
+
 class NotFound(DomainError):
     status_code = 404
 

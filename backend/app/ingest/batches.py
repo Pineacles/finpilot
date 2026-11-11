@@ -25,6 +25,16 @@ from app.models.ledger import ImportBatch
 FILENAME_MAX = 255
 
 
+def raw_token_for(data: bytes) -> bytes | None:
+    """The encrypted copy of an uploaded file to keep with every batch of it, or None.
+
+    All parts of a multi-statement file carry the same token (so any single part can be parsed
+    again), or none does: raw content is never stored unencrypted, so without a configured key,
+    or with `IMPORT_KEEP_RAW=false`, nothing is stored. The retention job clears it later.
+    """
+    return encrypt_bytes(data) if settings.IMPORT_KEEP_RAW else None
+
+
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -162,7 +172,7 @@ async def begin_part(
     part_index: int,
     size_bytes: int,
     statement: ParsedStatement,
-    raw: bytes | None,
+    raw_token: bytes | None,
 ) -> ImportBatch:
     """The batch row for one statement, status `received`. A failed row from an earlier run of the
     same file is reused (the file may have been rejected by a parser that has since been fixed)."""
@@ -190,8 +200,7 @@ async def begin_part(
     batch.error = None
     batch.reconciliation = "not_applicable"
     batch.reconciliation_diff = None
-    if part_index == 0 and raw is not None and settings.IMPORT_KEEP_RAW:
-        batch.raw_enc = encrypt_bytes(raw)
+    batch.raw_enc = raw_token
     await db.flush()
     return batch
 
@@ -209,6 +218,7 @@ async def record_failure(
     statement: ParsedStatement | None,
     report: StatementReport,
     parts_total: int,
+    raw_token: bytes | None = None,
 ) -> ImportBatch:
     """Write the `failed` batch row after the statement's own transaction was rolled back."""
     batch = await _find(db, user_id, file_sha256, part_index)
@@ -234,6 +244,7 @@ async def record_failure(
         statement=statement,
     )
     batch.status = BatchStatus.FAILED.value
+    batch.raw_enc = raw_token
     batch.error = report.error
     batch.reconciliation = report.reconciliation
     batch.reconciliation_diff = report.reconciliation_diff

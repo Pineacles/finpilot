@@ -90,12 +90,12 @@ async def test_new_import_endpoint_reports_each_statement(db, auth_client):
     body = resp.json()
     assert body["duplicate_file"] is False and body["connector"] == "valiant_camt053"
     statement = body["statements"][0]
-    assert statement["status"] == "committed" and statement["reconciliation"] == "balanced"
+    assert statement["status"] == "committed" and statement["reconciliation"] == "unverified"
     assert statement["rows_inserted"] == 1
 
     listing = (await auth_client.get("/api/imports")).json()
     assert [b["id"] for b in listing] == [statement["batch_id"]]
-    assert listing[0]["reconciliation"] == "balanced" and listing[0]["filename"] == "statement.xml"
+    assert listing[0]["reconciliation"] == "unverified" and listing[0]["filename"] == "statement.xml"
     detail = (await auth_client.get(f"/api/imports/{statement['batch_id']}")).json()
     assert detail["report"]["rows_inserted"] == 1
     assert detail["closing_balance"] == 9.0
