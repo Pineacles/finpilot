@@ -143,6 +143,11 @@ class Transaction(Base):
     original_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     original_currency: Mapped[str | None] = mapped_column(CURRENCY, nullable=True)
     fx_rate: Mapped[Decimal | None] = mapped_column(RATE, nullable=True)
+    # `amount` is an estimate (a live notification in a foreign currency, converted with a stored
+    # rate plus the issuer markup) until a statement line replaces it with the booked amount.
+    amount_estimated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     merchant_raw: Mapped[str | None] = mapped_column(String(255), nullable=True)
     merchant: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -278,6 +283,8 @@ class Notification(Base):
     account_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
     balance_after: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Why a notification waits in the review queue when the status alone does not say ("no exchange rate").
+    status_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     transaction_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     parser_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     raw_text_enc: Mapped[str | None] = mapped_column(Text, nullable=True)

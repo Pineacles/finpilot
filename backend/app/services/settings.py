@@ -52,6 +52,9 @@ SETTING_KEYS = {
     "mail_poll_minutes": None,  # default 5, 0 = off
     "mail_sender_overrides": None,  # JSON: {"<connector code>": "sender, other.example", ...}
     "mail_trusted_authserv": None,  # authserv-id(s) of the mailbox provider, comma separated
+    # Percent a card issuer adds on foreign purchases; used ONLY to estimate the amount of a live
+    # notification in a foreign currency (the statement replaces it). Empty = 1.75.
+    "fx_estimate_markup_percent": None,
     # Dashboard customization: JSON-encoded, read/written verbatim by the
     # frontend (this table is a plain string k/v store; no schema needed).
     "dashboard_layout": None,  # JSON: [{id, visible, order}] widget config

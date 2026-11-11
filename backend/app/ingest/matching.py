@@ -81,6 +81,7 @@ class PendingView:
     notes: str | None = None
     notes_source: str | None = None  # who wrote `notes`; only user or agent notes are an edit
     status: str = "pending"
+    amount_estimated: bool = False
 
     @property
     def has_user_edits(self) -> bool:
@@ -133,6 +134,7 @@ class EventSubject:
     booking_date: Day | None = None
     value_date: Day | None = None
     description: str = ""
+    amount_estimated: bool = False  # `amount` is converted from the original with a stored rate
 
 
 # --------------------------------------------------------------------------- results
@@ -147,6 +149,7 @@ class Rejection(StrEnum):
     OUTSIDE_WINDOW = "outside_window"
     AMOUNT_OUTSIDE_TOLERANCE = "amount_outside_tolerance"
     MERCHANT_BELOW_THRESHOLD = "merchant_below_threshold"
+    ORIGINAL_CURRENCY_MISMATCH = "original_currency_mismatch"
 
 
 class MatchStatus(StrEnum):
@@ -277,6 +280,57 @@ def _original_pair(pending: PendingView, line: LineView, policy: MatchPolicy) ->
     return bool(p_cur) and p_cur == l_cur and pending.original_amount == line.original_amount
 
 
+def _is_estimated(pending: PendingView, line: LineView) -> bool:
+    return pending.amount_estimated or bool(getattr(line, "amount_estimated", False))
+
+
+def _original_facts(pending: PendingView, line: LineView) -> str:
+    """How the foreign-currency facts of an estimated pair compare: "currency" (both carry an
+    original currency and they differ), "equal" or "different" (same currency: the original amounts),
+    or "unknown" (a side has no original, so only the account-currency amount can be compared)."""
+    p_cur = (pending.original_currency or "").upper()
+    l_cur = (line.original_currency or "").upper()
+    if p_cur and l_cur and p_cur != l_cur:
+        return "currency"
+    if p_cur and p_cur == l_cur and pending.original_amount is not None and line.original_amount is not None:
+        return "equal" if pending.original_amount == line.original_amount else "different"
+    return "unknown"
+
+
+def estimated_tolerance(policy: MatchPolicy, a: Decimal, b: Decimal) -> Decimal:
+    """Allowed difference for an estimated amount: the wider `estimated_amount_tolerance_pct`."""
+    return max(
+        policy.amount_tolerance_abs, policy.estimated_amount_tolerance_pct / _HUNDRED * max(abs(a), abs(b))
+    )
+
+
+def _amount_part(
+    pending: PendingView, line: LineView, policy: MatchPolicy, estimated: bool
+) -> tuple[str, bool, Decimal] | Rejection:
+    """(basis, exact, amount_score) of a pair, or the rejection."""
+    if estimated:
+        facts = _original_facts(pending, line)
+        if facts == "currency":
+            return Rejection.ORIGINAL_CURRENCY_MISMATCH
+        if facts == "different":
+            return Rejection.AMOUNT_OUTSIDE_TOLERANCE
+        if facts == "equal":
+            return "original", True, _ONE
+    elif _original_pair(pending, line, policy):
+        return "original", True, _ONE
+    gap = abs(line.amount - pending.amount)
+    if gap == 0:
+        return "account", True, _ONE
+    allowed = (
+        estimated_tolerance(policy, pending.amount, line.amount)
+        if estimated
+        else tolerance_for(policy, pending.amount, line.amount)
+    )
+    if gap > allowed:
+        return Rejection.AMOUNT_OUTSIDE_TOLERANCE
+    return "account", False, _q(_ONE - gap / allowed)
+
+
 def evaluate(pending: PendingView, line: LineView, policy: MatchPolicy) -> PairScore | Rejection:
     """Full decision for one pair: a `PairScore` when compatible, else the first `Rejection`.
 
@@ -296,24 +350,15 @@ def evaluate(pending: PendingView, line: LineView, policy: MatchPolicy) -> PairS
         return Rejection.OUTSIDE_WINDOW
 
     difference = line.amount - pending.amount
-    if _original_pair(pending, line, policy):
-        basis = "original"
-        exact = True
-        amount_score = _ONE
-    else:
-        basis = "account"
-        gap = abs(difference)
-        exact = gap == 0
-        if exact:
-            amount_score = _ONE
-        else:
-            allowed = tolerance_for(policy, pending.amount, line.amount)
-            if gap > allowed:
-                return Rejection.AMOUNT_OUTSIDE_TOLERANCE
-            amount_score = _q(_ONE - gap / allowed)
+    estimated = _is_estimated(pending, line)
+    part = _amount_part(pending, line, policy, estimated)
+    if isinstance(part, Rejection):
+        return part
+    basis, exact, amount_score = part
 
     m_score = merchant_score(pending.merchant_raw, line.merchant_raw)
-    if not exact and policy.merchant_required_for_tolerance and m_score < merchant_threshold(policy):
+    needs_merchant = policy.merchant_required_for_tolerance or estimated
+    if not exact and needs_merchant and m_score < merchant_threshold(policy):
         return Rejection.MERCHANT_BELOW_THRESHOLD
 
     value = W_AMOUNT * amount_score + W_DATE * date_score + W_MERCHANT * m_score
@@ -436,8 +481,8 @@ def _competitors(
 def _tolerance_exceeded(pair: PairScore, pending: PendingView, line: LineView, policy: MatchPolicy) -> bool:
     """B.3.5 `amount_changed`: the statement amount differs by more than the policy tolerance.
     Original-amount matches are never flagged: the booked amount legitimately differs there."""
-    if pair.amount_basis == "original":
-        return False
+    if pair.amount_basis == "original" or _is_estimated(pending, line):
+        return False  # an estimate changing to the booked amount is expected, not a finding
     return abs(pair.amount_difference) > tolerance_for(policy, pending.amount, line.amount)
 
 
@@ -448,6 +493,8 @@ def _build_match(chosen: _Pair, competitors: list[_Pair], policy: MatchPolicy) -
         reasons.append("original_amount_equal")
     if ps.revived:
         reasons.append("revived_expired_pending")
+    if chosen.pending.amount_estimated:
+        reasons.append("estimate_replaced")
     review_reason: str | None = None
     status = MatchStatus.MATCHED
     if competitors:
@@ -607,6 +654,7 @@ def _view(row: Transaction) -> PendingView:
         notes=row.notes,
         notes_source=row.notes_source,
         status=row.status,
+        amount_estimated=row.amount_estimated,
     )
 
 

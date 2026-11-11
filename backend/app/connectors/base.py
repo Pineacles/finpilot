@@ -79,6 +79,9 @@ class MatchPolicy(BaseModel, frozen=True):
     pending_ttl_days: int = Field(default=10, ge=0)
     merchant_required_for_tolerance: bool = False
     merchant_min_similarity: int = Field(default=80, ge=0, le=100)
+    # Percent tolerance used ONLY for pending rows whose amount is an estimate (a notification in a
+    # foreign currency converted with a stored rate), when the statement line has no original amount.
+    estimated_amount_tolerance_pct: Decimal = Field(default=Decimal(5), ge=0)
 
 
 BANK_POLICY = MatchPolicy(
@@ -152,6 +155,10 @@ class LiveEvent(BaseModel, frozen=True):
     card_last4: str | None
     account_label: str | None
     balance_after: Decimal | None
+    # The same payment stated in a second currency (some issuers write "EUR 20.00 (CHF 19.40)"),
+    # positive like the text. The ingest uses it when it is in the account's currency.
+    second_amount: Decimal | None = None
+    second_currency: str | None = None
 
 
 class RawMessage(BaseModel, frozen=True):

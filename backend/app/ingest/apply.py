@@ -156,6 +156,8 @@ def apply_facts(row: Transaction, facts: dict[str, Any]) -> None:
         if not facts.get(name)
     }
     original = (row.original_amount, row.original_currency)
+    if row.amount_estimated:  # the booked amount replaces the estimate: no estimate, no estimate rate
+        row.amount_estimated, row.fx_rate = False, None
     _set_facts(row, facts)
     for name, value in keep.items():
         setattr(row, name, value)
@@ -173,6 +175,8 @@ def _snapshot(row: Transaction, notification: tuple[str, str] | None = None) -> 
     return {
         **row_facts(row),
         "status": row.status,
+        "amount_estimated": row.amount_estimated,
+        "fx_rate": str(row.fx_rate) if row.fx_rate is not None else None,
         "kind": row.kind,
         "source": row.source,
         "import_batch_id": row.import_batch_id,
@@ -222,6 +226,9 @@ def restore_snapshot(row: Transaction, snap: dict[str, Any]) -> None:
     for name in _SNAPSHOT_PLAIN_FIELDS:
         if name in snap:
             setattr(row, name, snap[name])
+    if "amount_estimated" in snap:
+        row.amount_estimated = bool(snap["amount_estimated"])
+        row.fx_rate = Decimal(snap["fx_rate"]) if snap.get("fx_rate") is not None else None
     if "source_refs" in snap:
         row.source_refs = dict(snap["source_refs"])
     if "category_confidence" in snap:
@@ -274,6 +281,15 @@ def _merge_into(
             ],
         },
     }
+    if row.amount_estimated:
+        # What the statement replaces: the estimate and how it was made (`previous` holds the rest).
+        entry["estimate_replaced"] = {
+            "amount": str(row.amount),
+            "currency": row.currency,
+            "original_amount": str(row.original_amount) if row.original_amount is not None else None,
+            "original_currency": row.original_currency,
+            "fx_rate": str(row.fx_rate) if row.fx_rate is not None else None,
+        }
     apply_facts(row, entry["applied"])
     row.source = source
     row.import_batch_id = batch_id

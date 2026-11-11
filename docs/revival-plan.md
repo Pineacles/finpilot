@@ -202,7 +202,8 @@ Indexes: `ix_balance_obs_account_observed (account_id, observed_at DESC)`.
 | currency | char(3) not null | equals the account currency (enforced in `ingest/normalize.py` and services) |
 | original_amount | money null | foreign purchase amount |
 | original_currency | char(3) null | `CHECK (original_currency IS NULL OR original_amount IS NOT NULL)` |
-| fx_rate | rate null | |
+| fx_rate | rate null | account units per original unit; for an estimated row it includes the issuer markup |
+| amount_estimated | boolean not null default false | `amount` is an estimate (foreign-currency live notification); a statement line replaces it and clears the flag |
 | description | text not null default '' | full raw text from the source |
 | merchant_raw | varchar(255) null | merchant as the source wrote it |
 | merchant | varchar(255) not null | cleaned display name (kept name for compatibility) |
@@ -580,6 +581,16 @@ For one account and one statement:
    created from a different source within 30 minutes of `event_at` with the
    same amount (and merchant similarity >= 80 when both have one) -> link,
    `status = 'duplicate'`.
+   A card notification in a currency other than the account's gets an ESTIMATED amount
+   (`ingest/fx_estimate.py`): original amount x stored rate x (1 +/- `fx_estimate_markup_percent`,
+   default 1.75), rounded to the account's minor unit, `amount_estimated = true`, original amount and
+   currency kept as the facts. The rate is read from `quotes` (fetched before any lock, with a
+   timeout, when missing or older than 24 h); with no rate the notification stays `unrouted`
+   (`status_reason = 'no exchange rate'`). A text that states both amounts uses the stated account
+   amount, no estimate. An estimated pending row matches a statement line on the original amount and
+   currency (exact), else on the account amount within `estimated_amount_tolerance_pct` (5) plus
+   merchant similarity; never to a line with another original currency; the merge never flags
+   `amount_changed`.
 5. Else create a `pending` row: `date = local_date(event_at, user.timezone)`,
    `source = event.source`, `pending_expires_at = event_at + pending_ttl_days`,
    categorize with the normal rule chain. Notification `status = 'pending_created'`.
