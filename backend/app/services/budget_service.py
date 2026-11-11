@@ -17,6 +17,7 @@ from app.models.categorization import Category
 from app.models.ledger import Transaction
 from app.models.planning import Budget
 from app.schemas.finance import BudgetCreate, BudgetResponse
+from app.services.ownership import check_owned
 from app.services.user_time import user_today
 
 
@@ -84,6 +85,7 @@ async def list_budgets(db: AsyncSession, user_id: str) -> list[BudgetResponse]:
 
 
 async def create_budget(db: AsyncSession, user_id: str, body: BudgetCreate) -> BudgetResponse:
+    await check_owned(db, Category, user_id, body.category_id)
     budget = Budget(user_id=user_id, **body.model_dump())
     db.add(budget)
     await db.commit()

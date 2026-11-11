@@ -13,6 +13,7 @@ from app.models.user import User
 from app.schemas.categorize import AICategorizeResponse, BulkCategorizeResponse, ManualCategorizeResponse
 from app.services import classifier, transaction_service
 from app.services.categorize import batch_categorize_with_ai
+from app.services.ownership import get_owned, get_owned_many
 from app.services.transaction_service import upsert_merchant_rule
 
 router = APIRouter(prefix="/api/dashboard", tags=["categorize"])
@@ -36,12 +37,8 @@ async def manual_categorize(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Transaction).where(and_(Transaction.id == body.transaction_id, Transaction.user_id == user.id))
-    )
-    txn = result.scalar_one_or_none()
-    if not txn:
-        raise HTTPException(status_code=404, detail="Transaction not found")
+    txn = await get_owned(db, Transaction, user.id, body.transaction_id)
+    await get_owned(db, Category, user.id, body.category_id)
 
     # Capture original merchant BEFORE rename for apply_to_all query
     original_merchant = txn.merchant
@@ -113,21 +110,16 @@ async def ai_categorize(
 ):
     """Send transactions to the user's configured AI backend for categorization."""
     # Fetch the transactions
-    txns = []
-    for tid in body.transaction_ids:
-        result = await db.execute(
-            select(Transaction).where(and_(Transaction.id == tid, Transaction.user_id == user.id))
-        )
-        txn = result.scalar_one_or_none()
-        if txn:
-            txns.append(
-                {
-                    "id": txn.id,
-                    "description": txn.notes or txn.merchant,
-                    "amount": txn.amount,
-                    "merchant": txn.merchant,
-                }
-            )
+    owned = await get_owned_many(db, Transaction, user.id, body.transaction_ids)
+    txns = [
+        {
+            "id": txn.id,
+            "description": txn.notes or txn.merchant,
+            "amount": txn.amount,
+            "merchant": txn.merchant,
+        }
+        for txn in owned
+    ]
 
     if not txns:
         raise HTTPException(status_code=400, detail="No valid transactions found")
@@ -148,8 +140,11 @@ async def ai_categorize(
     parent_of = {c.id: c.parent_id for c in cat_result.scalars().all()}
     applied = 0
     for r in results:
-        if r.get("category_id"):
-            res = await db.execute(select(Transaction).where(Transaction.id == r["id"]))
+        # The model's answer is untrusted: only touch the caller's own rows and categories.
+        if r.get("category_id") and r["category_id"] in parent_of:
+            res = await db.execute(
+                select(Transaction).where(Transaction.id == r["id"], Transaction.user_id == user.id)
+            )
             txn = res.scalar_one_or_none()
             if txn:
                 if txn.category_id and parent_of.get(txn.category_id) == r["category_id"]:

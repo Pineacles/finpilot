@@ -1,11 +1,12 @@
 import datetime as dt
+from decimal import Decimal
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, String, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.models.enums import BudgetPeriod, Frequency, in_list
-from app.models.types import CURRENCY, MONEY, NOW, UUID, new_id, now_utc, owned_fk
+from app.models.types import CURRENCY, MONEY, NOW, UUID, default_currency, new_id, now_utc, owned_fk
 
 
 class Budget(Base):
@@ -20,8 +21,8 @@ class Budget(Base):
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     category_id: Mapped[str | None] = mapped_column(UUID, nullable=True)  # null = overall budget
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    amount: Mapped[float] = mapped_column(MONEY, nullable=False)
-    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default=default_currency)
     period: Mapped[str] = mapped_column(String(8), nullable=False)  # weekly|monthly|yearly
     start_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     end_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
@@ -40,10 +41,12 @@ class SavingsGoal(Base):
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    target_amount: Mapped[float] = mapped_column(MONEY, nullable=False)
-    current_amount: Mapped[float] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
+    target_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    current_amount: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=0, server_default=text("0")
+    )
     target_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
-    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default=default_currency)
     linked_account_id: Mapped[str | None] = mapped_column(
         UUID, nullable=True
     )  # when set, progress = account balance
@@ -61,8 +64,8 @@ class Milestone(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     target_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
-    target_net_worth: Mapped[float | None] = mapped_column(MONEY, nullable=True)
-    target_savings: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    target_net_worth: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    target_savings: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     achieved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     achieved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
@@ -83,8 +86,8 @@ class RecurringExpense(Base):
     id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    amount: Mapped[float] = mapped_column(MONEY, nullable=False)
-    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default=default_currency)
     frequency: Mapped[str] = mapped_column(String(10), nullable=False)  # weekly|monthly|quarterly|yearly
     next_due_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     category_id: Mapped[str | None] = mapped_column(UUID, nullable=True)

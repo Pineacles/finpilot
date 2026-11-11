@@ -112,31 +112,23 @@ warn_return_any = true
 no_implicit_reexport = true
 
 # Legacy modules with type errors that predate this tooling. Temporary: each
-# later package that rewrites a module removes it from this list. finance and
-# settlement are listed only because the model columns still annotate money as
-# Mapped[float] while they now hold Decimal; fix the annotations, then drop both.
+# later package that rewrites a module removes it from this list.
 [[tool.mypy.overrides]]
 module = [
     "app.api.endpoints.agent_finance_router",
     "app.api.endpoints.agent_portfolio_router",
     "app.api.endpoints.csv_import",
     "app.api.endpoints.dashboard",
-    "app.api.endpoints.finance",
-    "app.api.endpoints.portfolio",
     "app.api.endpoints.portfolio_sharing",
-    "app.api.endpoints.sync",
     "app.core.client_ip",
     "app.core.database",
     "app.main",
-    "app.services.account_service",
-    "app.services.budget_service",
     "app.services.categorize",
     "app.services.csv_import",
     "app.services.gmail_poller",
     "app.services.mapped_import",
     "app.services.portfolio_service",
     "app.services.seed_merchants",
-    "app.services.settlement",
     "app.services.stats_service",
     "app.services.transaction_service",
 ]

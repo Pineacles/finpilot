@@ -1,4 +1,5 @@
 import datetime as dt
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, UniqueConstraint, text
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.enums import AccountKind, ObservationSource, in_list
-from app.models.types import CURRENCY, MONEY, NOW, UUID, new_id, now_utc, owned_fk
+from app.models.types import CURRENCY, MONEY, NOW, UUID, default_currency, new_id, now_utc, owned_fk
 
 if TYPE_CHECKING:
     from app.models.user import User
@@ -43,7 +44,7 @@ class Account(Base):
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     kind: Mapped[str] = mapped_column(String(8), nullable=False)  # bank|card|broker|cash
-    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default=default_currency)
     institution: Mapped[str | None] = mapped_column(String(32), nullable=True)
     iban: Mapped[str | None] = mapped_column(String(34), nullable=True)
     card_last4: Mapped[str | None] = mapped_column(CHAR(4), nullable=True)
@@ -51,7 +52,7 @@ class Account(Base):
     settlement_account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     # card only: {"patterns": [...], "counterparty_ibans": [...]}; empty means connector defaults
     settlement_match: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    opening_balance: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    opening_balance: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     opening_balance_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     reconciled_through: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     archived_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -84,9 +85,9 @@ class BalanceObservation(Base):
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     account_id: Mapped[str] = mapped_column(UUID, nullable=False)
     observed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    balance: Mapped[float] = mapped_column(MONEY, nullable=False)
+    balance: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     import_batch_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     notification_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
-    ledger_balance: Mapped[float | None] = mapped_column(MONEY, nullable=True)
-    difference: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    ledger_balance: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    difference: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)

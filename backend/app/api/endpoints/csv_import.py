@@ -18,6 +18,7 @@ from app.schemas.import_profile import (
 from app.services import import_profile_service, mapped_import
 from app.services.csv_import import import_transactions
 from app.services.import_profile_service import ImportProfileNotFoundError
+from app.services.ownership import get_owned
 from app.services.seed_merchants import seed_merchants
 
 router = APIRouter(prefix="/api/import", tags=["import"])
@@ -72,6 +73,10 @@ async def upload_file(
         opening_balance = None
 
     is_credit_card = fmt in ("viseca", "postfinance_cc_pdf")
+
+    # A caller-supplied account must belong to the caller (404 otherwise)
+    if account_id:
+        await get_owned(db, Account, user.id, account_id)
 
     # Find or create the right account
     if not account_id:
@@ -172,11 +177,7 @@ async def import_mapped_csv(
         raise HTTPException(status_code=400, detail=f"Invalid mapping: {e}")
 
     # Verify the target account belongs to this user
-    acct_result = await db.execute(
-        select(Account).where(Account.id == account_id, Account.user_id == user.id)
-    )
-    if not acct_result.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Account not found")
+    await get_owned(db, Account, user.id, account_id)
 
     raw = await read_upload(file)
     try:

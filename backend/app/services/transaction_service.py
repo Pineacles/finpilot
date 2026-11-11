@@ -13,10 +13,12 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.models.account import Account
 from app.models.categorization import Category, Merchant
 from app.models.ledger import Transaction
 from app.schemas.finance import TransactionCreate, TransactionResponse, TransactionUpdate
 from app.services.merchant_patterns import set_patterns
+from app.services.ownership import check_owned, get_owned, get_owned_many
 
 
 class TransactionNotFoundError(Exception):
@@ -76,6 +78,8 @@ async def list_transactions(
 
 
 async def create_transaction(db: AsyncSession, user_id: str, body: TransactionCreate) -> TransactionResponse:
+    await get_owned(db, Account, user_id, body.account_id)
+    await check_owned(db, Category, user_id, body.category_id)
     txn = Transaction(user_id=user_id, **body.model_dump())
     db.add(txn)
     await db.commit()
@@ -92,6 +96,8 @@ async def update_transaction(
     txn = result.scalar_one_or_none()
     if not txn:
         raise TransactionNotFoundError(transaction_id)
+
+    await check_owned(db, Category, user_id, body.category_id)
 
     old_merchant = txn.merchant
     old_category_id = txn.category_id
@@ -160,18 +166,16 @@ async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str
 async def bulk_categorize(
     db: AsyncSession, user_id: str, transaction_ids: list[str], category_id: str
 ) -> int:
-    """Set category_id on every listed transaction that belongs to user_id.
+    """Set category_id on every listed transaction.
 
-    IDs that don't exist or belong to another user are silently skipped;
-    returns the number of transactions actually updated. Retrains the
+    The category and every transaction id must belong to user_id (NotOwnedError
+    otherwise, nothing is changed). Returns the number of transactions updated; retrains the
     user's ML classifier afterwards (same behavior on both surfaces).
     """
     if not transaction_ids:
         return 0
-    result = await db.execute(
-        select(Transaction).where(and_(Transaction.user_id == user_id, Transaction.id.in_(transaction_ids)))
-    )
-    txns = result.scalars().all()
+    await get_owned(db, Category, user_id, category_id)
+    txns = await get_owned_many(db, Transaction, user_id, transaction_ids)
     for txn in txns:
         txn.category_id = category_id
     await db.commit()
@@ -183,16 +187,17 @@ async def bulk_categorize(
 
 
 async def bulk_delete_transactions(db: AsyncSession, user_id: str, transaction_ids: list[str]) -> int:
-    """Delete every transaction id in the list that belongs to user_id.
+    """Delete every transaction in the list.
 
-    IDs that don't exist or belong to another user are silently ignored (no
-    error); returns the number of rows actually deleted.
+    Every id must belong to user_id (NotOwnedError otherwise, nothing is
+    deleted). Returns the number of rows deleted.
     """
     if not transaction_ids:
         return 0
+    txns = await get_owned_many(db, Transaction, user_id, transaction_ids)
     result = await db.execute(
         sa_delete(Transaction).where(
-            and_(Transaction.user_id == user_id, Transaction.id.in_(transaction_ids))
+            and_(Transaction.user_id == user_id, Transaction.id.in_([t.id for t in txns]))
         )
     )
     await db.commit()
@@ -259,6 +264,7 @@ async def list_categories(db: AsyncSession, user_id: str) -> list[Category]:
 
 
 async def create_category(db: AsyncSession, user_id: str, body) -> Category:
+    await check_owned(db, Category, user_id, body.parent_id)
     cat = Category(user_id=user_id, **body.model_dump())
     db.add(cat)
     await db.commit()

@@ -99,16 +99,8 @@ async def test_budget_period_uses_user_timezone(db, user_id, monkeypatch):
     assert (await db.get(Budget, budget.id)) is not None
 
 
-# Files that may name the default currency literally: the settings module, and the
-# model column defaults, which another package moves to settings.DEFAULT_CURRENCY.
-_CHF_ALLOWED = {
-    "core/config.py",
-    "models/account.py",
-    "models/ledger.py",
-    "models/planning.py",
-    "models/portfolio.py",
-    "models/user.py",
-}
+# Files that may name the default currency literally: the settings module only.
+_CHF_ALLOWED = {"core/config.py"}
 _CHF_LITERAL = re.compile(r"""["']CHF["']""")
 
 

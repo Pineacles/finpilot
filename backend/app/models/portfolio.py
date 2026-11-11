@@ -1,4 +1,5 @@
 import datetime as dt
+from decimal import Decimal
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, text
 from sqlalchemy.dialects.postgresql import CHAR
@@ -14,6 +15,7 @@ from app.models.types import (
     PRICE,
     QTY,
     UUID,
+    default_currency,
     new_id,
     now_utc,
     owned_fk,
@@ -41,8 +43,8 @@ class StockPosition(Base):
     isin: Mapped[str | None] = mapped_column(CHAR(12), nullable=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     asset_type: Mapped[str | None] = mapped_column(String(12), nullable=True)
-    quantity: Mapped[float] = mapped_column(QTY, nullable=False)
-    avg_cost_price: Mapped[float] = mapped_column(PRICE, nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False)
+    avg_cost_price: Mapped[Decimal] = mapped_column(PRICE, nullable=False)
     currency: Mapped[str] = mapped_column(CURRENCY, nullable=False)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual", server_default="manual")
     external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -76,9 +78,9 @@ class StockTransaction(Base):
     account_id: Mapped[str] = mapped_column(UUID, nullable=False)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
     type: Mapped[str] = mapped_column(String(10), nullable=False)  # buy|sell|dividend|fee|deposit|withdrawal
-    quantity: Mapped[float] = mapped_column(QTY, nullable=False)
-    price: Mapped[float] = mapped_column(PRICE, nullable=False)
-    fees: Mapped[float] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False)
+    price: Mapped[Decimal] = mapped_column(PRICE, nullable=False)
+    fees: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
     currency: Mapped[str] = mapped_column(CURRENCY, nullable=False)
     executed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual", server_default="manual")
@@ -104,10 +106,10 @@ class PortfolioSnapshot(Base):
     user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)  # null = all accounts
     snapshot_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
-    total_value: Mapped[float] = mapped_column(MONEY, nullable=False)
-    total_cost: Mapped[float] = mapped_column(MONEY, nullable=False)
-    total_pnl: Mapped[float] = mapped_column(MONEY, nullable=False)
-    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
+    total_value: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    total_cost: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    total_pnl: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default=default_currency)
     written_by: Mapped[str] = mapped_column(String(8), nullable=False, default="job")
 
 
@@ -143,9 +145,9 @@ class Quote(Base):
     __tablename__ = "quotes"
 
     symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
-    price: Mapped[float] = mapped_column(PRICE, nullable=False)
+    price: Mapped[Decimal] = mapped_column(PRICE, nullable=False)
     currency: Mapped[str] = mapped_column(CURRENCY, nullable=False)
-    change: Mapped[float | None] = mapped_column(PRICE, nullable=True)
-    change_pct: Mapped[float | None] = mapped_column(PERCENT, nullable=True)
+    change: Mapped[Decimal | None] = mapped_column(PRICE, nullable=True)
+    change_pct: Mapped[Decimal | None] = mapped_column(PERCENT, nullable=True)
     as_of: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     fetched_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)

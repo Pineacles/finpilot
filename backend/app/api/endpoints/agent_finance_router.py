@@ -483,8 +483,8 @@ async def agent_bulk_categorize(
     db: AsyncSession = Depends(get_db),
 ):
     """Set one category on many transactions by id in a single call.
-    IDs that don't exist (or belong to another user) are silently skipped;
-    returns how many were actually updated. Same shared logic as the
+    Every id must belong to the caller (404 otherwise, nothing changes);
+    returns how many were updated. Same shared logic as the
     dashboard's /categorize/bulk-manual (incl. classifier retraining)."""
     cat_result = await db.execute(
         select(Category).where(and_(Category.user_id == user.id, Category.name == body.category_name))

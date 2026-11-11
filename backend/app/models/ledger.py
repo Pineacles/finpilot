@@ -1,4 +1,5 @@
 import datetime as dt
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -33,7 +34,18 @@ from app.models.enums import (
     TransactionStatus,
     in_list,
 )
-from app.models.types import CONFIDENCE, CURRENCY, MONEY, NOW, RATE, UUID, new_id, now_utc, owned_fk
+from app.models.types import (
+    CONFIDENCE,
+    CURRENCY,
+    MONEY,
+    NOW,
+    RATE,
+    UUID,
+    default_currency,
+    new_id,
+    now_utc,
+    owned_fk,
+)
 
 
 def _default_booking_date(context: DefaultExecutionContext) -> dt.date | None:
@@ -103,11 +115,11 @@ class Transaction(Base):
     date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     booking_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True, default=_default_booking_date)
     value_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
-    amount: Mapped[float] = mapped_column(MONEY, nullable=False)
-    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
-    original_amount: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default=default_currency)
+    original_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     original_currency: Mapped[str | None] = mapped_column(CURRENCY, nullable=True)
-    fx_rate: Mapped[float | None] = mapped_column(RATE, nullable=True)
+    fx_rate: Mapped[Decimal | None] = mapped_column(RATE, nullable=True)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     merchant_raw: Mapped[str | None] = mapped_column(String(255), nullable=True)
     merchant: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -117,7 +129,7 @@ class Transaction(Base):
     card_last4: Mapped[str | None] = mapped_column(CHAR(4), nullable=True)
     category_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     category_source: Mapped[str | None] = mapped_column(String(12), nullable=True)
-    category_confidence: Mapped[float | None] = mapped_column(CONFIDENCE, nullable=True)
+    category_confidence: Mapped[Decimal | None] = mapped_column(CONFIDENCE, nullable=True)
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
     external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -125,7 +137,7 @@ class Transaction(Base):
     import_batch_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     card_statement_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     transfer_peer_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
-    match_confidence: Mapped[float | None] = mapped_column(CONFIDENCE, nullable=True)
+    match_confidence: Mapped[Decimal | None] = mapped_column(CONFIDENCE, nullable=True)
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     review_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     pending_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -164,8 +176,8 @@ class ImportBatch(Base):
     sequence_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     period_start: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     period_end: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
-    opening_balance: Mapped[float | None] = mapped_column(MONEY, nullable=True)
-    closing_balance: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    opening_balance: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    closing_balance: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     rows_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     rows_inserted: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     rows_merged: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
@@ -174,7 +186,7 @@ class ImportBatch(Base):
     reconciliation: Mapped[str] = mapped_column(
         String(16), nullable=False, default="not_applicable", server_default="not_applicable"
     )
-    reconciliation_diff: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    reconciliation_diff: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     report: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
@@ -207,12 +219,12 @@ class Notification(Base):
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
     event_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     received_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    amount: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     currency: Mapped[str | None] = mapped_column(CURRENCY, nullable=True)
     merchant_raw: Mapped[str | None] = mapped_column(String(255), nullable=True)
     card_last4: Mapped[str | None] = mapped_column(CHAR(4), nullable=True)
     account_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    balance_after: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    balance_after: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     transaction_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     parser_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
@@ -252,12 +264,12 @@ class CardStatement(Base):
     bank_transaction_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     card_payment_transaction_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     bill_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
-    amount_due: Mapped[float] = mapped_column(MONEY, nullable=False)
-    items_total: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    amount_due: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    items_total: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     covered_from: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     covered_to: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(10), nullable=False)
-    difference: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    difference: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )
