@@ -4,7 +4,9 @@
 - card bills that do not equal the purchases they should cover (`card_statement`, plan B.6),
 - transactions flagged `needs_review` (ambiguous or changed matches, pending rows a statement
   did not contain),
-- notifications that could not be parsed or routed,
+- notifications that could not be parsed or routed (assign an account, dismiss, or reparse after a
+  pattern change: see `app.ingest.live`),
+- balances a notification reported that differ from the ledger (something is missing),
 - pending rows that expired in the last 14 days (they can still be revived by a late statement).
 
 Reminders and the monthly review come with the agent package.
@@ -22,8 +24,9 @@ from app.core import clock
 from app.core.errors import Invalid
 from app.ingest import apply as apply_module
 from app.ingest import settle
+from app.models.account import BalanceObservation
 from app.models.categorization import CategorizationRule
-from app.models.enums import BatchStatus, NotificationStatus
+from app.models.enums import BatchStatus, NotificationStatus, ObservationSource
 from app.models.ledger import ImportBatch, Notification, Transaction
 from app.schemas.imports import ReviewItem, ReviewQueue
 from app.services import card_statements
@@ -220,9 +223,78 @@ async def _notification_items(db: AsyncSession, user_id: str) -> list[ReviewItem
             reason=n.status,
             account_id=n.account_id,
             occurred_at=n.event_at,
-            detail={"source": n.source},
+            detail=_notification_detail(n),
+            actions=_notification_actions(n),
         )
         for n in rows
+    ]
+
+
+def _notification_detail(n: Notification) -> dict[str, Any]:
+    """What the review screen shows of a notification. Unparsed ones carry no fields (the raw text
+    is encrypted and never listed)."""
+    detail: dict[str, Any] = {"source": n.source, "parser_version": n.parser_version}
+    if n.status == NotificationStatus.UNROUTED.value:
+        detail.update(
+            amount=str(n.amount) if n.amount is not None else None,
+            currency=n.currency,
+            merchant=n.merchant_raw,
+            card_last4=n.card_last4,
+            account_label=n.account_label,
+        )
+    return detail
+
+
+def _notification_actions(n: Notification) -> list[str]:
+    if n.status == NotificationStatus.UNROUTED.value:
+        return ["assign_account", "dismiss"]
+    return ["reparse", "dismiss"]
+
+
+async def _observation_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
+    """The latest balance a notification reported per account, when it differs from the ledger."""
+    latest = (
+        select(BalanceObservation.account_id, func.max(BalanceObservation.observed_at).label("at"))
+        .where(
+            BalanceObservation.user_id == user_id,
+            BalanceObservation.source == ObservationSource.NOTIFICATION.value,
+        )
+        .group_by(BalanceObservation.account_id)
+        .subquery()
+    )
+    rows = (
+        (
+            await db.execute(
+                select(BalanceObservation)
+                .join(
+                    latest,
+                    (BalanceObservation.account_id == latest.c.account_id)
+                    & (BalanceObservation.observed_at == latest.c.at),
+                )
+                .where(
+                    BalanceObservation.user_id == user_id,
+                    BalanceObservation.source == ObservationSource.NOTIFICATION.value,
+                    BalanceObservation.difference.is_not(None),
+                    BalanceObservation.difference != 0,
+                )
+                .order_by(desc(BalanceObservation.observed_at))
+                .limit(MAX_ITEMS)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        ReviewItem(
+            kind="balance_observation",
+            id=o.id,
+            reason="balance_difference",
+            account_id=o.account_id,
+            occurred_at=o.observed_at,
+            difference=o.difference,
+            detail={"reported": str(o.balance), "ledger": str(o.ledger_balance)},
+        )
+        for o in rows
     ]
 
 
@@ -265,6 +337,7 @@ async def get_queue(db: AsyncSession, user_id: str) -> ReviewQueue:
         *await _card_statement_items(db, user_id),
         *await _transaction_items(db, user_id),
         *await _notification_items(db, user_id),
+        *await _observation_items(db, user_id),
         *await _expired_items(db, user_id),
         *await _deleted_items(db, user_id),
         *await _rule_items(db, user_id),
