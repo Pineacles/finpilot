@@ -23,9 +23,10 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from thefuzz import fuzz
 
-from app.models.finance import Category, Transaction
-from app.models.merchant import Merchant
+from app.models.categorization import Category, Merchant
+from app.models.ledger import Transaction
 from app.services import classifier
+from app.services.merchant_patterns import load_patterns
 from app.services.settings import get_setting
 from app.services.url_guard import UnsafeURLError, assert_public_http_url
 
@@ -114,14 +115,15 @@ def is_person_name(text: str) -> bool:
 FUZZY_THRESHOLD = 80  # Minimum fuzz ratio for a match
 
 
-def _fuzzy_match_merchant(merchants: list[Merchant], search_text: str) -> Merchant | None:
+def _fuzzy_match_merchant(
+    merchants: list[Merchant], patterns_by_merchant: dict[str, list[str]], search_text: str
+) -> Merchant | None:
     """Match against merchant DB using exact substring first, then fuzzy."""
     search_lower = search_text.lower()
 
     # Pass 1: exact substring (fast, existing behavior)
     for m in merchants:
-        patterns = m.patterns.split("|") if m.patterns else []
-        for p in patterns:
+        for p in patterns_by_merchant.get(m.id, []):
             if p and p.lower() in search_lower:
                 return m
 
@@ -136,8 +138,7 @@ def _fuzzy_match_merchant(merchants: list[Merchant], search_text: str) -> Mercha
             best_match = m
 
         # Check each pattern
-        patterns = m.patterns.split("|") if m.patterns else []
-        for p in patterns:
+        for p in patterns_by_merchant.get(m.id, []):
             if not p:
                 continue
             score = fuzz.partial_ratio(p.lower(), search_lower)
@@ -171,7 +172,8 @@ async def categorize_transaction(
     result = await db.execute(select(Merchant).where(Merchant.user_id == user_id))
     merchants = result.scalars().all()
     search_text = f"{normalized} {counterparty.lower()}"
-    matched = _fuzzy_match_merchant(merchants, search_text)
+    patterns_by_merchant = await load_patterns(db, user_id, [m.id for m in merchants])
+    matched = _fuzzy_match_merchant(merchants, patterns_by_merchant, search_text)
     if matched:
         return matched.default_category_id, matched.name, "merchant_db", 0.95
 

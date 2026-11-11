@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.account import Account
-from app.models.finance import Transaction
+from app.models.ledger import Transaction
 from app.services import mapped_import
 from app.services.csv_import import import_transactions
 from app.services.seed_merchants import seed_merchants
@@ -147,7 +147,7 @@ def test_parse_mapped_csv_skips_bad_rows():
 
 
 async def test_mapped_csv_import_full_pipeline_and_dedup(db, user_id):
-    bank = Account(user_id=user_id, name="Unknown Bank", type="bank", currency="CHF")
+    bank = Account(user_id=user_id, name="Unknown Bank", kind="bank", currency="CHF")
     db.add(bank)
     await db.flush()
     await seed_merchants(db, user_id)

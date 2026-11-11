@@ -11,8 +11,11 @@ from sqlalchemy import and_, case, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
-from app.models.finance import Budget, Category, RecurringExpense, Transaction
-from app.models.stock import PortfolioSnapshot
+from app.models.categorization import Category
+from app.models.ledger import Transaction
+from app.models.planning import Budget, RecurringExpense
+from app.models.portfolio import PortfolioSnapshot
+from app.services.account_service import api_account_type
 
 # Category names that represent internal money movement (not real income/
 # expense) and should be excluded from income/expense/category aggregates.
@@ -240,7 +243,7 @@ async def monthly_stats(
     acct_result = await db.execute(
         select(
             Account.name,
-            Account.type,
+            Account.kind,
             func.coalesce(func.sum(func.abs(Transaction.amount)), 0).label("total"),
             func.count(Transaction.id).label("count"),
         )
@@ -254,10 +257,10 @@ async def monthly_stats(
                 exclude_transfer_category(transfer_cat_ids) if transfer_cat_ids else True,
             )
         )
-        .group_by(Account.name, Account.type)
+        .group_by(Account.name, Account.kind)
     )
     account_breakdown = [
-        {"name": r.name, "type": r.type, "total": float(r.total), "count": int(r.count)}
+        {"name": r.name, "type": api_account_type(r.kind), "total": float(r.total), "count": int(r.count)}
         for r in acct_result.all()
     ]
 

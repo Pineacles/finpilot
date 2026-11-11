@@ -1,30 +1,49 @@
-from app.models.account import Account
-from app.models.finance import Budget, Category, Milestone, RecurringExpense, SavingsGoal, Transaction
+from app.models.account import Account, BalanceObservation
+from app.models.agent_key import AgentKey
+from app.models.audit import AuditLog
+from app.models.categorization import CategorizationRule, Category, Merchant
 from app.models.import_profile import ImportProfile
-from app.models.merchant import CategorizationLog, Merchant
+from app.models.jobs import JobRun
+from app.models.ledger import CardStatement, ImportBatch, MailCursor, Notification, Transaction
+from app.models.planning import Budget, Milestone, RecurringExpense, SavingsGoal
+from app.models.portfolio import (
+    PortfolioSnapshot,
+    Quote,
+    StockPosition,
+    StockTransaction,
+    SymbolClassification,
+)
 from app.models.settings import UserSetting
-from app.models.stock import PortfolioSnapshot, StockPosition, StockTransaction, SymbolClassification
-from app.models.sync import SyncLog
-from app.models.user import User
+from app.models.user import RecoveryCode, User, UserSession
 from app.models.watchlist import WatchlistItem
 
 __all__ = [
     "Account",
+    "AgentKey",
+    "AuditLog",
+    "BalanceObservation",
     "Budget",
-    "CategorizationLog",
+    "CardStatement",
+    "CategorizationRule",
     "Category",
+    "ImportBatch",
     "ImportProfile",
+    "JobRun",
+    "MailCursor",
     "Merchant",
     "Milestone",
+    "Notification",
     "PortfolioSnapshot",
+    "Quote",
+    "RecoveryCode",
     "RecurringExpense",
     "SavingsGoal",
     "StockPosition",
     "StockTransaction",
     "SymbolClassification",
-    "SyncLog",
     "Transaction",
     "User",
+    "UserSession",
     "UserSetting",
     "WatchlistItem",
 ]

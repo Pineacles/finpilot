@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.models.finance import Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
 from app.models.user import User
 from app.schemas.categorize import AICategorizeResponse, BulkCategorizeResponse, ManualCategorizeResponse
 from app.services import classifier, transaction_service

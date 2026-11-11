@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from app.models.finance import Category
+from app.models.categorization import Category
 from app.schemas.finance import RecurringExpenseCreate, RecurringExpenseUpdate
 from app.services import recurring_service
 from app.services.recurring_service import RecurringNotFoundError
@@ -55,10 +55,10 @@ async def test_list_recurring_scoped_to_user(db, user_id):
             next_due_date=date(2026, 8, 1),
         ),
     )
-    await ensure_user(db, "other-user")
+    await ensure_user(db, "00000000-0000-4000-8000-000000000002")
     await recurring_service.create_recurring(
         db,
-        "other-user",
+        "00000000-0000-4000-8000-000000000002",
         RecurringExpenseCreate(
             name="Spotify",
             amount=9.90,

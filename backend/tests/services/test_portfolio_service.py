@@ -17,13 +17,13 @@ from unittest.mock import patch
 import pytest
 
 from app.models.account import Account
-from app.models.stock import StockPosition
+from app.models.portfolio import Quote, StockPosition
 from app.services import classification, portfolio_service
 from app.services.portfolio_service import CurrencyMismatchError, FxRateUnavailableError
 
 
 async def _make_brokerage(db, user_id: str) -> Account:
-    acct = Account(user_id=user_id, name="Portfolio", type="brokerage", currency="USD")
+    acct = Account(user_id=user_id, name="Portfolio", kind="broker", currency="USD")
     db.add(acct)
     await db.flush()
     return acct
@@ -49,10 +49,14 @@ async def _make_position(
         quantity=quantity,
         avg_cost_price=avg_cost,
         currency=currency,
-        last_price=last_price,
-        last_price_at=last_price_at,
     )
     db.add(pos)
+    if last_price is not None and await db.get(Quote, symbol) is None:
+        # No timestamp means "unknown, long ago": the stale-price rules treat it as old.
+        quoted_at = last_price_at or datetime(2000, 1, 1, tzinfo=UTC)
+        db.add(
+            Quote(symbol=symbol, price=last_price, currency=currency, as_of=quoted_at, fetched_at=quoted_at)
+        )
     await db.flush()
     return pos
 
@@ -378,7 +382,7 @@ async def test_execute_trade_buy_classification_failure_does_not_fail_trade(db, 
 async def test_compute_total_wealth_sums_positions_cash_and_bank_balance(db, user_id):
     from datetime import date as _date
 
-    from app.models.finance import Transaction
+    from app.models.ledger import Transaction
 
     brokerage = await _make_brokerage(db, user_id)
     await _make_position(
@@ -388,7 +392,7 @@ async def test_compute_total_wealth_sums_positions_cash_and_bank_balance(db, use
         db, user_id, brokerage.id, symbol="CASH", quantity=250.0, avg_cost=1.0, last_price=None
     )
 
-    bank = Account(user_id=user_id, name="Bank", type="bank", currency="CHF")
+    bank = Account(user_id=user_id, name="Bank", kind="bank", currency="CHF")
     db.add(bank)
     await db.flush()
     db.add_all(
@@ -436,7 +440,7 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
     """Regression: a Shell buy of 2 @ 3322.50 GBp deducted 6645 POUNDS from
     the timeline's cash balance (about 100x the real cost), cratering the
     chart for the whole holding period."""
-    from app.models.stock import StockTransaction
+    from app.models.portfolio import StockTransaction
 
     acct = await _make_brokerage(db, user_id)
     db.add_all(
@@ -497,7 +501,7 @@ async def test_execute_trade_normalizes_subunit_price_to_major_units(db, user_id
     every downstream consumer read a 100x price."""
     from sqlalchemy import select
 
-    from app.models.stock import StockTransaction
+    from app.models.portfolio import StockTransaction
 
     quote = {"price": 33.225, "currency": "GBP", "name": "Shell PLC"}
     with (

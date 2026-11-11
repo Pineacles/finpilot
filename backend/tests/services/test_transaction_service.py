@@ -7,8 +7,7 @@ from datetime import date
 import pytest
 
 from app.models.account import Account
-from app.models.finance import Category
-from app.models.merchant import Merchant
+from app.models.categorization import Category, Merchant
 from app.schemas.finance import TransactionCreate, TransactionUpdate
 from app.services import transaction_service
 from app.services.transaction_service import TransactionNotFoundError
@@ -17,7 +16,7 @@ from tests.fixtures.users import ensure_user
 
 async def _make_account(db, user_id: str, name: str = "Bank") -> Account:
     await ensure_user(db, user_id)
-    acct = Account(user_id=user_id, name=name, type="bank", currency="CHF")
+    acct = Account(user_id=user_id, name=name, kind="bank", currency="CHF")
     db.add(acct)
     await db.flush()
     return acct
@@ -56,7 +55,7 @@ async def test_create_and_list_transaction(db, user_id):
 
 async def test_list_transactions_filters_and_scoping(db, user_id):
     acct = await _make_account(db, user_id)
-    other_acct = await _make_account(db, "other-user", name="Other Bank")
+    other_acct = await _make_account(db, "00000000-0000-4000-8000-000000000002", name="Other Bank")
     await db.commit()
 
     await transaction_service.create_transaction(
@@ -83,7 +82,7 @@ async def test_list_transactions_filters_and_scoping(db, user_id):
     )
     await transaction_service.create_transaction(
         db,
-        "other-user",
+        "00000000-0000-4000-8000-000000000002",
         TransactionCreate(
             account_id=other_acct.id,
             date=date(2026, 1, 1),
@@ -245,7 +244,7 @@ async def test_delete_transaction_scoped_to_owner(db, user_id):
 
 async def test_bulk_delete_transactions_scoped_to_owner(db, user_id):
     acct = await _make_account(db, user_id)
-    other_acct = await _make_account(db, "other-user", name="Other Bank")
+    other_acct = await _make_account(db, "00000000-0000-4000-8000-000000000002", name="Other Bank")
     await db.commit()
 
     mine = [
@@ -264,7 +263,7 @@ async def test_bulk_delete_transactions_scoped_to_owner(db, user_id):
     ]
     theirs = await transaction_service.create_transaction(
         db,
-        "other-user",
+        "00000000-0000-4000-8000-000000000002",
         TransactionCreate(
             account_id=other_acct.id,
             date=date(2026, 1, 1),
@@ -280,7 +279,7 @@ async def test_bulk_delete_transactions_scoped_to_owner(db, user_id):
     # Only the 3 owned by user_id were deleted; the other user's row is untouched.
     assert deleted_count == 3
     assert await transaction_service.list_transactions(db, user_id) == []
-    assert len(await transaction_service.list_transactions(db, "other-user")) == 1
+    assert len(await transaction_service.list_transactions(db, "00000000-0000-4000-8000-000000000002")) == 1
 
 
 async def test_bulk_delete_empty_list_is_noop(db, user_id):
@@ -292,12 +291,14 @@ async def test_upsert_merchant_rule_is_scoped_per_user(db, user_id):
     (no user_id filter), so two different users' rules for a merchant with the
     same name could clobber each other. upsert_merchant_rule must be scoped."""
     acct = await _make_account(db, user_id)
-    other_acct = await _make_account(db, "other-user", name="Other Bank")
+    other_acct = await _make_account(db, "00000000-0000-4000-8000-000000000002", name="Other Bank")
     cat_mine = await _make_category(db, user_id, "Transport")
-    cat_theirs = await _make_category(db, "other-user", "Shopping")
+    cat_theirs = await _make_category(db, "00000000-0000-4000-8000-000000000002", "Shopping")
     await db.commit()
 
-    await transaction_service.upsert_merchant_rule(db, "other-user", "SBB", None, cat_theirs.id)
+    await transaction_service.upsert_merchant_rule(
+        db, "00000000-0000-4000-8000-000000000002", "SBB", None, cat_theirs.id
+    )
     await db.commit()
     await transaction_service.upsert_merchant_rule(db, user_id, "SBB", None, cat_mine.id)
     await db.commit()
@@ -308,4 +309,4 @@ async def test_upsert_merchant_rule_is_scoped_per_user(db, user_id):
     assert len(rows) == 2
     by_user = {r.user_id: r for r in rows}
     assert by_user[user_id].default_category_id == cat_mine.id
-    assert by_user["other-user"].default_category_id == cat_theirs.id
+    assert by_user["00000000-0000-4000-8000-000000000002"].default_category_id == cat_theirs.id

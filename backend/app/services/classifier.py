@@ -20,7 +20,8 @@ from sklearn.pipeline import Pipeline
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
 
 logger = logging.getLogger(__name__)
 

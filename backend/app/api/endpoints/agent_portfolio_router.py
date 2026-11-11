@@ -12,8 +12,10 @@ from app.api.deps.auth import get_user_by_api_key
 from app.core.database import get_db
 from app.core.uploads import read_upload
 from app.models.account import Account
-from app.models.finance import Budget, Category, Milestone, SavingsGoal, Transaction
-from app.models.stock import StockPosition
+from app.models.categorization import Category
+from app.models.ledger import Transaction
+from app.models.planning import Budget, Milestone, SavingsGoal
+from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.import_profile import ColumnMappingSchema, CsvPreviewResponse, ImportProfileResponse
 from app.schemas.portfolio import PortfolioResponse
@@ -239,14 +241,14 @@ async def agent_import_file(
     fmt = detect_format(content)
     is_credit_card = fmt == "viseca"
 
-    acct_type = "credit_card" if is_credit_card else "bank"
+    acct_kind = "card" if is_credit_card else "bank"
     acct_name = "Viseca Credit Card" if is_credit_card else "Valiant Bank"
     result = await db.execute(
-        select(Account).where(and_(Account.user_id == user.id, Account.type == acct_type))
+        select(Account).where(and_(Account.user_id == user.id, Account.kind == acct_kind))
     )
     account = result.scalar_one_or_none()
     if not account:
-        account = Account(user_id=user.id, name=acct_name, type=acct_type, currency="CHF")
+        account = Account(user_id=user.id, name=acct_name, kind=acct_kind, currency="CHF")
         db.add(account)
         await db.flush()
 

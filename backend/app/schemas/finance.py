@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -6,7 +7,7 @@ from pydantic import BaseModel
 # --- Categories ---
 class CategoryCreate(BaseModel):
     name: str
-    type: str = "expense"
+    type: Literal["income", "expense", "transfer"] = "expense"
     icon: str | None = None
     color: str | None = None
     parent_id: str | None = None
@@ -49,7 +50,7 @@ class TransactionResponse(BaseModel):
     category_name: str | None = None
     parent_category_name: str | None = None
     notes: str | None
-    viseca_transaction_id: str | None
+    external_ref: str | None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -69,7 +70,7 @@ class BudgetCreate(BaseModel):
     name: str
     category_id: str | None = None
     amount: float
-    period: str = "monthly"
+    period: Literal["weekly", "monthly", "yearly"] = "monthly"
     start_date: date
     end_date: date | None = None
 
@@ -146,7 +147,7 @@ class RecurringExpenseCreate(BaseModel):
     name: str
     amount: float
     currency: str = "CHF"
-    frequency: str = "monthly"
+    frequency: Literal["weekly", "monthly", "quarterly", "yearly"] = "monthly"
     next_due_date: date
     category_id: str | None = None
 
@@ -169,7 +170,7 @@ class RecurringExpenseUpdate(BaseModel):
     name: str | None = None
     amount: float | None = None
     currency: str | None = None
-    frequency: str | None = None
+    frequency: Literal["weekly", "monthly", "quarterly", "yearly"] | None = None
     next_due_date: date | None = None
     category_id: str | None = None
     active: bool | None = None

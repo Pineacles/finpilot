@@ -10,7 +10,8 @@ from __future__ import annotations
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import Category, RecurringExpense
+from app.models.categorization import Category
+from app.models.planning import RecurringExpense
 from app.schemas.finance import RecurringExpenseCreate, RecurringExpenseResponse, RecurringExpenseUpdate
 
 

@@ -10,8 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps.auth import get_user_by_api_key
 from app.core.database import get_db
 from app.models.account import Account
-from app.models.finance import Budget, Category, RecurringExpense, Transaction
-from app.models.stock import StockPosition
+from app.models.categorization import Category
+from app.models.ledger import Transaction
+from app.models.planning import Budget, RecurringExpense
+from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.dashboard import (
     AccountOut,
@@ -37,6 +39,7 @@ from app.services import (
     account_service,
     budget_service,
     merchant_service,
+    portfolio_service,
     recurring_detection,
     recurring_service,
     stats_service,
@@ -161,7 +164,9 @@ async def financial_summary(
             )
         )
         balance = float(bal_result.scalar())
-        account_balances.append({"name": acct.name, "type": acct.type, "balance": balance})
+        account_balances.append(
+            {"name": acct.name, "type": account_service.api_account_type(acct.kind), "balance": balance}
+        )
 
     return {
         "month": month_start.isoformat(),
@@ -188,7 +193,12 @@ async def portfolio_summary(
     stock_positions = [p for p in positions if p.symbol != "CASH"]
     cash_pos = next((p for p in positions if p.symbol == "CASH"), None)
 
-    total_value = sum((p.last_price or p.avg_cost_price) * p.quantity for p in stock_positions)
+    stored = await portfolio_service.load_quotes(db, {p.symbol for p in stock_positions})
+
+    def last_price(p: StockPosition) -> float | None:
+        return stored[p.symbol].price if p.symbol in stored else None
+
+    total_value = sum((last_price(p) or p.avg_cost_price) * p.quantity for p in stock_positions)
     total_cost = sum(p.avg_cost_price * p.quantity for p in stock_positions)
     total_pnl = total_value - total_cost
 
@@ -205,9 +215,9 @@ async def portfolio_summary(
                 "name": p.name,
                 "quantity": p.quantity,
                 "avg_cost": p.avg_cost_price,
-                "last_price": p.last_price,
-                "pnl": p.unrealized_pnl or 0,
-                "value": (p.last_price or p.avg_cost_price) * p.quantity,
+                "last_price": last_price(p),
+                "pnl": ((last_price(p) - p.avg_cost_price) * p.quantity) if last_price(p) is not None else 0,
+                "value": (last_price(p) or p.avg_cost_price) * p.quantity,
             }
             for p in stock_positions
         ],
@@ -720,7 +730,7 @@ async def agent_set_account_balance(
         "status": "ok",
         "previous_balance": previous,
         "new_balance": body.balance,
-        "balance_date": account.balance_date.isoformat(),
+        "balance_date": account.opening_balance_date.isoformat(),
     }
 
 

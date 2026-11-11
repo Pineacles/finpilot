@@ -12,12 +12,13 @@ from __future__ import annotations
 from datetime import date
 
 from app.models.account import Account
-from app.models.finance import Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
 from app.services import stats_service
 
 
 async def _make_account(db, user_id: str) -> Account:
-    acct = Account(user_id=user_id, name="Bank", type="bank", currency="CHF")
+    acct = Account(user_id=user_id, name="Bank", kind="bank", currency="CHF")
     db.add(acct)
     await db.flush()
     return acct

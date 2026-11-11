@@ -1,15 +1,20 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.models.sync import SyncLog
+from app.models.jobs import JobRun
 from app.models.user import User
 from app.schemas.stock import SyncStatusResponse
 from app.schemas.sync import GmailPollResponse
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
+
+MAIL_POLL_JOB = "mail_poll"
+_JOBS = {"gmail": MAIL_POLL_JOB}
 
 
 @router.post("/gmail", response_model=GmailPollResponse)
@@ -22,13 +27,16 @@ async def trigger_gmail_poll(
 
     result = await poll_gmail(db, user.id)
 
+    now = datetime.now(UTC)
     db.add(
-        SyncLog(
+        JobRun(
             user_id=user.id,
-            source="gmail",
-            status="success" if not result["errors"] else "partial",
-            records_synced=result["new_transactions"],
-            error_message="; ".join(result["errors"])[:500] if result["errors"] else None,
+            job=MAIL_POLL_JOB,
+            started_at=now,
+            finished_at=now,
+            status="ok" if not result["errors"] else "failed",
+            items=result["new_transactions"],
+            error="; ".join(result["errors"])[:500] if result["errors"] else None,
         )
     )
     await db.commit()
@@ -49,14 +57,22 @@ async def get_sync_status(
     results = []
     for source in ["gmail"]:
         result = await db.execute(
-            select(SyncLog)
-            .where(SyncLog.user_id == user.id, SyncLog.source == source)
-            .order_by(desc(SyncLog.synced_at))
+            select(JobRun)
+            .where(JobRun.user_id == user.id, JobRun.job == _JOBS[source])
+            .order_by(desc(JobRun.started_at))
             .limit(1)
         )
         log = result.scalar_one_or_none()
         if log:
-            results.append(log)
+            results.append(
+                SyncStatusResponse(
+                    source=source,
+                    status="success" if log.status == "ok" else log.status,
+                    records_synced=log.items,
+                    synced_at=log.finished_at or log.started_at,
+                    error_message=log.error,
+                )
+            )
         else:
             results.append(
                 SyncStatusResponse(

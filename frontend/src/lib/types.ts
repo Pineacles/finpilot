@@ -79,7 +79,7 @@ export interface TransactionItem {
   id: string; account_id: string; date: string; merchant: string; amount: number; currency: string;
   original_amount: number | null; original_currency: string | null; category_id: string | null;
   category_name: string | null; parent_category_name: string | null; notes: string | null;
-  viseca_transaction_id: string | null; created_at: string;
+  external_ref: string | null; created_at: string;
 }
 export interface CreateTransaction { account_id: string; date: string; merchant: string; amount: number; currency?: string; category_id?: string; notes?: string }
 

@@ -63,5 +63,5 @@ async def test_remove_nonexistent_raises(db, user_id):
 async def test_watchlist_scoped_per_user(db, user_id):
     with patch("app.services.watchlist_service.get_quote", return_value=_QUOTE):
         await watchlist_service.add_watchlist_item(db, user_id, "TSLA")
-        other_items = await watchlist_service.list_watchlist(db, "some-other-user")
+        other_items = await watchlist_service.list_watchlist(db, "00000000-0000-4000-8000-000000000009")
     assert other_items == []

@@ -12,8 +12,9 @@ from sqlalchemy import select
 
 from app.core import crypto
 from app.core.config import settings
-from app.core.security import API_KEY_HASH_PREFIX, generate_api_key, hash_api_key
+from app.core.security import API_KEY_HASH_PREFIX, api_key_digest, generate_api_key, hash_api_key
 from app.core.uploads import read_upload
+from app.models.agent_key import AgentKey
 from app.models.settings import UserSetting
 from app.models.user import User
 from app.services import settings as settings_svc
@@ -183,52 +184,34 @@ async def test_api_key_lookup_uses_hash(db, user_id):
     from app.api.deps.auth import get_user_by_api_key
 
     key = generate_api_key()
-    (await db.get(User, user_id)).api_key = hash_api_key(key)
+    db.add(AgentKey(user_id=user_id, name="t", prefix=key[:8], key_hash=api_key_digest(key), scope="write"))
     await db.commit()
     assert (await get_user_by_api_key(x_api_key=key, db=db)).id == user_id
     with pytest.raises(HTTPException):
-        await get_user_by_api_key(x_api_key=hash_api_key(key), db=db)  # the stored hash is not a credential
+        await get_user_by_api_key(x_api_key=api_key_digest(key), db=db)  # the stored hash is not a credential
     with pytest.raises(HTTPException):
         await get_user_by_api_key(x_api_key="wrong", db=db)
 
 
 async def test_regenerate_returns_key_once_and_stores_hash(db, user_id):
+    from app.api.deps.auth import get_user_by_api_key
     from app.api.endpoints.user_settings import regenerate_api_key
 
     user = await db.get(User, user_id)
-    user.api_key = "old"
+    old_key = generate_api_key()
+    db.add(
+        AgentKey(
+            user_id=user_id, name="t", prefix=old_key[:8], key_hash=api_key_digest(old_key), scope="write"
+        )
+    )
     await db.commit()
     out = await regenerate_api_key(user=user, db=db)
-    assert user.api_key == hash_api_key(out["api_key"])
-    assert out["api_key"] not in user.api_key
-
-
-def test_migration_hashes_legacy_keys_in_place(monkeypatch):
-    import importlib.util
-    import pathlib
-
-    import sqlalchemy as sa
-    from alembic.operations import Operations
-    from alembic.runtime.migration import MigrationContext
-
-    path = pathlib.Path(__file__).parent.parent / "alembic/versions/c4d5e6f7a8b9_hash_agent_api_keys.py"
-    spec = importlib.util.spec_from_file_location("mig_hash", path)
-    mig = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mig)
-
-    monkeypatch.setattr(mig.op, "alter_column", lambda *a, **k: None)  # SQLite cannot ALTER TYPE
-    eng = sa.create_engine("sqlite://")
-    with eng.begin() as conn:
-        conn.execute(sa.text("CREATE TABLE users (id VARCHAR(36) PRIMARY KEY, api_key VARCHAR(64) NOT NULL)"))
-        conn.execute(sa.text("INSERT INTO users VALUES ('1', 'plain-key-1')"))
-        conn.execute(sa.text(f"INSERT INTO users VALUES ('2', '{hash_api_key('k2')}')"))
-        ctx = MigrationContext.configure(conn)
-        with Operations.context(ctx):
-            mig.upgrade()
-            mig.upgrade()  # idempotent
-        rows = dict(conn.execute(sa.text("SELECT id, api_key FROM users")).fetchall())
-    assert rows["1"] == hash_api_key("plain-key-1")
-    assert rows["2"] == hash_api_key("k2")
+    rows = (await db.execute(select(AgentKey).where(AgentKey.user_id == user_id))).scalars().all()
+    active = [r for r in rows if r.revoked_at is None]
+    assert [r.key_hash for r in active] == [api_key_digest(out["api_key"])]
+    assert out["api_key"] not in active[0].key_hash
+    with pytest.raises(HTTPException):
+        await get_user_by_api_key(x_api_key=old_key, db=db)  # the old key is revoked
 
 
 # ---- Settings encryption ------------------------------------------------------

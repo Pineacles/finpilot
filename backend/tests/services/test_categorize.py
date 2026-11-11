@@ -21,7 +21,8 @@ from sqlalchemy import and_, select
 _RealAsyncClient = httpx.AsyncClient
 
 from app.models.account import Account
-from app.models.finance import Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
 from app.services import categorize
 from app.services.categorize import batch_categorize_with_ai, categorize_transaction
 from app.services.seed_merchants import seed_merchants
@@ -152,7 +153,7 @@ async def test_positive_einzahlung_resolves_transfer(db, user_id):
 
 async def test_history_fallback_reuses_prior_categorization(db, user_id):
     await seed_merchants(db, user_id)
-    bank = Account(user_id=user_id, name="Valiant Bank", type="bank", currency="CHF")
+    bank = Account(user_id=user_id, name="Valiant Bank", kind="bank", currency="CHF")
     db.add(bank)
     await db.flush()
 

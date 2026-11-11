@@ -18,7 +18,7 @@ Without `TEST_DATABASE_URL`, pure unit tests still run and tests that use the
 
 ## Fixtures (`tests/conftest.py`)
 
-- `engine`: session scoped, rebuilds the schema once.
+- `engine`: session scoped, rebuilds the schema once with `alembic upgrade head`.
 - `db`: per-test `AsyncSession` inside an outer transaction with savepoints.
   Code under test may call `commit()`; everything is rolled back afterwards.
   Tests using it are marked `db` automatically.

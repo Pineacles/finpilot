@@ -12,7 +12,9 @@ from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import Budget, Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
+from app.models.planning import Budget
 from app.schemas.finance import BudgetCreate, BudgetResponse
 
 

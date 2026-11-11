@@ -14,7 +14,8 @@ from datetime import date
 
 from app.api.endpoints.finance import create_goal, list_goals, update_goal
 from app.models.account import Account
-from app.models.finance import SavingsGoal, Transaction
+from app.models.ledger import Transaction
+from app.models.planning import SavingsGoal
 from app.schemas.finance import SavingsGoalCreate, SavingsGoalUpdate
 
 
@@ -24,7 +25,7 @@ class FakeUser:
 
 
 async def _fund_bank_balance(db, user_id: str, amount: float) -> None:
-    acct = Account(user_id=user_id, name="Bank", type="bank", currency="CHF")
+    acct = Account(user_id=user_id, name="Bank", kind="bank", currency="CHF")
     db.add(acct)
     await db.flush()
     db.add(

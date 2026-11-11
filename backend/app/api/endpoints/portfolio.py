@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.models.stock import StockPosition
+from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.portfolio import (
     ClassificationOut,
@@ -252,7 +252,7 @@ async def list_classifications(
     db: AsyncSession = Depends(get_db),
 ):
     """Every per-symbol classification this user has (or that was auto-detected)."""
-    from app.models.stock import SymbolClassification
+    from app.models.portfolio import SymbolClassification
 
     result = await db.execute(select(SymbolClassification).where(SymbolClassification.user_id == user.id))
     rows = result.scalars().all()

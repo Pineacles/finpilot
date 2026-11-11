@@ -14,15 +14,23 @@ import logging
 import re
 from datetime import datetime
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
-from app.models.finance import Transaction
+from app.models.ledger import Transaction
 from app.services import classifier
 from app.services import settlement as settlement_service
 from app.services.camt053 import parse_camt053, parse_statement_period
 from app.services.categorize import batch_categorize_with_ai, categorize_transaction
+
+_SOURCE_BY_FORMAT = {
+    "camt053": "valiant_camt053",
+    "viseca": "viseca_csv",
+    "valiant": "valiant_csv",
+    "postfinance": "postfinance_csv",
+    "postfinance_pdf": "postfinance_pdf",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -357,7 +365,7 @@ async def import_transactions(
         from datetime import timedelta
 
         # Find Transfer category
-        from app.models.finance import Category
+        from app.models.categorization import Category
 
         cat_result = await db.execute(
             select(Category).where(and_(Category.user_id == user_id, Category.name == "Transfer"))
@@ -378,6 +386,8 @@ async def import_transactions(
         await db.flush()
         _log(f"Added opening balance: CHF {opening_balance:.2f}")
 
+    tx_source = _SOURCE_BY_FORMAT.get(fmt, "generic_csv")
+
     imported = 0
     skipped = 0
     uncategorized_txns = []
@@ -386,9 +396,9 @@ async def import_transactions(
     # Build a set of existing references for fast dedup
     existing_refs = set()
     result = await db.execute(
-        select(Transaction.viseca_transaction_id).where(
+        select(Transaction.external_ref).where(
             Transaction.user_id == user_id,
-            Transaction.viseca_transaction_id.isnot(None),
+            Transaction.external_ref.isnot(None),
         )
     )
     existing_refs = {r[0] for r in result.all()}
@@ -403,7 +413,7 @@ async def import_transactions(
         ref = raw.get("reference", "")
         has_ref = bool(ref) and ref != "NOTPROVIDED"
 
-        # Primary dedup: by reference (AcctSvcrRef / viseca_transaction_id)
+        # Primary dedup: by reference (AcctSvcrRef / external_ref)
         if has_ref and ref in existing_refs:
             skipped += 1
             continue
@@ -422,13 +432,13 @@ async def import_transactions(
             Transaction.merchant == merchant_hint,
         ]
         if has_ref:
-            fuzzy_conditions.append(Transaction.viseca_transaction_id.is_(None))
+            fuzzy_conditions.append(Transaction.external_ref.is_(None))
         existing = await db.execute(select(Transaction).where(and_(*fuzzy_conditions)))
         fuzzy_dup = existing.scalars().first()
         if fuzzy_dup:
             if has_ref:
                 # Attach the reference so future imports hit the primary dedup
-                fuzzy_dup.viseca_transaction_id = ref
+                fuzzy_dup.external_ref = ref
                 existing_refs.add(ref)
             skipped += 1
             continue
@@ -443,12 +453,12 @@ async def import_transactions(
                 Transaction.notes.ilike(f"%{desc[:30]}%"),
             ]
             if has_ref:
-                notes_conditions.append(Transaction.viseca_transaction_id.is_(None))
+                notes_conditions.append(Transaction.external_ref.is_(None))
             existing2 = await db.execute(select(Transaction).where(and_(*notes_conditions)))
             notes_dup = existing2.scalars().first()
             if notes_dup:
                 if has_ref:
-                    notes_dup.viseca_transaction_id = ref
+                    notes_dup.external_ref = ref
                     existing_refs.add(ref)
                 skipped += 1
                 continue
@@ -484,7 +494,7 @@ async def import_transactions(
                     Transaction.account_id == account_id,
                     Transaction.date == raw["date"],
                     Transaction.amount == raw["amount"],
-                    Transaction.merchant == "Pending",
+                    Transaction.status == "pending",
                 )
             )
         )
@@ -493,9 +503,12 @@ async def import_transactions(
         txn = None
         if pending_txn:
             # Upgrade pending transaction with real details
+            pending_txn.status = "booked"
+            pending_txn.booking_date = raw["date"]
+            pending_txn.source = tx_source
             pending_txn.merchant = merchant_name
             pending_txn.category_id = cat_id
-            pending_txn.viseca_transaction_id = ref if has_ref else None
+            pending_txn.external_ref = ref if has_ref else None
             pending_txn.notes = notes
             txn = pending_txn
             imported += 1
@@ -507,12 +520,13 @@ async def import_transactions(
                 account_id=account_id,
                 date=raw["date"],
                 merchant=merchant_name,
+                source=tx_source,
                 amount=raw["amount"],
                 currency=raw.get("currency", "CHF"),
                 original_amount=raw.get("original_amount"),
                 original_currency=raw.get("original_currency"),
                 category_id=cat_id,
-                viseca_transaction_id=ref if has_ref else None,
+                external_ref=ref if has_ref else None,
                 notes=notes,
             )
             db.add(txn)
@@ -569,14 +583,14 @@ async def import_transactions(
                     Transaction.account_id == account_id,
                     Transaction.date >= period_start,
                     Transaction.date <= period_end,
-                    Transaction.merchant.in_(("Pending", "Unknown")),
+                    or_(Transaction.status == "pending", Transaction.merchant == "Unknown"),
                 )
             )
         )
         for placeholder in placeholder_result.scalars().all():
             if placeholder.id in imported_ids:
                 continue
-            if placeholder.viseca_transaction_id and placeholder.viseca_transaction_id in statement_refs:
+            if placeholder.external_ref and placeholder.external_ref in statement_refs:
                 continue
             await db.delete(placeholder)
             pruned += 1

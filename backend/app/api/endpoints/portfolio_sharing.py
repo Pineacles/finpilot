@@ -7,7 +7,7 @@ from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models.stock import PortfolioSnapshot, StockPosition, StockTransaction
+from app.models.portfolio import PortfolioSnapshot, StockPosition, StockTransaction
 from app.models.user import User
 from app.services import portfolio_service
 from app.services.portfolio_service import build_value_timeline

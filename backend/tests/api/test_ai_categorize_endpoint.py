@@ -12,7 +12,8 @@ from datetime import date
 from app.api.endpoints import categorize as categorize_endpoint
 from app.api.endpoints.categorize import AICategorizeRequest, ai_categorize
 from app.models.account import Account
-from app.models.finance import Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
 
 
 class FakeUser:
@@ -22,7 +23,7 @@ class FakeUser:
 
 
 async def _setup(db, user_id):
-    account = Account(user_id=user_id, name="Bank", type="bank", currency="CHF")
+    account = Account(user_id=user_id, name="Bank", kind="bank", currency="CHF")
     parent = Category(user_id=user_id, name="Groceries", type="expense")
     db.add_all([account, parent])
     await db.flush()

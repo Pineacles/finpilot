@@ -14,24 +14,18 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 
 import httpx
 import pytest
 import pytest_asyncio
+from alembic.config import Config
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from alembic import command
 from app.core.config import settings
-from app.core.database import Base
-from app.models import account as _account  # noqa: F401
-from app.models import finance as _finance  # noqa: F401
-from app.models import import_profile as _import_profile  # noqa: F401
-from app.models import merchant as _merchant  # noqa: F401
-from app.models import settings as _settings  # noqa: F401, ensure tables are registered
-from app.models import stock as _stock  # noqa: F401
-from app.models import sync as _sync  # noqa: F401
-from app.models import user as _user  # noqa: F401
-from app.models import watchlist as _watchlist  # noqa: F401
 from app.models.user import User
 from tests.fixtures.users import ensure_user
 
@@ -58,14 +52,28 @@ def _test_database_url() -> str:
     return url
 
 
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+def alembic_config(connection: Connection) -> Config:
+    """Alembic config that runs on an already open connection (see alembic/env.py)."""
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["connection"] = connection
+    return cfg
+
+
+def _alembic_upgrade_head(connection: Connection) -> None:
+    command.upgrade(alembic_config(connection), "head")
+
+
 @pytest_asyncio.fixture(scope="session")
 async def engine() -> AsyncIterator[AsyncEngine]:
     eng = create_async_engine(_test_database_url(), hide_parameters=True)
     async with eng.begin() as conn:
         await conn.execute(text("DROP SCHEMA public CASCADE"))
         await conn.execute(text("CREATE SCHEMA public"))
-        # TODO(P1-04): replace create_all with `alembic upgrade head`.
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_alembic_upgrade_head)
     yield eng
     await eng.dispose()
 
@@ -90,7 +98,7 @@ async def db(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
 @pytest_asyncio.fixture
 async def user_id(db: AsyncSession) -> str:
     """Id of a persisted user. Foreign keys are enforced, so the row must exist."""
-    return (await ensure_user(db, "user-test-1")).id
+    return (await ensure_user(db, "00000000-0000-4000-8000-000000000001")).id
 
 
 UserFactory = Callable[..., Awaitable[User]]
@@ -103,7 +111,8 @@ async def user(db: AsyncSession) -> UserFactory:
     The returned object carries `raw_password` and `raw_api_key` (plain,
     test-only attributes) so tests can authenticate as that user.
     """
-    from app.core.security import generate_api_key, hash_api_key, hash_password
+    from app.core.security import api_key_digest, generate_api_key, hash_password
+    from app.models.agent_key import AgentKey
 
     async def make(
         email: str | None = None,
@@ -116,11 +125,20 @@ async def user(db: AsyncSession) -> UserFactory:
             id=str(uuid.uuid4()),
             email=email or f"user-{uuid.uuid4().hex[:8]}@example.test",
             password_hash=hash_password(password),
-            api_key=hash_api_key(raw_key),
             display_name=display_name,
             **fields,
         )
         db.add(row)
+        await db.flush()
+        db.add(
+            AgentKey(
+                user_id=row.id,
+                name="test",
+                prefix=raw_key[:8],
+                key_hash=api_key_digest(raw_key),
+                scope="write",
+            )
+        )
         await db.flush()
         row.raw_password = password  # type: ignore[attr-defined]
         row.raw_api_key = raw_key  # type: ignore[attr-defined]
