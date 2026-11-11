@@ -24,19 +24,30 @@ FROM ${PYTHON_IMAGE} AS runtime
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
-COPY . .
+# Only what runs: no tests, no tooling config, no caches (see .dockerignore).
+COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini ./
+COPY --chmod=0755 docker/entrypoint.sh /app/docker/entrypoint.sh
 
-RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser \
-    && chown -R appuser:appgroup /app \
-    # Pre-create the classifier model dir with app ownership: named volumes
-    # mounted at /data/models inherit it on first creation, so the non-root
-    # appuser can write models (a root-owned volume caused Errno 13 here).
+# Non-root user with a fixed uid. The classifier model dir is created with app ownership: a
+# named volume mounted at /data/models inherits it on first creation, so the user can write
+# models. Everything else is read-only at runtime (compose sets read_only plus a /tmp tmpfs).
+RUN addgroup --system --gid 10001 appgroup \
+    && adduser --system --uid 10001 --ingroup appgroup --no-create-home appuser \
     && mkdir -p /data/models && chown -R appuser:appgroup /data
 
 USER appuser
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH=/app \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    CLASSIFIER_MODEL_DIR=/data/models
 
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
+    CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
+
+CMD ["/app/docker/entrypoint.sh"]

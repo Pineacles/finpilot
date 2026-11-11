@@ -3,5 +3,9 @@
 .pytest_cache
 .mypy_cache
 .ruff_cache
+.local
+.env
+.env.*
 tests
 *.db
+*.md

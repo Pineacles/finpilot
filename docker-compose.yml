@@ -1,61 +1,150 @@
+# FinPilot: database, API and web app. Configuration comes from .env (see .env.example).
+#
+#   docker compose up -d --build                 start (published on 127.0.0.1 only)
+#   docker compose --profile backup up -d        also start the encrypted backup service
+#
+# Hardening shared by every service: no new privileges, all capabilities dropped (db adds back
+# the few its entrypoint needs), read-only root filesystem with tmpfs/volumes only where a
+# service must write. Ports bind to BIND_HOST (default loopback): put a reverse proxy or tunnel
+# in front, never publish the app directly.
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+
 services:
   db:
-    image: postgres:16-alpine
-    restart: unless-stopped
+    <<: *hardening
+    image: postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+    # The official entrypoint starts as root to fix ownership, then drops to the postgres user.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-finpilot}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run scripts/init-env.sh)}
       POSTGRES_DB: ${POSTGRES_DB:-finpilot}
-    ports:
-      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    tmpfs:
+      - /tmp
+      - /run/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-finpilot}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+      start_period: 10s
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M
 
   api:
+    <<: *hardening
     build:
       context: ./backend
       dockerfile: Dockerfile
-    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finpilot}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-finpilot}
       ENVIRONMENT: ${ENVIRONMENT:-production}
-      APP_ORIGINS: ${APP_ORIGINS:-}
+      SQL_ECHO: ${SQL_ECHO:-false}
+      APP_ORIGINS: ${APP_ORIGINS:?APP_ORIGINS must be set in .env (the https origin the app is served from)}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      SESSION_IDLE_DAYS: ${SESSION_IDLE_DAYS:-7}
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-30}
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-CHF}
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Zurich}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANALYSIS_MODEL: ${ANALYSIS_MODEL:-claude-haiku-4-5-20251001}
-      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?TOKEN_ENCRYPTION_KEY must be set in .env (generate one with python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")}
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?TOKEN_ENCRYPTION_KEY must be set in .env (run scripts/init-env.sh)}
       ALLOWED_PRIVATE_HOSTS: ${ALLOWED_PRIVATE_HOSTS:-}
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
       BIND_HOST: ${BIND_HOST:-127.0.0.1}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANALYSIS_MODEL: ${ANALYSIS_MODEL:-claude-haiku-4-5-20251001}
       CLASSIFIER_MODEL_DIR: /data/models
     ports:
       - "${BIND_HOST:-127.0.0.1}:${API_PORT:-8001}:8000"
     volumes:
       - classifier_models:/data/models
+    tmpfs:
+      - /tmp
     depends_on:
       db:
         condition: service_healthy
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
 
   web:
+    <<: *hardening
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    restart: unless-stopped
     environment:
+      # Server-side only: the browser never talks to the API directly, it goes through /api/ here.
       API_URL: http://api:8000
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      HSTS_ENABLED: ${HSTS_ENABLED:-false}
     ports:
       - "${BIND_HOST:-127.0.0.1}:${WEB_PORT:-3010}:3000"
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=1000,gid=1000,mode=0700
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # Optional (docker compose --profile backup up -d): encrypted daily pg_dump, see backup/README.md.
+  backup:
+    <<: *hardening
+    profiles: ["backup"]
+    build:
+      context: ./backup
+      dockerfile: Dockerfile
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-finpilot}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      PGDATABASE: ${POSTGRES_DB:-finpilot}
+      # PUBLIC key only (age1...). The private key never belongs on this server.
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_HOUR: ${BACKUP_HOUR:-2}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-14}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-8}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-12}
+      BACKUP_RUN_ON_START: ${BACKUP_RUN_ON_START:-false}
+    volumes:
+      - backups:/backups
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+    stop_grace_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
 
 volumes:
   pgdata:
   classifier_models:
+  backups:

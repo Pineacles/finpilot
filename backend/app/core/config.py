@@ -9,6 +9,48 @@ ENVIRONMENTS = ("production", "development", "test")
 LOOPBACK_BIND_HOSTS = ("127.0.0.1", "::1", "localhost")
 
 
+class ConfigProblems(ValueError):
+    """Raised by the settings validator; `problems` holds one message per bad variable."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+# Database passwords nobody should run with: example values from tutorials and from this repo.
+PLACEHOLDER_DB_PASSWORDS = frozenset(
+    {
+        "changeme",
+        "change-me",
+        "change_me",
+        "password",
+        "passw0rd",
+        "postgres",
+        "finpilot",
+        "finpilot_dev",
+        "secret",
+        "example",
+        "admin",
+        "123456",
+        "12345678",
+    }
+)
+
+
+def db_password_problem(database_url: str) -> str | None:
+    """Why the password inside `database_url` is a known placeholder, or None."""
+    try:
+        password = urlsplit(database_url).password
+    except ValueError:
+        return None
+    if password is None:
+        return None
+    lowered = password.lower()
+    if lowered in PLACEHOLDER_DB_PASSWORDS or lowered.startswith(("changeme", "change-me", "your-")):
+        return "DATABASE_URL (POSTGRES_PASSWORD) is a placeholder: generate a random one"
+    return None
+
+
 def fernet_keys_problem(keys: str) -> str | None:
     """Why `keys` (comma-separated Fernet keys) is unusable, or None when every key parses."""
     parts = [k.strip() for k in keys.split(",") if k.strip()]
@@ -95,13 +137,16 @@ class Settings(BaseSettings):
         Every problem is collected so one start attempt names all of them.
         """
         if self.ENVIRONMENT not in ENVIRONMENTS:
-            raise ValueError(
-                f"ENVIRONMENT={self.ENVIRONMENT!r} is not valid: use one of {', '.join(ENVIRONMENTS)}"
+            raise ConfigProblems(
+                [f"ENVIRONMENT={self.ENVIRONMENT!r} is not valid: use one of {', '.join(ENVIRONMENTS)}"]
             )
         problems: list[str] = []
         production = self.ENVIRONMENT == "production"
         if not self.COOKIE_SECURE and self.ENVIRONMENT != "development":
             problems.append("COOKIE_SECURE=false is allowed only with ENVIRONMENT=development")
+        placeholder = db_password_problem(self.DATABASE_URL) if production else None
+        if placeholder:
+            problems.append(placeholder)
         if production and self.SQL_ECHO:
             problems.append("SQL_ECHO=true is not allowed with ENVIRONMENT=production")
         key = self.TOKEN_ENCRYPTION_KEY.strip()
@@ -122,7 +167,7 @@ class Settings(BaseSettings):
             elif any(_bad_origin(o) for o in origins):
                 problems.append("APP_ORIGINS must contain only https origins (scheme and host, no path)")
         if problems:
-            raise ValueError("; ".join(problems))
+            raise ConfigProblems(problems)
         return self
 
     def startup_warnings(self) -> list[str]:

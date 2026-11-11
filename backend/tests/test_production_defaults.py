@@ -29,6 +29,7 @@ GOOD = {
     "TOKEN_ENCRYPTION_KEY": KEY,
     "APP_ORIGINS": "https://finpilot.example.com",
     "COOKIE_SECURE": True,
+    "DATABASE_URL": "postgresql+asyncpg://finpilot:Zk3vQm9xTt2LwPa7@db:5432/finpilot",
 }
 
 
@@ -45,6 +46,7 @@ def test_default_environment_is_production(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", KEY)
     monkeypatch.setenv("APP_ORIGINS", "https://finpilot.example.com")
+    monkeypatch.setenv("DATABASE_URL", GOOD["DATABASE_URL"])
     s = Settings(_env_file=None)
     assert s.ENVIRONMENT == "production"
     assert s.COOKIE_SECURE is True
@@ -56,6 +58,14 @@ def test_default_environment_is_production(monkeypatch):
 
 def test_good_production_settings_start():
     assert build().ENVIRONMENT == "production"
+
+
+@pytest.mark.parametrize("password", ["changeme", "finpilot_dev", "Password", "change-me-please", "postgres"])
+def test_placeholder_database_password_refused_in_production(password):
+    url = f"postgresql+asyncpg://finpilot:{password}@db:5432/finpilot"
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        build(DATABASE_URL=url)
+    assert build(DATABASE_URL=url, ENVIRONMENT="development", COOKIE_SECURE=False)
 
 
 @pytest.mark.parametrize("env", ["", "prod", "staging", "Production", "dev"])
