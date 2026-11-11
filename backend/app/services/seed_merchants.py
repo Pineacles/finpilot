@@ -5,8 +5,8 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import Category
-from app.models.merchant import Merchant
+from app.models.categorization import Category, Merchant
+from app.services.merchant_patterns import set_patterns, split_patterns
 
 logger = logging.getLogger(__name__)
 
@@ -213,17 +213,17 @@ async def seed_merchants(db: AsyncSession, user_id: str):
             m = existing_merchants[name]
             if cat_id and m.default_category_id != cat_id:
                 m.default_category_id = cat_id
-                m.patterns = patterns
+                await set_patterns(db, user_id, m.id, split_patterns(patterns), created_by="system")
         else:
-            db.add(
-                Merchant(
-                    user_id=user_id,
-                    name=name,
-                    patterns=patterns,
-                    default_category_id=cat_id,
-                    is_system=True,
-                )
+            merchant = Merchant(
+                user_id=user_id,
+                name=name,
+                default_category_id=cat_id,
+                is_system=True,
             )
+            db.add(merchant)
+            await db.flush()
+            await set_patterns(db, user_id, merchant.id, split_patterns(patterns), created_by="system")
 
     await db.commit()
     logger.info(

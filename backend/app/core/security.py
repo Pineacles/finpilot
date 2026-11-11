@@ -28,11 +28,17 @@ def generate_api_key() -> str:
 API_KEY_HASH_PREFIX = "sha256:"
 
 
+def api_key_digest(key: str) -> str:
+    """sha256 hex of an agent API key: the value stored in `agent_keys.key_hash`.
+
+    Keys are 288-bit random values, so a plain SHA-256 (no salt, no work
+    factor) is enough and allows an indexed lookup."""
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 def hash_api_key(key: str) -> str:
-    """Storage form of an agent API key. Keys are 288-bit random values, so a
-    plain SHA-256 (no salt, no work factor) is enough and allows an indexed
-    lookup."""
-    return API_KEY_HASH_PREFIX + hashlib.sha256(key.encode()).hexdigest()
+    """Prefixed storage form of an agent API key (see `api_key_digest`)."""
+    return API_KEY_HASH_PREFIX + api_key_digest(key)
 
 
 def create_access_token(user_id: str) -> str:

@@ -19,7 +19,7 @@ import httpx
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.stock import SymbolClassification
+from app.models.portfolio import SymbolClassification
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +206,7 @@ async def ensure_classified(db: AsyncSession, user_id: str, symbol: str) -> Symb
 async def backfill_user_classifications(db: AsyncSession, user_id: str) -> dict[str, int]:
     """Classify every symbol the user owns or has ever traded that isn't already
     classified. Returns {'created': N, 'skipped': M}."""
-    from app.models.stock import StockPosition, StockTransaction
+    from app.models.portfolio import StockPosition, StockTransaction
 
     # Collect all symbols this user has touched
     pos_result = await db.execute(

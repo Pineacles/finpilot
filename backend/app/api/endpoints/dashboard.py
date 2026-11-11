@@ -5,8 +5,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.account import Account
-from app.models.finance import Budget, Category, Transaction
-from app.models.stock import StockPosition
+from app.models.categorization import Category
+from app.models.ledger import Transaction
+from app.models.planning import Budget
+from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.dashboard import (
     AccountBalance,
@@ -18,7 +20,7 @@ from app.schemas.dashboard import (
     SetBalanceResponse,
     SettlementPatternsRequest,
 )
-from app.services import account_service
+from app.services import account_service, portfolio_service
 from app.services.account_service import AccountNotFoundError
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -32,7 +34,11 @@ async def get_overview(
     # Portfolio
     result = await db.execute(select(StockPosition).where(StockPosition.user_id == user.id))
     positions = result.scalars().all()
-    portfolio_value = sum((p.last_price or p.avg_cost_price) * p.quantity for p in positions)
+    stored = await portfolio_service.load_quotes(db, {p.symbol for p in positions})
+    portfolio_value = sum(
+        ((stored[p.symbol].price if p.symbol in stored else None) or p.avg_cost_price) * p.quantity
+        for p in positions
+    )
     portfolio_cost = sum(p.avg_cost_price * p.quantity for p in positions)
     portfolio_pnl = portfolio_value - portfolio_cost
     portfolio_pnl_pct = (portfolio_pnl / portfolio_cost * 100) if portfolio_cost else 0
@@ -47,13 +53,19 @@ async def get_overview(
     for acct in raw_accounts:
         balance = await account_service.compute_account_balance(db, user.id, acct)
 
-        ab = AccountBalance.model_validate(acct)
-        ab.balance = balance
-        accounts.append(ab)
+        accounts.append(
+            AccountBalance(
+                id=acct.id,
+                name=acct.name,
+                type=account_service.api_account_type(acct.kind),
+                currency=acct.currency,
+                balance=balance,
+            )
+        )
 
-        if acct.type == "bank":
+        if acct.kind == "bank":
             bank_balance += balance
-        elif acct.type == "credit_card":
+        elif acct.kind == "card":
             cc_balance += balance  # Will be negative (debt)
 
     # Recent transactions
@@ -133,7 +145,7 @@ async def set_account_balance(
         "status": "ok",
         "previous_balance": previous,
         "new_balance": body.balance,
-        "balance_date": account.balance_date.isoformat(),
+        "balance_date": account.opening_balance_date.isoformat(),
     }
 
 

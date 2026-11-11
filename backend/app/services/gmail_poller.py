@@ -19,7 +19,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
-from app.models.finance import Transaction
+from app.models.ledger import Transaction
 from app.services.settings import get_setting
 
 logger = logging.getLogger(__name__)
@@ -149,10 +149,10 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
         return {"new_transactions": 0, "balance": None, "errors": ["Invalid sender filter"]}
 
     # Find or create bank account
-    result = await db.execute(select(Account).where(and_(Account.user_id == user_id, Account.type == "bank")))
+    result = await db.execute(select(Account).where(and_(Account.user_id == user_id, Account.kind == "bank")))
     account = result.scalar_one_or_none()
     if not account:
-        account = Account(user_id=user_id, name="Valiant Bank", type="bank", currency="CHF")
+        account = Account(user_id=user_id, name="Valiant Bank", kind="bank", currency="CHF")
         db.add(account)
         await db.flush()
 
@@ -250,7 +250,7 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
                         Transaction.account_id == account.id,
                         Transaction.date == txn_date,
                         Transaction.amount == amount,
-                        Transaction.merchant == "Pending",
+                        Transaction.status == "pending",
                     )
                 )
             )
@@ -264,6 +264,8 @@ async def poll_gmail(db: AsyncSession, user_id: str) -> dict:
                 user_id=user_id,
                 account_id=account.id,
                 date=txn_date,
+                status="pending",
+                source="valiant_mail",
                 merchant="Pending",
                 amount=amount,
                 currency="CHF",

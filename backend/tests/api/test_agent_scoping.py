@@ -21,13 +21,14 @@ from app.api.endpoints.agent_finance_router import (
     agent_update_transaction,
 )
 from app.models.account import Account
-from app.models.finance import Budget, Category, Transaction
-from app.models.merchant import Merchant
+from app.models.categorization import Category, Merchant
+from app.models.ledger import Transaction
+from app.models.planning import Budget
 from app.schemas.finance import TransactionUpdate
 from app.schemas.merchants import MerchantUpdate
 from tests.fixtures.users import ensure_user
 
-OTHER_USER = "user-somebody-else"
+OTHER_USER = "00000000-0000-4000-8000-000000000003"
 
 
 class FakeUser:
@@ -37,7 +38,7 @@ class FakeUser:
 
 async def _make_account(db, owner_id: str) -> Account:
     await ensure_user(db, owner_id)
-    acct = Account(user_id=owner_id, name="Bank", type="bank", currency="CHF")
+    acct = Account(user_id=owner_id, name="Bank", kind="bank", currency="CHF")
     db.add(acct)
     await db.flush()
     return acct
@@ -99,7 +100,6 @@ async def test_update_and_delete_foreign_merchant_return_404(db, user_id):
     merchant = Merchant(
         user_id=OTHER_USER,
         name="Foreign Merchant",
-        patterns="foreign",
         default_category_id=cat.id,
         is_system=False,
     )

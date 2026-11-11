@@ -15,7 +15,8 @@ import pytest
 from sqlalchemy import and_, select
 
 from app.models.account import Account
-from app.models.finance import Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
 from app.services import account_service, stats_service
 from app.services.csv_import import import_transactions
 from app.services.seed_merchants import seed_merchants
@@ -64,8 +65,8 @@ def _camt053(amount: str, booking_date: str, ref: str, creditor: str = "Cembra M
 
 
 async def _setup(db, user_id):
-    bank = Account(user_id=user_id, name="Valiant Bank", type="bank", currency="CHF")
-    card = Account(user_id=user_id, name="Cumulus Card", type="credit_card", currency="CHF")
+    bank = Account(user_id=user_id, name="Valiant Bank", kind="bank", currency="CHF")
+    card = Account(user_id=user_id, name="Cumulus Card", kind="card", currency="CHF")
     db.add_all([bank, card])
     await db.flush()
     await seed_merchants(db, user_id)
@@ -131,8 +132,8 @@ async def test_settlement_detected_from_camt053_import(db, user_id):
     await db.refresh(card)
     balance = await account_service.compute_account_balance(db, user_id, card)
     assert balance == 0
-    assert card.balance == 0
-    assert card.balance_date.date() == date(2026, 1, 31)
+    assert card.opening_balance == 0
+    assert card.opening_balance_date == date(2026, 1, 31)
 
 
 async def test_two_consecutive_settlement_cycles_with_purchases_between(db, user_id):
@@ -162,7 +163,7 @@ async def test_two_consecutive_settlement_cycles_with_purchases_between(db, user
     await db.refresh(card)
     balance_after_2 = await account_service.compute_account_balance(db, user_id, card)
     assert balance_after_2 == 0
-    assert card.balance_date.date() == date(2026, 2, 28)
+    assert card.opening_balance_date == date(2026, 2, 28)
 
     # No double counting across the previous anchor: exactly 2 offsetting txns total
     offsets = (

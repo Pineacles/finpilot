@@ -14,7 +14,15 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
-from app.models.finance import Transaction
+from app.models.ledger import Transaction
+
+# The HTTP API keeps its historical account type labels while the schema uses
+# `accounts.kind` (bank|card|broker|cash).
+_API_TYPE_LABELS = {"card": "credit_card", "broker": "brokerage"}
+
+
+def api_account_type(kind: str) -> str:
+    return _API_TYPE_LABELS.get(kind, kind)
 
 
 class AccountNotFoundError(Exception):
@@ -26,17 +34,13 @@ class AccountNotFoundError(Exception):
 async def compute_account_balance(db: AsyncSession, user_id: str, account: Account) -> float:
     """Anchor-aware balance for one account.
 
-    - If an anchor balance + balance_date is set: anchor + sum(amount) of
-      transactions dated strictly after balance_date.
+    - If an anchor balance + date is set: anchor + sum(amount) of
+      transactions dated strictly after the anchor date.
     - If only an anchor balance is set (no date): just the anchor.
     - If no anchor at all: naive sum of every transaction on the account.
     """
-    if account.balance is not None and account.balance_date is not None:
-        anchor_date = (
-            account.balance_date.date()
-            if isinstance(account.balance_date, datetime)
-            else account.balance_date
-        )
+    if account.opening_balance is not None and account.opening_balance_date is not None:
+        anchor_date = account.opening_balance_date
         delta_result = await db.execute(
             select(func.coalesce(func.sum(Transaction.amount), 0)).where(
                 and_(
@@ -46,9 +50,9 @@ async def compute_account_balance(db: AsyncSession, user_id: str, account: Accou
                 )
             )
         )
-        return account.balance + float(delta_result.scalar())
-    elif account.balance is not None:
-        return account.balance
+        return account.opening_balance + float(delta_result.scalar())
+    elif account.opening_balance is not None:
+        return account.opening_balance
     else:
         bal_result = await db.execute(
             select(func.coalesce(func.sum(Transaction.amount), 0)).where(
@@ -64,9 +68,7 @@ async def get_accounts(db: AsyncSession, user_id: str) -> list[Account]:
 
 
 async def get_credit_card_accounts(db: AsyncSession, user_id: str) -> list[Account]:
-    result = await db.execute(
-        select(Account).where(and_(Account.user_id == user_id, Account.type == "credit_card"))
-    )
+    result = await db.execute(select(Account).where(and_(Account.user_id == user_id, Account.kind == "card")))
     return list(result.scalars().all())
 
 
@@ -87,11 +89,16 @@ async def update_settlement_patterns(
     credit_card account. Patterns are lower-cased and stripped for
     case-insensitive matching in services/settlement.py."""
     account = await get_account(db, user_id, account_id)
-    if account.type != "credit_card":
+    if account.kind != "card":
         raise ValueError("settlement_patterns can only be set on credit_card accounts")
 
     cleaned = [p.strip().lower() for p in (patterns or []) if p and p.strip()]
-    account.settlement_patterns = cleaned or None
+    match = dict(account.settlement_match or {})
+    if cleaned:
+        match["patterns"] = cleaned
+    else:
+        match.pop("patterns", None)
+    account.settlement_match = match or None
     await db.commit()
     await db.refresh(account)
     return account
@@ -106,9 +113,9 @@ async def set_account_balance(
     Raises AccountNotFoundError if the account doesn't exist / isn't owned
     by user_id."""
     account = await get_account(db, user_id, account_id)
-    previous = account.balance
-    account.balance = balance
-    account.balance_date = datetime.now(UTC)
+    previous = account.opening_balance
+    account.opening_balance = balance
+    account.opening_balance_date = datetime.now(UTC).date()
     await db.commit()
     await db.refresh(account)
     return previous, account
@@ -126,10 +133,10 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
             {
                 "id": acct.id,
                 "name": acct.name,
-                "type": acct.type,
+                "type": api_account_type(acct.kind),
                 "currency": acct.currency,
                 "balance": balance,
-                "balance_date": acct.balance_date.isoformat() if acct.balance_date else None,
+                "balance_date": acct.opening_balance_date.isoformat() if acct.opening_balance_date else None,
                 "settlement_patterns": acct.settlement_patterns,
             }
         )

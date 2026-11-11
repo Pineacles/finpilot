@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from app.models.account import Account
-from app.models.finance import RecurringExpense, Transaction
+from app.models.ledger import Transaction
+from app.models.planning import RecurringExpense
 from app.services.recurring_detection import detect_from_transactions, detect_recurring_expenses
 from tests.fixtures.users import ensure_user
 
@@ -23,7 +24,7 @@ def _txn(user_id, account_id, d, amount, merchant="Netflix", currency="CHF"):
 
 async def _make_account(db, user_id: str, name: str = "Bank") -> Account:
     await ensure_user(db, user_id)
-    acct = Account(user_id=user_id, name=name, type="bank", currency="CHF")
+    acct = Account(user_id=user_id, name=name, kind="bank", currency="CHF")
     db.add(acct)
     await db.flush()
     return acct
@@ -143,7 +144,7 @@ def test_merchant_normalization_groups_case_insensitively():
 
 async def test_detect_recurring_expenses_excludes_tracked_and_scopes_by_user(db, user_id):
     acct = await _make_account(db, user_id)
-    other_acct = await _make_account(db, "other-user", name="Other Bank")
+    other_acct = await _make_account(db, "00000000-0000-4000-8000-000000000002", name="Other Bank")
     await db.flush()
 
     for i in range(4):
@@ -151,7 +152,15 @@ async def test_detect_recurring_expenses_excludes_tracked_and_scopes_by_user(db,
         db.add(_txn(user_id, acct.id, date(2026, i + 1, 5), -8.0, merchant="Coffee Club"))
     # Another user's matching pattern must not leak into this user's suggestions
     for i in range(4):
-        db.add(_txn("other-user", other_acct.id, date(2026, i + 1, 1), -99.0, merchant="Other Sub"))
+        db.add(
+            _txn(
+                "00000000-0000-4000-8000-000000000002",
+                other_acct.id,
+                date(2026, i + 1, 1),
+                -99.0,
+                merchant="Other Sub",
+            )
+        )
     # Already tracked -> should be excluded from suggestions
     db.add(
         RecurringExpense(

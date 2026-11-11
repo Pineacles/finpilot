@@ -21,7 +21,8 @@ from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.finance import RecurringExpense, Transaction
+from app.models.ledger import Transaction
+from app.models.planning import RecurringExpense
 
 # (frequency name, nominal gap in days, tolerance in days)
 _FREQUENCIES: list[tuple[str, int, int]] = [

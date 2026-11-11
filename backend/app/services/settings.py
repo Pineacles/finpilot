@@ -187,7 +187,7 @@ async def set_setting(db: AsyncSession, user_id: str, key: str, value: str) -> N
     if existing:
         existing.value = value
     else:
-        db.add(UserSetting(user_id=user_id, key=key, value=value))
+        db.add(UserSetting(user_id=user_id, key=key, value=value, is_secret=key in ENCRYPTED_KEYS))
     await db.commit()
 
 
@@ -222,7 +222,7 @@ async def set_many_atomic(db: AsyncSession, user_id: str, settings: dict[str, st
         if key in by_key:
             by_key[key].value = value
         else:
-            db.add(UserSetting(user_id=user_id, key=key, value=value))
+            db.add(UserSetting(user_id=user_id, key=key, value=value, is_secret=key in ENCRYPTED_KEYS))
     await db.commit()
 
 

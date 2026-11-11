@@ -35,22 +35,26 @@ dashboard routes and the agent routes call, so the two cannot drift. A backgroun
 
 ## Data model
 
-Every table is scoped to a user.
+Every table except `quotes` is scoped to a user, and deleting the `users` row removes everything
+the user owns. Ids are native Postgres `uuid`; money columns are `NUMERIC`. The full column,
+constraint and index list is in `docs/revival-plan.md`, section A.
 
 | Table | Purpose |
 |---|---|
-| `users` | Login, API key, base currency, public-portfolio token |
-| `accounts` | Bank, credit card and brokerage accounts; credit cards carry settlement patterns |
-| `transactions` | Imported or manual entries with category, merchant, bank reference |
-| `categories` | Per-user category tree |
-| `merchants`, `categorization_log` | Merchant rules and a record of how each transaction was categorized |
+| `users`, `sessions`, `recovery_codes` | Login, TOTP state, server-side sessions, base currency, public-portfolio token |
+| `agent_keys`, `audit_log` | Scoped API keys (only a sha256 hash is stored) and the record of agent, ingest and CLI writes |
+| `accounts`, `balance_observations` | Bank, card, broker and cash accounts; balances reported by sources, used as checks |
+| `transactions` | The ledger: pending, booked or void rows with category, merchant and source reference |
+| `import_batches`, `notifications`, `card_statements`, `mail_cursors` | Statement uploads, live notification inbox, card bills, mailbox position |
+| `categories`, `merchants`, `categorization_rules` | Category tree, merchants and the rules that match them |
 | `budgets`, `savings_goals`, `milestones`, `recurring_expenses` | Planning data |
 | `stock_positions`, `stock_transactions`, `portfolio_snapshots` | Holdings, trades, value history |
+| `quotes` | Latest market price per symbol (market data, not user-owned) |
 | `symbol_classifications` | Asset type per symbol (auto, user or agent override) |
 | `watchlist_items` | Tracked tickers |
 | `import_profiles` | Saved column mappings for generic CSV import |
 | `user_settings` | Per-user key/value settings; sensitive values are encrypted at rest |
-| `sync_logs` | Status of Gmail syncs |
+| `job_runs` | One row per background job run (for example the Gmail poll) |
 
 Schema changes go through Alembic (`backend/alembic/versions`, notes in
 `backend/MIGRATIONS.md`).
@@ -58,8 +62,8 @@ Schema changes go through Alembic (`backend/alembic/versions`, notes in
 ## Categorization pipeline
 
 Keyword rules, merchant table, past transactions, per-user classifier, and only then the LLM.
-Each step records its source in `categorization_log`, and manual corrections feed the merchant
-table and classifier.
+Each result records its source in `transactions.category_source`, and manual corrections feed the
+merchant rules and classifier.
 
 ## Frontend
 

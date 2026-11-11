@@ -32,11 +32,13 @@ from datetime import UTC, date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import Base, async_session, engine
-from app.core.security import generate_api_key, hash_password
+from app.core.database import async_session
+from app.core.security import api_key_digest, generate_api_key, hash_password
 from app.models.account import Account
-from app.models.finance import Budget, Category, RecurringExpense, SavingsGoal
-from app.models.stock import StockPosition, StockTransaction, SymbolClassification
+from app.models.agent_key import AgentKey
+from app.models.categorization import Category
+from app.models.planning import Budget, RecurringExpense, SavingsGoal
+from app.models.portfolio import Quote, StockPosition, StockTransaction, SymbolClassification
 from app.models.user import User
 from app.models.watchlist import WatchlistItem
 from app.services.csv_import import import_transactions
@@ -55,9 +57,7 @@ DEMO_RNG_SEED = 20260107
 async def seed(demo: bool = False):
     if not SEED_PASSWORD:
         raise SystemExit("SEED_PASSWORD must be set (there is no default password).")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
+    # The schema comes from `alembic upgrade head`; run it before seeding.
     async with async_session() as db:
         result = await db.execute(select(User).where(User.email == SEED_EMAIL))
         if result.scalar_one_or_none():
@@ -68,17 +68,25 @@ async def seed(demo: bool = False):
         user = User(
             email=SEED_EMAIL,
             password_hash=hash_password(SEED_PASSWORD),
-            api_key=hash_api_key(api_key),
             display_name="Admin",
             base_currency="CHF",
         )
         db.add(user)
         await db.flush()
+        db.add(
+            AgentKey(
+                user_id=user.id,
+                name="assistant",
+                prefix=api_key[:8],
+                key_hash=api_key_digest(api_key),
+                scope="write",
+            )
+        )
 
         # Create default accounts
         accounts = [
-            Account(user_id=user.id, name="Broker", type="brokerage", currency="CHF"),
-            Account(user_id=user.id, name="Viseca One", type="credit_card", currency="CHF"),
+            Account(user_id=user.id, name="Broker", kind="broker", currency="CHF"),
+            Account(user_id=user.id, name="Viseca One", kind="card", currency="CHF"),
         ]
         db.add_all(accounts)
         await db.commit()
@@ -104,13 +112,13 @@ async def _category_ids(db: AsyncSession, user_id: str) -> dict[str, str]:
 
 
 async def _get_or_create_account(
-    db: AsyncSession, user_id: str, name: str, type_: str, currency: str = "CHF"
+    db: AsyncSession, user_id: str, name: str, kind: str, currency: str = "CHF"
 ) -> Account:
     result = await db.execute(select(Account).where(Account.user_id == user_id, Account.name == name))
     account = result.scalar_one_or_none()
     if account:
         return account
-    account = Account(user_id=user_id, name=name, type=type_, currency=currency)
+    account = Account(user_id=user_id, name=name, kind=kind, currency=currency)
     db.add(account)
     await db.flush()
     return account
@@ -139,9 +147,9 @@ async def seed_demo_data(db: AsyncSession, user: User) -> None:
     cat_ids = await _category_ids(db, user_id)
 
     bank = await _get_or_create_account(db, user_id, "Valiant Bank", "bank")
-    card = await _get_or_create_account(db, user_id, "Cumulus Card", "credit_card")
-    result = await db.execute(select(Account).where(Account.user_id == user_id, Account.type == "brokerage"))
-    brokerage = result.scalars().first() or await _get_or_create_account(db, user_id, "Broker", "brokerage")
+    card = await _get_or_create_account(db, user_id, "Cumulus Card", "card")
+    result = await db.execute(select(Account).where(Account.user_id == user_id, Account.kind == "broker"))
+    brokerage = result.scalars().first() or await _get_or_create_account(db, user_id, "Broker", "broker")
 
     # The base seed() flow also creates a "Viseca One" credit_card account.
     # services/settlement.py matches the bank-side payment against the FIRST
@@ -157,7 +165,7 @@ async def seed_demo_data(db: AsyncSession, user: User) -> None:
             await db.execute(
                 select(Account).where(
                     Account.user_id == user_id,
-                    Account.type == "credit_card",
+                    Account.kind == "card",
                     Account.name != "Cumulus Card",
                 )
             )
@@ -166,7 +174,7 @@ async def seed_demo_data(db: AsyncSession, user: User) -> None:
         .all()
     )
     for other in other_cards:
-        other.settlement_patterns = ["viseca-one-manual-repayment-not-used-in-demo"]
+        other.settlement_match = {"patterns": ["viseca-one-manual-repayment-not-used-in-demo"]}
 
     await db.commit()
 
@@ -408,10 +416,20 @@ async def seed_demo_data(db: AsyncSession, user: User) -> None:
                 quantity=total_qty,
                 avg_cost_price=round(avg_cost, 2),
                 currency=spec["currency"],
-                last_price=spec["last_price"],
-                last_price_at=datetime.now(UTC),
             )
         )
+        now = datetime.now(UTC)
+        existing_quote = await db.get(Quote, spec["symbol"])
+        if existing_quote is None:
+            db.add(
+                Quote(
+                    symbol=spec["symbol"],
+                    price=spec["last_price"],
+                    currency=spec["currency"],
+                    as_of=now,
+                    fetched_at=now,
+                )
+            )
         db.add(
             SymbolClassification(
                 user_id=user_id,

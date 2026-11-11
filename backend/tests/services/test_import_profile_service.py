@@ -31,8 +31,10 @@ async def test_create_and_list_profiles(db, user_id):
 
 async def test_profiles_scoped_per_user(db, user_id):
     await import_profile_service.create_profile(db, user_id, "Mine", None, SAMPLE_MAPPING)
-    await ensure_user(db, "other-user")
-    await import_profile_service.create_profile(db, "other-user", "Theirs", None, SAMPLE_MAPPING)
+    await ensure_user(db, "00000000-0000-4000-8000-000000000002")
+    await import_profile_service.create_profile(
+        db, "00000000-0000-4000-8000-000000000002", "Theirs", None, SAMPLE_MAPPING
+    )
 
     mine = await import_profile_service.list_profiles(db, user_id)
     assert [p.name for p in mine] == ["Mine"]
@@ -50,9 +52,11 @@ async def test_delete_profile_not_found_raises(db, user_id):
 
 
 async def test_delete_profile_scoped_to_owner(db, user_id):
-    await ensure_user(db, "other-user")
-    created = await import_profile_service.create_profile(db, "other-user", "Theirs", None, SAMPLE_MAPPING)
+    await ensure_user(db, "00000000-0000-4000-8000-000000000002")
+    created = await import_profile_service.create_profile(
+        db, "00000000-0000-4000-8000-000000000002", "Theirs", None, SAMPLE_MAPPING
+    )
     with pytest.raises(ImportProfileNotFoundError):
         await import_profile_service.delete_profile(db, user_id, created.id)
     # Still there
-    assert len(await import_profile_service.list_profiles(db, "other-user")) == 1
+    assert len(await import_profile_service.list_profiles(db, "00000000-0000-4000-8000-000000000002")) == 1

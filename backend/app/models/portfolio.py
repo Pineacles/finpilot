@@ -1,0 +1,151 @@
+import datetime as dt
+
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, text
+from sqlalchemy.dialects.postgresql import CHAR
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+from app.models.enums import SnapshotWriter, TradeType, in_list
+from app.models.types import (
+    CURRENCY,
+    MONEY,
+    NOW,
+    PERCENT,
+    PRICE,
+    QTY,
+    UUID,
+    new_id,
+    now_utc,
+    owned_fk,
+)
+
+
+class StockPosition(Base):
+    """A holding in a broker account.
+
+    Cash stays a position with `symbol = 'CASH'` and `asset_type = 'cash'` per
+    account and currency. Prices live in `quotes`; P&L is computed.
+    """
+
+    __tablename__ = "stock_positions"
+    __table_args__ = (
+        owned_fk("account_id", "accounts", ondelete="CASCADE"),
+        Index("uq_positions_account_symbol_ccy", "account_id", "symbol", "currency", unique=True),
+        Index("ix_positions_user_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    account_id: Mapped[str] = mapped_column(UUID, nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    isin: Mapped[str | None] = mapped_column(CHAR(12), nullable=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    asset_type: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    quantity: Mapped[float] = mapped_column(QTY, nullable=False)
+    avg_cost_price: Mapped[float] = mapped_column(PRICE, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual", server_default="manual")
+    external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc, server_default=NOW
+    )
+
+
+class StockTransaction(Base):
+    __tablename__ = "stock_transactions"
+    __table_args__ = (
+        owned_fk("account_id", "accounts", ondelete="CASCADE"),
+        CheckConstraint(in_list("type", TradeType), name="type"),
+        Index("ix_trades_account_executed", "account_id", "executed_at"),
+        Index(
+            "uq_trades_external_ref",
+            "user_id",
+            "account_id",
+            "source",
+            "external_ref",
+            unique=True,
+            postgresql_where=text("external_ref IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    account_id: Mapped[str] = mapped_column(UUID, nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    type: Mapped[str] = mapped_column(String(10), nullable=False)  # buy|sell|dividend|fee|deposit|withdrawal
+    quantity: Mapped[float] = mapped_column(QTY, nullable=False)
+    price: Mapped[float] = mapped_column(PRICE, nullable=False)
+    fees: Mapped[float] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False)
+    executed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual", server_default="manual")
+    external_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class PortfolioSnapshot(Base):
+    __tablename__ = "portfolio_snapshots"
+    __table_args__ = (
+        owned_fk("account_id", "accounts", ondelete="CASCADE"),
+        CheckConstraint(in_list("written_by", SnapshotWriter), name="written_by"),
+        Index(
+            "uq_snapshots",
+            "user_id",
+            "account_id",
+            "snapshot_date",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)  # null = all accounts
+    snapshot_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    total_value: Mapped[float] = mapped_column(MONEY, nullable=False)
+    total_cost: Mapped[float] = mapped_column(MONEY, nullable=False)
+    total_pnl: Mapped[float] = mapped_column(MONEY, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
+    written_by: Mapped[str] = mapped_column(String(8), nullable=False, default="job")
+
+
+class SymbolClassification(Base):
+    """Per-user asset-type classification for a symbol.
+
+    Used to cleanly separate individual-stock performance from index/ETF holdings
+    when benchmarking against S&P 500. If no row exists for a (user, symbol),
+    it defaults to 'equity' (classifier tries to upsert on first sighting).
+    """
+
+    __tablename__ = "symbol_classifications"
+    __table_args__ = (Index("uq_symbol_class_user_symbol", "user_id", "symbol", unique=True),)
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    asset_type: Mapped[str] = mapped_column(
+        String(20), nullable=False
+    )  # equity|etf|index|crypto|bond|commodity|cash
+    source: Mapped[str] = mapped_column(String(10), nullable=False)  # auto|user|agent
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc, server_default=NOW
+    )
+
+
+class Quote(Base):
+    """Latest market price per symbol. Market data, not user-owned."""
+
+    __tablename__ = "quotes"
+
+    symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    price: Mapped[float] = mapped_column(PRICE, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False)
+    change: Mapped[float | None] = mapped_column(PRICE, nullable=True)
+    change_pct: Mapped[float | None] = mapped_column(PERCENT, nullable=True)
+    as_of: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    fetched_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)

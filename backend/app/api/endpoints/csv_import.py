@@ -75,7 +75,7 @@ async def upload_file(
 
     # Find or create the right account
     if not account_id:
-        acct_type = "credit_card" if is_credit_card else "bank"
+        acct_kind = "card" if is_credit_card else "bank"
         if fmt == "viseca":
             acct_name = "Viseca Credit Card"
         elif fmt == "postfinance_cc_pdf":
@@ -85,11 +85,11 @@ async def upload_file(
         else:
             acct_name = "Valiant Bank"
         result = await db.execute(
-            select(Account).where(Account.user_id == user.id, Account.type == acct_type)
+            select(Account).where(Account.user_id == user.id, Account.kind == acct_kind)
         )
         account = result.scalar_one_or_none()
         if not account:
-            account = Account(user_id=user.id, name=acct_name, type=acct_type, currency="CHF")
+            account = Account(user_id=user.id, name=acct_name, kind=acct_kind, currency="CHF")
             db.add(account)
             await db.flush()
         account_id = account.id

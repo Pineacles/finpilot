@@ -30,13 +30,13 @@ nothing new, so this function isn't even called with anything to settle.
 """
 
 import logging
-from datetime import UTC, datetime
 
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
-from app.models.finance import Category, Transaction
+from app.models.categorization import Category
+from app.models.ledger import Transaction
 from app.services.account_service import compute_account_balance
 
 logger = logging.getLogger(__name__)
@@ -90,11 +90,11 @@ async def detect_and_settle(
     already 0" case: that's logged and reported with skipped=True.
     """
     results: list[dict] = []
-    if not new_transactions or source_account.type != "bank":
+    if not new_transactions or source_account.kind != "bank":
         return results
 
     card_result = await db.execute(
-        select(Account).where(and_(Account.user_id == user_id, Account.type == "credit_card"))
+        select(Account).where(and_(Account.user_id == user_id, Account.kind == "card"))
     )
     cards = list(card_result.scalars().all())
     if not cards:
@@ -148,8 +148,8 @@ async def detect_and_settle(
         db.add(offset_txn)
         await db.flush()
 
-        matched_card.balance = 0.0
-        matched_card.balance_date = datetime.combine(txn.date, datetime.min.time(), tzinfo=UTC)
+        matched_card.opening_balance = 0.0
+        matched_card.opening_balance_date = txn.date
 
         results.append(
             {

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 class MerchantResponse(BaseModel):
     id: str
     name: str
-    patterns: str
+    patterns: str = ""  # pipe-separated; filled from the merchant's categorization rules
     default_category_id: str | None
     category_name: str | None = None
     is_system: bool

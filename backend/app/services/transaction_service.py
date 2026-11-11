@@ -13,9 +13,10 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.models.finance import Category, Transaction
-from app.models.merchant import Merchant
+from app.models.categorization import Category, Merchant
+from app.models.ledger import Transaction
 from app.schemas.finance import TransactionCreate, TransactionResponse, TransactionUpdate
+from app.services.merchant_patterns import set_patterns
 
 
 class TransactionNotFoundError(Exception):
@@ -237,20 +238,19 @@ async def upsert_merchant_rule(
     existing = result.scalar_one_or_none()
 
     if existing:
-        old_patterns = set(p.strip().lower() for p in existing.patterns.split("|") if p.strip())
-        merged = old_patterns | patterns_set
-        existing.patterns = "|".join(sorted(merged))
         existing.default_category_id = category_id
+        merchant_id = existing.id
     else:
-        db.add(
-            Merchant(
-                user_id=user_id,
-                name=merchant_name,
-                patterns="|".join(sorted(patterns_set)),
-                default_category_id=category_id,
-                is_system=False,
-            )
+        merchant = Merchant(
+            user_id=user_id,
+            name=merchant_name,
+            default_category_id=category_id,
+            is_system=False,
         )
+        db.add(merchant)
+        await db.flush()
+        merchant_id = merchant.id
+    await set_patterns(db, user_id, merchant_id, sorted(patterns_set), replace=False)
 
 
 async def list_categories(db: AsyncSession, user_id: str) -> list[Category]:

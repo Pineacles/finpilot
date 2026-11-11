@@ -16,14 +16,14 @@ import pytest
 from sqlalchemy import and_, select
 
 from app.models.account import Account
-from app.models.finance import Transaction
+from app.models.ledger import Transaction
 from app.services import csv_import
 from app.services.csv_import import import_transactions
 from app.services.seed_merchants import seed_merchants
 
 
 async def _bank(db, user_id, name="Valiant Bank") -> Account:
-    bank = Account(user_id=user_id, name=name, type="bank", currency="CHF")
+    bank = Account(user_id=user_id, name=name, kind="bank", currency="CHF")
     db.add(bank)
     await db.flush()
     await seed_merchants(db, user_id)
@@ -171,6 +171,7 @@ async def test_import_upgrades_matching_pending_transaction_in_place(db, user_id
         user_id=user_id,
         account_id=bank.id,
         date=date(2026, 3, 15),
+        status="pending",
         merchant="Pending",
         amount=-25.90,
         currency="CHF",
@@ -285,7 +286,7 @@ async def test_referenced_row_attaches_ref_to_existing_referenceless_duplicate(d
     assert result["imported"] == 0
     assert result["skipped"] == 1
     await db.refresh(old)
-    assert old.viseca_transaction_id == "ZV1/100/1"
+    assert old.external_ref == "ZV1/100/1"
 
 
 async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, user_id):
@@ -314,6 +315,7 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
         user_id=user_id,
         account_id=bank.id,
         date=date(2026, 3, 12),
+        status="pending",
         merchant="Pending",
         amount=-30.00,
         currency="CHF",
@@ -326,7 +328,7 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
         merchant="Unknown",
         amount=-9.90,
         currency="CHF",
-        viseca_transaction_id="ZV9/999/1",  # not in the statement
+        external_ref="ZV9/999/1",  # not in the statement
     )
     corroborated_unknown = Transaction(
         user_id=user_id,
@@ -335,12 +337,13 @@ async def test_statement_prunes_stale_placeholders_even_when_all_rows_skip(db, u
         merchant="Unknown",
         amount=-5.00,
         currency="CHF",
-        viseca_transaction_id="ZV1/300/1",  # confirmed by the statement below
+        external_ref="ZV1/300/1",  # confirmed by the statement below
     )
     out_of_period_pending = Transaction(
         user_id=user_id,
         account_id=bank.id,
         date=date(2026, 4, 2),
+        status="pending",
         merchant="Pending",
         amount=-12.00,
         currency="CHF",
