@@ -59,6 +59,9 @@ SETTING_KEYS = {
     # frontend (this table is a plain string k/v store; no schema needed).
     "dashboard_layout": None,  # JSON: [{id, visible, order}] widget config
     "dismissed_recurring_suggestions": None,  # JSON: string[] of normalized merchant keys
+    # Broker import: JSON {instrument key: {"ticker": ..., "manual": bool}}; the user's overrides for
+    # instruments the exchange-suffix rule cannot map (services/portfolio/symbol_map.py).
+    "portfolio_symbol_map": None,
 }
 
 # new key -> deprecated key it replaces

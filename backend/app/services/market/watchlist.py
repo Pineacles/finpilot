@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
 from app.models.watchlist import WatchlistItem
-from app.services.market.prices import get_quote
+from app.services.market.prices import get_quote, get_quotes_batch
 
 
 class WatchlistDuplicateError(Exception):
@@ -52,11 +52,8 @@ async def list_watchlist(db: AsyncSession, user_id: str) -> list[dict[str, Any]]
         select(WatchlistItem).where(WatchlistItem.user_id == user_id).order_by(WatchlistItem.added_at)
     )
     items = list(result.scalars().all())
-    out = []
-    for item in items:
-        quote = await get_quote(item.symbol)
-        out.append(_shape_item(item, quote))
-    return out
+    quotes = await get_quotes_batch([item.symbol for item in items], db=db) if items else {}
+    return [_shape_item(item, quotes.get(item.symbol)) for item in items]
 
 
 async def add_watchlist_item(db: AsyncSession, user_id: str, symbol: str) -> dict[str, Any]:

@@ -22,6 +22,31 @@ _ZERO_DECIMAL = frozenset({"JPY", "KRW", "VND", "CLP", "ISK", "UGX", "XAF", "XOF
 _THREE_DECIMAL = frozenset({"BHD", "JOD", "KWD", "OMR", "TND"})
 
 
+# ISO 4217 active codes (no funds codes, no XXX/XTS test codes), as one text block.
+_ISO_4217_TEXT = """
+AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD
+CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF
+GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP
+LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB
+PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL
+THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL
+"""
+ISO_4217 = frozenset(_ISO_4217_TEXT.split())
+# Exchange subunit codes ("GBp" is pence): upper-casing one would turn pence into pounds.
+_SUBUNIT_CODES = frozenset({"GBp", "GBX", "ZAC", "ILA", "KWF"})
+
+
+def normalize_iso_currency(code: str) -> str:
+    """Upper-cased ISO 4217 code; ValueError for anything else (subunit codes included)."""
+    cleaned = code.strip() if isinstance(code, str) else ""
+    if cleaned in _SUBUNIT_CODES:
+        raise ValueError(f"{cleaned} is a subunit code, use the major currency")
+    upper = cleaned.upper()
+    if upper not in ISO_4217:
+        raise ValueError(f"Not a valid ISO 4217 currency code: {cleaned[:12]!r}")
+    return upper
+
+
 def default_currency() -> str:
     """The configured default currency code (`DEFAULT_CURRENCY`)."""
     return settings.DEFAULT_CURRENCY

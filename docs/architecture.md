@@ -26,7 +26,7 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
   goals, milestones, recurring, cashflow), `portfolio`, `watchlist`, `merchants`, `categorize`,
   `csv_import` (the old import routes, same response keys), `imports` (`/api/imports`),
   `connectors`, `review`, `stats`, `sync`, `user_settings`, `portfolio_sharing`
-  (public share), `docs` and the three `agent*` routers.
+  (public share), `portfolio_import` (broker export import, dashboard and agent surfaces), `docs` and the three `agent*` routers.
 - `services/`: `imports` (upload entry point and batch history), categorization (`categorization`
   rule chain, `rules`, `ai_categorize`, `classifier`, `merchant_service`, `defaults`), `review`,
   `accounts` (balances), `stats`, `recurring_detection`, `portfolio`, `market`, `budget_service`,
@@ -37,7 +37,12 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
   `base.py`: `valiant_camt053`, `valiant_csv`, `viseca_csv`, `postfinance_csv`, `postfinance_pdf`,
   `generic_csv`, plus the live notification parsers `valiant_mail` and `viseca_notification`
   (text in, `LiveEvent` out). `registry.py` sniffs the connector from file content and hides the ones listed in
-  `CONNECTORS_DISABLED`.
+  `CONNECTORS_DISABLED`. The broker export importer is a separate pure family:
+  `broker_export` (Excel or CSV rows -> `PortfolioEvent`s), `broker_profiles` (header aliases per
+  field as data, the Saxo transactions profile, the user's column mapping), `broker_xlsx` (safe
+  workbook reading: cached values only, macro-enabled and legacy files refused, size, sheet and
+  row caps), `broker_events`, `broker_values`. Instrument ids are mapped to price-feed tickers by
+  `services/market/symbols.py`; a commit goes through `services/portfolio/import_events.py`.
 - `cli/`: `python -m app.cli`, the operator commands (create, delete and unlock users, reset
   passwords, TOTP, agent keys, optional `demo-data`). Thin wrappers: the logic is in
   `services/auth/admin.py` and `services/auth/agent_keys.py`, so a UI can reuse it. Passwords come
@@ -61,12 +66,12 @@ constraint and index list is in `docs/revival-plan.md`, section A.
 | `import_batches`, `notifications`, `card_statements`, `mail_cursors` | Statement uploads, live notification inbox, card bills, mailbox position |
 | `categories`, `merchants`, `categorization_rules` | Category tree, merchants and the rules that match them |
 | `budgets`, `savings_goals`, `milestones`, `recurring_expenses` | Planning data |
-| `stock_positions`, `stock_transactions`, `portfolio_snapshots` | Holdings, trades, value history |
+| `stock_positions`, `stock_transactions`, `portfolio_snapshots` | Holdings, trades, value history. The trade log is the source of truth: `services/portfolio/ledger.py` rebuilds a position (weighted-average cost) and the account's CASH position (sum of `cash_amount`) from it. Imported rows carry `source`, `external_ref` (the broker's id plus the kind, else a content hash) and `import_batch_id` |
 | `quotes` | Latest market price per symbol (market data, not user-owned) |
 | `symbol_classifications` | Asset type per symbol (auto, user or agent override) |
 | `watchlist_items` | Tracked tickers |
 | `import_profiles` | Saved column mappings for generic CSV import |
-| `user_settings` | Per-user key/value settings; sensitive values are encrypted at rest |
+| `user_settings` | Per-user key/value settings; sensitive values are encrypted at rest. `portfolio_symbol_map` holds the user's broker-symbol overrides |
 | `job_runs` | One row per background job run (for example the mail poll) |
 
 Schema changes go through Alembic (`backend/alembic/versions`, notes in

@@ -1926,13 +1926,13 @@ before release.
 
 | found in | defect |
 |---|---|
-| P2-03 | `classification._fetch_quote_type_from_yahoo` builds the URL from an unvalidated symbol; prices validates tickers, this does not |
-| P2-03 | `update_trade` and `delete_trade` do not adjust positions or cash |
-| P2-03 | `store_quote` keeps the change in major units next to a raw pence price for GBp quotes |
-| P2-03 | `get_cash_position` looks up CASH by user and symbol only, not by account |
-| P2-03 | timeline: FX uses today's rate for all history; per-date trade scan is quadratic |
-| P2-03 | `watchlist.list_watchlist` fetches quotes one at a time instead of the batch |
-| P2-03 | a cash deposit stores the raw currency string without normalizing it |
+| P2-03 (fixed in P3-01) | `classification._fetch_quote_type_from_yahoo` builds the URL from an unvalidated symbol; prices validates tickers, this does not |
+| P2-03 (fixed in P3-01) | `update_trade` and `delete_trade` do not adjust positions or cash |
+| P2-03 (fixed in P3-01) | `store_quote` keeps the change in major units next to a raw pence price for GBp quotes |
+| P2-03 (fixed in P3-01) | `get_cash_position` looks up CASH by user and symbol only, not by account |
+| P2-03 (fixed in P3-01) | timeline: FX uses today's rate for all history; per-date trade scan is quadratic |
+| P2-03 (fixed in P3-01) | `watchlist.list_watchlist` fetches quotes one at a time instead of the batch |
+| P2-03 (fixed in P3-01) | a cash deposit stores the raw currency string without normalizing it |
 | P2-02 | the occurrence counter is per statement: identical same-day payments split across two overlapping statements collapse into one (P2-04 must count existing ledger keys) |
 | P1-09 | the outbound URL guard resolves DNS once; pinning the resolved address needs every caller changed |
 | P1-07 | the lockout's last-failure time is read from the newest failure row in the audit log; pruning the audit log would change lockout behaviour |

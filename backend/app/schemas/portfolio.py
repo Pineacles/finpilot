@@ -87,6 +87,8 @@ class ValueTimelinePoint(BaseModel):
     cost: MoneyOut
     pnl: MoneyOut
     trades: list[ValueTimelineTrade] | None = None
+    # True when a conversion on this date used the nearest earlier or the current rate.
+    fx_fallback: bool = False
 
 
 class PortfolioHistoryPoint(BaseModel):

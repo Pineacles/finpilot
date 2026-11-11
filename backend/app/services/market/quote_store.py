@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import utcnow
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import Quote
-from app.services.market.currency import normalize_price
+from app.services.market.currency import normalize_currency, normalize_price
 
 _CHANGE_PCT_LIMIT = Decimal("99999.9999")  # NUMERIC(9, 4)
 
@@ -41,7 +41,8 @@ async def store_quote(db: AsyncSession, symbol: str, quote: dict[str, Any]) -> N
     """Upsert a quote into `quotes`.
 
     The currency code is stored exactly as the exchange quoted it (`GBp` stays
-    `GBp`) together with the matching raw price; `last_price_major` converts.
+    `GBp`) together with the matching raw price and day change, all in that one
+    unit; `last_price_major` and `quote_from_row` convert at read time.
     The quote's own timestamp is kept: a cached fallback quote must not look fresh.
     """
     now = utcnow()
@@ -49,6 +50,9 @@ async def store_quote(db: AsyncSession, symbol: str, quote: dict[str, Any]) -> N
     code = quote.get("quoted_currency") or quote.get("currency") or "USD"
     price = quote["quoted_price"] if quote.get("quoted_price") is not None else quote["price"]
     change = quote.get("change")
+    if change is not None:
+        # The quote's change is in major units; the row keeps it in the quoted unit.
+        change = to_decimal(change) * normalize_currency(code)[1]
     values = {
         "symbol": symbol,
         "price": quantize_to(to_decimal(price), "0.000001"),
@@ -81,7 +85,7 @@ def quote_from_row(row: Quote, *, failed: bool) -> dict[str, Any]:
     fallback (live fetch failed), as opposed to a recent stored hit.
     """
     price, currency = normalize_price(row.price, row.currency)
-    change = row.change if row.change is not None else ZERO
+    change = normalize_price(row.change, row.currency)[0] if row.change is not None else ZERO
     return {
         "ticker": row.symbol,
         "price": price,

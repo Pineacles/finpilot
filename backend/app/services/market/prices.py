@@ -6,7 +6,6 @@ passed, also in the `quotes` table so the last known price survives a restart.
 
 import asyncio
 import logging
-import re
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -18,19 +17,9 @@ from app.core.clock import utcnow
 from app.core.money import quantize_to, to_decimal
 from app.services.market.currency import normalize_currency, normalize_price
 from app.services.market.quote_store import is_recent, load_quotes, quote_from_row, store_quote
-from app.services.market.yahoo import chart_get, describe_error
+from app.services.market.yahoo import chart_get, describe_error, is_valid_ticker
 
 logger = logging.getLogger(__name__)
-
-# Yahoo symbols: letters, digits and . - ^ = (e.g. BRK-B, NESN.SW, ^GSPC,
-# CHFEUR=X). Anything else (slashes, ?, #, %, whitespace) could redirect the
-# request to another Yahoo path, so it is refused before a URL is built.
-_TICKER_RE = re.compile(r"^[A-Za-z0-9^][A-Za-z0-9.^=\-]{0,19}$")
-
-
-def is_valid_ticker(ticker: str) -> bool:
-    return isinstance(ticker, str) and bool(_TICKER_RE.fullmatch(ticker))
-
 
 # In-memory cache: ticker -> {data, fetched_at}
 _price_cache: dict[str, dict[str, Any]] = {}

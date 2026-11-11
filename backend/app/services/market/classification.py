@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
 from app.models.portfolio import StockPosition, StockTransaction, SymbolClassification
-from app.services.market.yahoo import chart_get, describe_error
+from app.services.market.yahoo import chart_get, describe_error, is_valid_ticker
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,9 @@ _QUOTE_TYPE_MAP: dict[str, str] = {
 
 async def _fetch_quote_type_from_yahoo(symbol: str) -> str | None:
     """Return quoteType from Yahoo Finance chart meta, or None on failure."""
+    if not is_valid_ticker(symbol):
+        logger.warning("Rejected invalid ticker format")
+        return None
     try:
         resp = await chart_get(symbol, {"interval": "1d", "range": "5d"}, timeout_s=8)
         if resp.status_code != 200:

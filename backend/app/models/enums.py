@@ -150,6 +150,7 @@ class TradeType(StrEnum):
     FEE = "fee"
     DEPOSIT = "deposit"
     WITHDRAWAL = "withdrawal"
+    INTEREST = "interest"
 
 
 class SnapshotWriter(StrEnum):
