@@ -4,12 +4,14 @@ import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { api, type SyncStatus, type CreditCardAccount, type AiTestResult } from "@/lib/api";
 import { GlassCard } from "@/components/glass-card";
+import { AgentKeysSection } from "@/components/settings/agent-keys-section";
+import { SecuritySection } from "@/components/settings/security-section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
   Save, CheckCircle2, RefreshCw, Brain, Bot, Mail, Clock, XCircle,
-  Key, ClipboardCheck, Copy, AlertTriangle, User,
+  AlertTriangle, User,
   CreditCard, Tag,
 } from "lucide-react";
 
@@ -37,31 +39,12 @@ export default function SettingsPage() {
   const [syncing, setSyncing] = useState<string | null>(null);
   const [gmailResult, setGmailResult] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus[]>([]);
-  const [apiKey, setApiKey] = useState("");
-  const [apiKeyCopied, setApiKeyCopied] = useState(false);
-  const [regenerating, setRegenerating] = useState(false);
-  const [newApiKey, setNewApiKey] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([api.getSettings(), api.syncStatus()]).then(([s, st]) => {
       setSettings(s.settings); setGroups(s.groups); setSyncStatus(st);
-      if (s.api_key) setApiKey(s.api_key);
     });
   }, []);
-
-  const handleRegenerateApiKey = async () => {
-    if (!confirm("Regenerate your API key? Any agents using the current key will stop working until updated.")) return;
-    setRegenerating(true);
-    try {
-      const r = await api.regenerateApiKey();
-      setNewApiKey(r.api_key);
-      setApiKey("••••••••••••" + r.api_key.slice(-4));
-    } catch {
-      alert("Failed to regenerate API key.");
-    } finally {
-      setRegenerating(false);
-    }
-  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -152,55 +135,9 @@ export default function SettingsPage() {
         </div>
       </GlassCard>
 
-      {/* API Key card */}
-      {apiKey && (
-        <GlassCard delay={0.06}>
-          <div className="flex items-center gap-3 mb-4">
-            <div className="h-10 w-10 rounded-xl bg-accent flex items-center justify-center">
-              <Key className="h-5 w-5 text-muted-foreground" />
-            </div>
-            <div>
-              <h2 className="text-[16px] font-semibold">API Key</h2>
-              <p className="text-[12px] text-muted-foreground">For your AI agent, use as header: X-API-Key</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <code className="flex-1 h-11 rounded-xl bg-accent px-4 text-[13px] font-mono flex items-center overflow-x-auto select-all">
-              {apiKey}
-            </code>
-            <button
-              onClick={handleRegenerateApiKey}
-              disabled={regenerating}
-              className="h-11 px-4 rounded-xl bg-accent hover:bg-muted transition-colors cursor-pointer flex items-center gap-1.5 text-[13px] font-medium shrink-0"
-              title="Regenerate API key"
-            >
-              <RefreshCw className={`h-4 w-4 ${regenerating ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-          {newApiKey && (
-            <div className="mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
-              <p className="text-[12px] text-amber-600 dark:text-amber-400 font-semibold mb-1">
-                New API key, copy it now, it will not be shown again:
-              </p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 text-[12px] font-mono break-all">{newApiKey}</code>
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(newApiKey);
-                    setApiKeyCopied(true);
-                    setTimeout(() => setApiKeyCopied(false), 2000);
-                  }}
-                  className="h-8 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 transition-colors flex items-center gap-1 text-[12px] shrink-0"
-                >
-                  {apiKeyCopied
-                    ? <><ClipboardCheck className="h-3 w-3 text-emerald-500" />Copied</>
-                    : <><Copy className="h-3 w-3" />Copy</>}
-                </button>
-              </div>
-            </div>
-          )}
-        </GlassCard>
-      )}
+      <AgentKeysSection />
+
+      <SecuritySection />
 
       {/* AI categorization */}
       <AiSection

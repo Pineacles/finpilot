@@ -15,7 +15,6 @@ const PAGE_META: Record<string, { eyebrow: string; subtitle: string }> = {
   "/stats": { eyebrow: "Financial Insights", subtitle: "Statistics" },
   "/categories": { eyebrow: "Categories", subtitle: "Categories" },
   "/merchants": { eyebrow: "Auto-categorization", subtitle: "Rules" },
-  "/tools": { eyebrow: "Signal Evaluation", subtitle: "Tools" },
   "/settings": { eyebrow: "Settings", subtitle: "Settings" },
 };
 
