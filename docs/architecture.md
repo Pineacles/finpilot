@@ -30,6 +30,10 @@ dashboard routes and the agent routes call, so the two cannot drift. A backgroun
   categorization (`categorize`, `classifier`, `merchant_service`, `defaults`), `settlement`,
   `recurring_detection`, `portfolio_service`, `prices`, `currency`, `classification`,
   `stats_service`, `budget_service`, `gmail_poller`, `url_guard`, `settings`.
+- `connectors/`: pure statement parsers (no database, network or clock) behind one contract in
+  `base.py`: `valiant_camt053`, `valiant_csv`, `viseca_csv`, `postfinance_csv`, `postfinance_pdf`,
+  `generic_csv`. `registry.py` sniffs the connector from file content and hides the ones listed in
+  `CONNECTORS_DISABLED`. The `services/` import parsers stay until the statement pipeline replaces them.
 - `cli/`: `python -m app.cli`, the operator commands (create, delete and unlock users, reset
   passwords, TOTP, agent keys, optional `demo-data`). Thin wrappers: the logic is in
   `services/auth/admin.py` and `services/auth/agent_keys.py`, so a UI can reuse it. Passwords come

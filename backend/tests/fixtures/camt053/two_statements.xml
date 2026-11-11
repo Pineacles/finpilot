@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic camt.053 file with two statements (two accounts). No real data. -->
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.04">
+  <BkToCstmrStmt>
+    <Stmt>
+      <Id>SYNTH-A</Id>
+      <ElctrncSeqNb>1</ElctrncSeqNb>
+      <Acct><Id><IBAN>CH9300762011623852957</IBAN></Id><Ccy>CHF</Ccy></Acct>
+      <Bal><Tp><CdOrPrtry><Cd>PRCD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">100.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Dt><Dt>2026-04-01</Dt></Dt></Bal>
+      <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">80.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Dt><Dt>2026-04-30</Dt></Dt></Bal>
+      <Ntry>
+        <Amt Ccy="CHF">20.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>
+        <BookgDt><Dt>2026-04-10</Dt></BookgDt>
+        <AcctSvcrRef>SYNTH-A-1</AcctSvcrRef>
+        <AddtlNtryInf>Refund Example Shop</AddtlNtryInf>
+      </Ntry>
+    </Stmt>
+    <Stmt>
+      <Id>SYNTH-B</Id>
+      <ElctrncSeqNb>2</ElctrncSeqNb>
+      <Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>
+      <Ntry>
+        <Amt Ccy="EUR">9.99</Amt><CdtDbtInd>DBIT</CdtDbtInd>
+        <BookgDt><DtTm>2026-04-12T08:30:00</DtTm></BookgDt>
+        <AcctSvcrRef>SYNTH-B-1</AcctSvcrRef>
+        <AddtlNtryInf>Example Subscription</AddtlNtryInf>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>

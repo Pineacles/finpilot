@@ -1,0 +1,8 @@
+TransactionId;Date;Amount;Currency;MerchantName;MerchantPlace;Details;StateType;OriginalAmount;OriginalCurrency;Type
+TX0001;18/02/2026 12:01;24.50;CHF;Example Grocer;Zurich;Purchase;BOOKED;;;Purchase
+TX0002;19/02/2026;100.00;CHF;Example Shop;Basel;;BILLED;;;Purchase
+TX0003;20/02/2026 10:00;50.00;CHF;Example Hotel;Paris;;BOOKED;45.00;EUR;Purchase
+TX0004;21/02/2026;12.00;CHF;Example Cafe;Bern;;AUTHORIZED;;;Purchase
+TX0005;25/02/2026;-300.00;CHF;;;Ihre Zahlung - Danke;BOOKED;;;Payment
+TX0006;26/02/2026;3.00;CHF;;;Bearbeitungsgebühr;BILLED;;;Fee
+TX0007;26/02/2026;1.20;CHF;;;Verzugszins;BILLED;;;Fee

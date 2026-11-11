@@ -1,0 +1,6 @@
+Datum;Buchungstext;Betrag;Saldo;Valuta
+15.03.26;Zahlung - Example Grocer Zuerich;-25.90;1234.56;16.03.26
+16.03.2026;Example Employer Wage;3'250.75;4485.31;16.03.2026
+17.03.26;TWINT Belastung Example Kiosk Bern;-4.20;4481.11;17.03.26
+17.03.26;TWINT Belastung Example Kiosk Bern;-4.20;4476.91;17.03.26
+;Saldo per 17.03.26;;4476.91;

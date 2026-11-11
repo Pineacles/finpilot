@@ -1,0 +1,45 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>
+endobj
+5 0 obj
+<< /Length 735 >>
+stream
+BT
+/F1 6 Tf
+1 0 0 1 30 800 Tm (Kontoauszug) Tj
+1 0 0 1 30 788 Tm (PostFinance AG) Tj
+1 0 0 1 30 776 Tm (IBAN CH93 0076 2011 6238 5295 7) Tj
+1 0 0 1 30 764 Tm (Datum Avisierungstext Gutschrift in CHF Lastschrift in CHF Valuta Saldo in CHF) Tj
+1 0 0 1 30 752 Tm (01.03.26 Kontostand 1'000.00) Tj
+1 0 0 1 30 740 Tm (05.03.26 GUTSCHRIFT AUFTRAGGEBER: Example Employer AG 5'000.00 05.03.26) Tj
+1 0 0 1 30 728 Tm (10.03.26 KAUF/DIENSTLEISTUNG VOM 08.03.26 KARTEN NR. XXXX1234 Example Grocer Zurich \(CH\) 89.50 11.03.26) Tj
+1 0 0 1 30 716 Tm (TWINT GELD EMPFANGEN VON TELEFON-NR. +41790000000 Example Friend) Tj
+1 0 0 1 30 704 Tm (20.00 12.03.26) Tj
+1 0 0 1 30 692 Tm (Seite 1 von 1) Tj
+1 0 0 1 30 680 Tm (31.03.26 Kontostand 5'930.50) Tj
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000338 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1124
+%%EOF

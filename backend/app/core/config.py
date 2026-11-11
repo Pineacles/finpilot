@@ -124,6 +124,10 @@ class Settings(BaseSettings):
     # Only used for the startup warning about TRUST_PROXY_HEADERS; empty = unknown.
     BIND_HOST: str = ""
 
+    # Comma-separated connector codes to hide (for example "postfinance_pdf,generic_csv").
+    # Disabled connectors are not offered by the API and are never picked when sniffing files.
+    CONNECTORS_DISABLED: str = ""
+
     # AI Analysis
     ANTHROPIC_API_KEY: str = ""
     ANALYSIS_MODEL: str = "claude-haiku-4-5-20251001"
