@@ -26,12 +26,12 @@ from __future__ import annotations
 import datetime as dt
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors import registry
@@ -47,7 +47,7 @@ from app.connectors.viseca_notification import content_id
 from app.core import clock
 from app.core.crypto import decrypt_value, encrypt_value
 from app.core.errors import Invalid
-from app.ingest import batches, categorize_step, live_routing, matching, settle
+from app.ingest import batches, categorize_step, fx_estimate, live_routing, matching, settle
 from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account, BalanceObservation
 from app.models.enums import NotificationStatus as Status
@@ -277,6 +277,11 @@ async def _ingest(
 ) -> IngestResult:
     user_id = actor.user_id
     outcome = parse()  # pure; before any write, so NotSupported leaves nothing behind
+    rate = None
+    if await _find(db, user_id, source, external_id) is None:
+        # A foreign-currency purchase needs an exchange rate: any network wait happens HERE, before
+        # the event lock and the account lock are taken.
+        rate = await prefetch_rate(db, user_id, connector, outcome)
     await _lock_event(db, user_id, source, external_id)
     known = await _find(db, user_id, source, external_id)
     if known is not None:
@@ -294,7 +299,7 @@ async def _ingest(
     )
     db.add(note)
     await db.flush()
-    await _settle(db, user_id, note, connector, outcome)
+    await _settle(db, user_id, note, connector, outcome, rate=rate)
     if actor.kind.value != "user":
         await audit.record_for_actor(
             db,
@@ -318,6 +323,41 @@ def _fill(note: Notification, event: LiveEvent) -> None:
     note.card_last4 = event.card_last4
     note.account_label = event.account_label[:64] if event.account_label else None
     note.balance_after = event.balance_after
+    note.status_reason = None
+
+
+def _foreign_pair(connector: LiveConnector, account: Account, event: LiveEvent) -> tuple[str, str] | None:
+    """`(original currency, account currency)` when the event must be converted for a card account."""
+    if not connector.MATCH_POLICY.match_on_original_amount:
+        return None
+    if event.amount is None or not fx_estimate.needs_rate(event, account.currency):
+        return None
+    assert event.currency is not None
+    return event.currency.upper(), account.currency.upper()
+
+
+async def prefetch_rate(
+    db: AsyncSession,
+    user_id: str,
+    connector: LiveConnector,
+    outcome: Outcome,
+    account: Account | None = None,
+) -> fx_estimate.FxRate | None:
+    """The exchange rate an event needs, awaited BEFORE any advisory lock (it may use the network).
+    None when the event needs no conversion or no rate can be obtained."""
+    if not isinstance(outcome, LiveEvent) or outcome.amount is None or outcome.amount == 0:
+        return None
+    if account is None:
+        route = await live_routing.route_event(
+            db, user_id, connector, outcome, allow_foreign=connector.MATCH_POLICY.match_on_original_amount
+        )
+        account = route.account
+    if account is None:
+        return None
+    pair = _foreign_pair(connector, account, outcome)
+    if pair is None:
+        return None
+    return await fx_estimate.ensure_rate(db, user_id, *pair)
 
 
 async def _settle(
@@ -328,8 +368,10 @@ async def _settle(
     outcome: Outcome,
     *,
     account: Account | None = None,
+    rate: fx_estimate.FxRate | None = None,
 ) -> None:
-    """Decide what a notification is. `account` forces the account (a review assignment)."""
+    """Decide what a notification is. `account` forces the account (a review assignment). `rate` is
+    the exchange rate `prefetch_rate` found (fetched before the locks), for a foreign-currency event."""
     note.parser_version = connector.parser_version
     if outcome is None:
         note.status = Status.UNPARSED.value
@@ -343,15 +385,25 @@ async def _settle(
         note.status = Status.IGNORED.value
         return
     if account is None:
-        route = await live_routing.route_event(db, user_id, connector, event)
+        route = await live_routing.route_event(
+            db, user_id, connector, event, allow_foreign=connector.MATCH_POLICY.match_on_original_amount
+        )
         if route.account is None:
             note.status = Status.UNROUTED.value
             note.account_id = None
             return
         account = route.account
     note.account_id = account.id
+    plan = fx_estimate.plan_amount(event, account.currency, rate)
+    if plan is None:
+        # A conversion is needed and no rate was obtained (or the connector does not convert): never guess.
+        reason = (
+            fx_estimate.REASON_NO_RATE if _foreign_pair(connector, account, event) else "currency mismatch"
+        )
+        note.status, note.status_reason, note.account_id = Status.UNROUTED.value, reason, None
+        return
     await settle.lock_with_linked(db, [account.id])  # sorted, like every other writer of the ledger
-    await _book(db, user_id, account, connector, note, event)
+    await _book(db, user_id, account, connector, note, event, plan)
 
 
 async def _book(
@@ -361,29 +413,26 @@ async def _book(
     connector: LiveConnector,
     note: Notification,
     event: LiveEvent,
+    plan: fx_estimate.AmountPlan,
 ) -> None:
-    """B.4 steps 3 to 6 for a routed event. The caller holds the account lock."""
-    assert event.amount is not None
+    """B.4 steps 3 to 6 for a routed event. The caller holds the account lock. `plan` carries the
+    amount in the account currency (an estimate for a foreign purchase) and the original facts."""
     user = await db.get(User, user_id)
     assert user is not None
-    amount = event.amount
-    currency = account.currency
     local_day = clock.local_date(event.event_at, clock.user_tz(user))
-    booked = await _find_booked(db, user_id, account, connector, event, local_day, amount, currency)
+    booked = await _find_booked(db, user_id, account, connector, event, local_day, plan)
     if booked is not None:
         note.transaction_id, note.status = booked.id, Status.LINKED_BOOKED.value
-    elif await _find_booked(
-        db, user_id, account, connector, event, local_day, amount, currency, deleted=True
-    ):
+    elif await _find_booked(db, user_id, account, connector, event, local_day, plan, deleted=True):
         # The user deleted the booked row of this payment: it is known. Nothing is linked or created
         # (the notification would bring the deleted payment back as a pending row); status `ignored`.
         note.transaction_id, note.status = None, Status.IGNORED.value
     else:
-        other = await _find_second_channel(db, user_id, account, event, amount, currency)
+        other = await _find_second_channel(db, user_id, account, event, plan)
         if other is not None:
             note.transaction_id, note.status = other, Status.DUPLICATE.value
         else:
-            row = _new_pending(user_id, account, connector, event, local_day, amount, currency)
+            row = _new_pending(user_id, account, connector, event, local_day, plan)
             db.add(row)
             await db.flush()
             await categorize_step.run(db, user_id, [row])
@@ -398,9 +447,9 @@ def _new_pending(
     connector: LiveConnector,
     event: LiveEvent,
     local_day: dt.date,
-    amount: Decimal,
-    currency: str,
+    plan: fx_estimate.AmountPlan,
 ) -> Transaction:
+    amount = plan.amount
     merchant_raw = event.merchant_raw[:MERCHANT_MAX] if event.merchant_raw else None
     return Transaction(
         user_id=user_id,
@@ -409,7 +458,11 @@ def _new_pending(
         kind="regular",
         date=local_day,
         amount=amount,
-        currency=currency,
+        currency=account.currency,
+        original_amount=plan.original_amount,
+        original_currency=plan.original_currency,
+        fx_rate=plan.fx_rate,
+        amount_estimated=plan.estimated,
         description=merchant_raw or ("Credit notification" if amount > 0 else "Debit notification"),
         merchant_raw=merchant_raw,
         merchant=merchant_raw or "Pending",
@@ -444,6 +497,7 @@ def _row_view(row: Transaction) -> matching.PendingView:
         notes=row.notes,
         notes_source=row.notes_source,
         status=row.status,
+        amount_estimated=row.amount_estimated,
     )
 
 
@@ -454,8 +508,7 @@ async def _find_booked(
     connector: LiveConnector,
     event: LiveEvent,
     local_day: dt.date,
-    amount: Decimal,
-    currency: str,
+    plan: fx_estimate.AmountPlan,
     *,
     deleted: bool = False,
 ) -> Transaction | None:
@@ -471,10 +524,13 @@ async def _find_booked(
     )
     subject = matching.EventSubject(
         date=local_day,
-        amount=amount,
-        currency=currency,
+        amount=plan.amount,
+        currency=account.currency,
+        original_amount=plan.original_amount,
+        original_currency=plan.original_currency,
         merchant_raw=event.merchant_raw,
         card_last4=event.card_last4,
+        amount_estimated=plan.estimated,
     )
     window = matching.candidate_date_range([subject], mirrored)
     assert window is not None
@@ -513,22 +569,45 @@ async def _find_booked(
     return next(r for r in rows if UUID(r.id) == best)
 
 
+def _facts_view(view: matching.PendingView, row: Transaction) -> matching.PendingView | None:
+    """The row as the purchase the notification states (original amount and currency), or None."""
+    if row.original_amount is None or not row.original_currency:
+        return None
+    return replace(view, amount=row.original_amount, currency=row.original_currency)
+
+
 async def _find_second_channel(
     db: AsyncSession,
     user_id: str,
     account: Account,
     event: LiveEvent,
-    amount: Decimal,
-    currency: str,
+    plan: fx_estimate.AmountPlan,
 ) -> str | None:
     """B.4.4: the id of the ledger row another channel created for this purchase, or None.
 
     Candidates are pending rows of other live sources (judged by `created_at`, as the plan says)
     and the rows of notifications from other sources (judged by the notification's own event time,
-    so a row that a statement already booked, or a delayed forwarder, still counts)."""
+    so a row that a statement already booked, or a delayed forwarder, still counts).
+
+    Two channels converting the same foreign purchase get different estimates, so when the event has
+    original facts a candidate is also compared on its original amount and currency; an estimated
+    event is compared on those only."""
     window = matching.SECOND_CHANNEL_WINDOW
     sources = registry.live_sources() - {event.source}
-    views: list[matching.PendingView] = []
+    have_facts = plan.original_amount is not None and plan.original_currency is not None
+    by_amount = not plan.estimated  # an estimate is never compared to another amount
+    row_match = []
+    if by_amount:
+        row_match.append(Transaction.amount == plan.amount)
+    if have_facts:
+        row_match.append(
+            and_(
+                Transaction.original_amount == plan.original_amount,
+                Transaction.original_currency == plan.original_currency,
+            )
+        )
+    if not row_match:  # not reachable: an estimate always has original facts
+        return None
     pending = (
         (
             await db.execute(
@@ -536,7 +615,7 @@ async def _find_second_channel(
                     Transaction.user_id == user_id,
                     Transaction.account_id == account.id,
                     Transaction.status == "pending",
-                    Transaction.amount == amount,
+                    or_(*row_match),
                     Transaction.source.in_(sources),
                     Transaction.created_at >= event.event_at - window,
                     Transaction.created_at <= event.event_at + window,
@@ -546,7 +625,17 @@ async def _find_second_channel(
         .scalars()
         .all()
     )
-    views.extend(_row_view(r) for r in pending)
+    pairs: list[tuple[matching.PendingView, Transaction]] = [(_row_view(r), r) for r in pending]
+    note_match = []
+    if by_amount:
+        note_match.append(Notification.amount == plan.amount)
+    if have_facts:
+        note_match.append(
+            and_(
+                Transaction.original_amount == plan.original_amount,
+                Transaction.original_currency == plan.original_currency,
+            )
+        )
     linked = (
         await db.execute(
             select(Notification, Transaction)
@@ -561,7 +650,7 @@ async def _find_second_channel(
                 Notification.account_id == account.id,
                 Notification.source.in_(sources),
                 Notification.status.in_(_OWNING),
-                Notification.amount == amount,
+                or_(*note_match),
                 Notification.event_at >= event.event_at - window,
                 Notification.event_at <= event.event_at + window,
                 Transaction.status != "void",
@@ -569,28 +658,62 @@ async def _find_second_channel(
         )
     ).all()
     for other, row in linked:
-        views.append(
-            matching.PendingView(
-                id=UUID(row.id),
-                created_at=other.event_at,
-                date=row.date,
-                amount=row.amount,
-                currency=row.currency,
-                merchant_raw=other.merchant_raw,
-                source=other.source,
+        pairs.append(
+            (
+                matching.PendingView(
+                    id=UUID(row.id),
+                    created_at=other.event_at,
+                    date=row.date,
+                    amount=row.amount,
+                    currency=row.currency,
+                    merchant_raw=other.merchant_raw,
+                    source=other.source,
+                ),
+                row,
             )
         )
-    picked = matching.pick_second_channel(
-        views,
-        matching.EventView(
+    return _pick_second_channel(pairs, event, plan, account.currency, by_amount, have_facts)
+
+
+def _pick_second_channel(
+    pairs: list[tuple[matching.PendingView, Transaction]],
+    event: LiveEvent,
+    plan: fx_estimate.AmountPlan,
+    account_currency: str,
+    by_amount: bool,
+    have_facts: bool,
+) -> str | None:
+    """Judge the candidates by amount (account currency) and by original facts; the closest in time wins."""
+    picks: list[matching.PendingView] = []
+    if by_amount:
+        account_event = matching.EventView(
             source=event.source,
             event_at=event.event_at,
-            amount=amount,
-            currency=currency,
+            amount=plan.amount,
+            currency=account_currency,
             merchant_raw=event.merchant_raw,
-        ),
-    )
-    return str(picked.id) if picked is not None else None
+        )
+        found = matching.pick_second_channel([v for v, _ in pairs], account_event)
+        if found is not None:
+            picks.append(found)
+    if have_facts:
+        assert plan.original_amount is not None
+        assert plan.original_currency is not None
+        facts_event = matching.EventView(
+            source=event.source,
+            event_at=event.event_at,
+            amount=plan.original_amount,
+            currency=plan.original_currency,
+            merchant_raw=event.merchant_raw,
+        )
+        views = [v for v in (_facts_view(view, row) for view, row in pairs) if v is not None]
+        found = matching.pick_second_channel(views, facts_event)
+        if found is not None:
+            picks.append(found)
+    if not picks:
+        return None
+    best = min(picks, key=lambda v: (abs(v.created_at - event.event_at), v.created_at, v.id))
+    return str(best.id)
 
 
 # --------------------------------------------------------------------------- B.4 step 6
@@ -640,6 +763,24 @@ def _event_of(note: Notification) -> LiveEvent:
     )
 
 
+def _stored_event(note: Notification, connector: LiveConnector) -> LiveEvent:
+    """The event a stored notification describes: its own fields, plus the second-currency amount
+    the raw text states (not kept in a column) when the text still parses to the same payment."""
+    event = _event_of(note)
+    raw = _decode_raw(note.raw_text_enc)
+    if raw is None:
+        return event
+    try:
+        parsed = _parse_stored(connector, note.source, raw)
+    except NotSupported:
+        return event
+    if isinstance(parsed, LiveEvent) and parsed.amount == note.amount and parsed.currency == note.currency:
+        return event.model_copy(
+            update={"second_amount": parsed.second_amount, "second_currency": parsed.second_currency}
+        )
+    return event
+
+
 async def _owned_notification(db: AsyncSession, user_id: str, notification_id: str) -> Notification:
     return await get_owned(db, Notification, user_id, notification_id)
 
@@ -649,17 +790,22 @@ async def assign_account(
 ) -> Notification:
     """Review action for an `unrouted` notification: the user names the account. Both must belong to
     the caller. The notification is then booked like a routed one (booked row, other channel, or a
-    new pending row); an account in another currency is refused (no conversion is guessed)."""
+    new pending row). A card purchase in another currency than the account gets an estimated amount
+    (see `fx_estimate`); without an exchange rate, or for a bank account, it is refused."""
     note = await _owned_notification(db, user_id, notification_id)
     account = await get_owned(db, Account, user_id, account_id)
+    connector = _connector_for(note.source)
+    event = _stored_event(note, connector)
+    rate = await prefetch_rate(db, user_id, connector, event, account)  # before the lock: may use the network
     await _lock_event(db, user_id, note.source, note.external_id)
     await db.refresh(note)
     if note.status != Status.UNROUTED.value:
         raise Invalid("Only an unrouted notification can be assigned to an account")
-    if note.currency and note.currency.upper() != account.currency.upper():
+    if event.amount is not None and fx_estimate.plan_amount(event, account.currency, rate) is None:
+        if _foreign_pair(connector, account, event):
+            raise Invalid("No exchange rate is available for this purchase; try again later")
         raise Invalid("The account is in another currency than the notification")
-    connector = _connector_for(note.source)
-    await _settle(db, user_id, note, connector, _event_of(note), account=account)
+    await _settle(db, user_id, note, connector, event, account=account, rate=rate)
     await db.commit()
     return note
 
@@ -677,40 +823,31 @@ async def dismiss(db: AsyncSession, user_id: str, notification_id: str) -> Notif
 async def reparse_unparsed(
     db: AsyncSession, user_id: str, notification_ids: Sequence[str] | None = None
 ) -> ReparseResult:
-    """Run the parsers again over stored `unparsed` notifications (after a pattern was added).
+    """Run the parsers again over stored `unparsed` notifications (after a pattern was added), and
+    settle `unrouted` ones again (a foreign-currency purchase that waited for the estimate feature, or
+    for an exchange rate, now gets its estimated pending row).
 
-    A notification that now parses is settled like a new one (so it creates its pending row once:
-    its status is no longer `unparsed`, and a second run skips it). One whose raw text was purged
-    or cannot be decrypted is counted as `unreadable` and left alone."""
+    A notification that now parses or routes is settled like a new one (so it creates its pending row
+    once: its status is no longer `unparsed` or `unrouted`, and a second run skips it). One whose raw
+    text was purged or cannot be decrypted is counted as `unreadable` and left alone.
+
+    Each notification is committed on its own, so no advisory lock is held while the next one waits
+    for an exchange rate."""
     stmt = select(Notification.id).where(
-        Notification.user_id == user_id, Notification.status == Status.UNPARSED.value
+        Notification.user_id == user_id,
+        or_(
+            Notification.status == Status.UNPARSED.value,
+            and_(Notification.status == Status.UNROUTED.value, Notification.amount.is_not(None)),
+        ),
     )
     if notification_ids is not None:
         stmt = stmt.where(Notification.id.in_(list(notification_ids)))
     ids = list((await db.execute(stmt.order_by(Notification.event_at, Notification.id))).scalars().all())
     resolved = unreadable = 0
     for note_id in ids:
-        note = await db.get(Notification, note_id, populate_existing=True)
-        if note is None:
-            continue
-        await _lock_event(db, user_id, note.source, note.external_id)
-        await db.refresh(note)
-        if note.status != Status.UNPARSED.value:
-            continue  # settled by a concurrent run
-        raw = _decode_raw(note.raw_text_enc)
-        connector = registry.live_connector_for_source(note.source)
-        if raw is None or connector is None:
-            unreadable += 1
-            continue
-        try:
-            outcome = _parse_stored(connector, note.source, raw)
-        except NotSupported:
-            outcome = None
-        if isinstance(outcome, LiveEvent):
-            outcome = outcome.model_copy(update={"external_id": note.external_id, "event_at": note.event_at})
-        await _settle(db, user_id, note, connector, outcome)
-        if note.status != Status.UNPARSED.value:
-            resolved += 1
+        outcome_of = await _reparse_one(db, user_id, note_id)
+        resolved += outcome_of == "resolved"
+        unreadable += outcome_of == "unreadable"
     await db.commit()
     return ReparseResult(
         checked=len(ids),
@@ -718,3 +855,38 @@ async def reparse_unparsed(
         still_unparsed=len(ids) - resolved - unreadable,
         unreadable=unreadable,
     )
+
+
+async def _reparse_one(db: AsyncSession, user_id: str, note_id: str) -> str:
+    """Settle one stored notification again: "resolved", "unreadable" or "unchanged"."""
+    note = await db.get(Notification, note_id, populate_existing=True)
+    prior = note.status if note is not None else None
+    if note is None or prior not in (Status.UNPARSED.value, Status.UNROUTED.value):
+        return "unchanged"
+    connector = registry.live_connector_for_source(note.source)
+    outcome: Outcome = None
+    if connector is not None and prior == Status.UNROUTED.value:
+        outcome = _stored_event(note, connector)
+    elif connector is not None:
+        raw = _decode_raw(note.raw_text_enc)
+        if raw is not None:
+            try:
+                outcome = _parse_stored(connector, note.source, raw)
+            except NotSupported:
+                outcome = None
+            if isinstance(outcome, LiveEvent):
+                outcome = outcome.model_copy(
+                    update={"external_id": note.external_id, "event_at": note.event_at}
+                )
+    if connector is None or (prior == Status.UNPARSED.value and _decode_raw(note.raw_text_enc) is None):
+        return "unreadable"
+    rate = await prefetch_rate(db, user_id, connector, outcome)  # before the lock: may use the network
+    await _lock_event(db, user_id, note.source, note.external_id)
+    await db.refresh(note)
+    if note.status != prior:
+        await db.commit()
+        return "unchanged"  # settled by a concurrent run
+    await _settle(db, user_id, note, connector, outcome, rate=rate)
+    changed = note.status != prior
+    await db.commit()  # releases the locks
+    return "resolved" if changed else "unchanged"

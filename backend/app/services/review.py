@@ -234,7 +234,7 @@ async def _notification_items(db: AsyncSession, user_id: str) -> list[ReviewItem
         ReviewItem(
             kind="notification",
             id=n.id,
-            reason=n.status,
+            reason=n.status_reason or n.status,
             account_id=n.account_id,
             occurred_at=n.event_at,
             detail=_notification_detail(n),
@@ -261,7 +261,7 @@ def _notification_detail(n: Notification) -> dict[str, Any]:
 
 def _notification_actions(n: Notification) -> list[str]:
     if n.status == NotificationStatus.UNROUTED.value:
-        return ["assign_account", "dismiss"]
+        return ["assign_account", "reparse", "dismiss"]
     return ["reparse", "dismiss"]
 
 

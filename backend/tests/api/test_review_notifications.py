@@ -38,7 +38,7 @@ async def test_queue_lists_the_notification_with_actions(db, auth_client):
     queue = (await auth_client.get("/api/review")).json()
     item = next(i for i in queue["items"] if i["kind"] == "notification")
     assert item["reason"] == "unrouted"
-    assert item["actions"] == ["assign_account", "dismiss"]
+    assert item["actions"] == ["assign_account", "reparse", "dismiss"]
     assert item["detail"]["amount"] == "-30.02"
 
 

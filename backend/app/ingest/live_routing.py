@@ -26,7 +26,9 @@ LABEL_MAX = 64
 @dataclass(frozen=True, slots=True)
 class RouteResult:
     account: Account | None
-    reason: str  # "card_last4" | "label" | "single_account" | "ambiguous" | "unknown" | "currency_mismatch"
+    # "card_last4" | "label" | "single_account" | "ambiguous" | "unknown" | "currency_mismatch"
+    # (account placed, event in another currency, only with `allow_foreign`: "foreign_currency")
+    reason: str
 
 
 async def _by(db: AsyncSession, user_id: str, *conditions: object) -> list[Account]:
@@ -39,9 +41,17 @@ async def _by(db: AsyncSession, user_id: str, *conditions: object) -> list[Accou
 
 
 async def route_event(
-    db: AsyncSession, user_id: str, connector: LiveConnector, event: LiveEvent
+    db: AsyncSession,
+    user_id: str,
+    connector: LiveConnector,
+    event: LiveEvent,
+    *,
+    allow_foreign: bool = False,
 ) -> RouteResult:
-    """The account for `event`, or `RouteResult(None, reason)` when it cannot be placed."""
+    """The account for `event`, or `RouteResult(None, reason)` when it cannot be placed.
+
+    With `allow_foreign` an account that matches in every way except the event's currency is still
+    returned (reason "foreign_currency"): the caller converts the amount instead of refusing."""
     kind = Account.kind == connector.account_kind.value
     institution = connector.institution.lower() if connector.institution else None
     same_house = (Account.institution.is_(None)) | (Account.institution == institution)
@@ -49,13 +59,13 @@ async def route_event(
     if event.card_last4:
         found = await _by(db, user_id, Account.card_last4 == event.card_last4)
         if len(found) == 1:
-            return _checked(found[0], event, "card_last4")
+            return _checked(found[0], event, "card_last4", allow_foreign)
 
     if event.account_label:
         label = event.account_label.strip()[:LABEL_MAX]
         found = await _by(db, user_id, func.lower(Account.external_label) == label.lower())
         if len(found) == 1:
-            return _checked(found[0], event, "label")
+            return _checked(found[0], event, "label", allow_foreign)
         if len(found) > 1:
             return RouteResult(None, "ambiguous")
 
@@ -65,7 +75,7 @@ async def route_event(
     only = candidates[0]
     if _contradicts(only, event):
         return RouteResult(None, "unknown")
-    return _checked(only, event, "single_account")
+    return _checked(only, event, "single_account", allow_foreign)
 
 
 def _contradicts(account: Account, event: LiveEvent) -> bool:
@@ -79,8 +89,12 @@ def _contradicts(account: Account, event: LiveEvent) -> bool:
     )
 
 
-def _checked(account: Account, event: LiveEvent, reason: str) -> RouteResult:
-    """A routed account must agree with the event's currency: no conversion is guessed."""
+def _checked(account: Account, event: LiveEvent, reason: str, allow_foreign: bool = False) -> RouteResult:
+    """A routed account must agree with the event's currency unless the caller converts."""
     if event.currency and event.currency.upper() != account.currency.upper():
-        return RouteResult(None, "currency_mismatch")
+        return (
+            RouteResult(account, "foreign_currency")
+            if allow_foreign
+            else RouteResult(None, "currency_mismatch")
+        )
     return RouteResult(account, reason)

@@ -9,7 +9,9 @@ Adding a wording is a data change plus a test:
 1. Append a `NotificationPattern` to `PATTERNS` with a regex built from the fragments
    `{AMOUNT}` (currency before or after the number, any common number format), `{MERCHANT}`
    (the rest of the line, trailing full stop and date clause removed) or `{MERCHANT_INLINE}`
-   (a merchant followed by more words or a comma), and at least one `examples` string.
+   (a merchant followed by more words or a comma), optionally `{AMOUNT2}` (a second amount in
+   parentheses right after the first: the same payment in the card's currency), and at least one
+   `examples` string.
 2. `tests/connectors/test_viseca_notification.py` checks every example of every pattern
    automatically (it must parse to that pattern's kind and name), so a new pattern needs no new
    test code unless it is unusual.
@@ -51,6 +53,12 @@ Kind = Literal["purchase", "refund"]
 _CUR = r"[A-Za-z]{3}"
 # Currency before or after the number: `CHF 23.50`, `23.50 CHF`.
 AMOUNT_FRAGMENT = rf"(?:(?P<cur1>{_CUR})\s*(?P<amt1>{NUMBER})|(?P<amt2>{NUMBER})\s*(?P<cur2>{_CUR}))"
+# A second amount in parentheses after the first: `EUR 20.00 (CHF 19.40)`, `EUR 20.00 (entspricht CHF 19.40)`.
+# Some issuers state the booked amount in the card's currency next to the foreign one.
+_CONVERTED_WORDS = (
+    r"(?:entspricht|umgerechnet|ca\.?|=|~|equals|equivalent\s+to|converted(?:\s+to)?|approx\.?)?"
+)
+SECOND_AMOUNT_FRAGMENT = rf"\(\s*{_CONVERTED_WORDS}\s*(?:(?P<cur3>{_CUR})\s*(?P<amt3>{NUMBER})|(?P<amt4>{NUMBER})\s*(?P<cur4>{_CUR}))\s*\)"
 # The rest of the line up to a full stop or a date clause (`am 12.11.2026 um 14:03`).
 MERCHANT_FRAGMENT = (
     r"(?P<merchant>[^\n]+?)"
@@ -89,7 +97,8 @@ class NotificationPattern:
 
     def compile(self) -> re.Pattern[str]:
         return re.compile(
-            self.regex.replace("{AMOUNT}", AMOUNT_FRAGMENT)
+            self.regex.replace("{AMOUNT2}", SECOND_AMOUNT_FRAGMENT)
+            .replace("{AMOUNT}", AMOUNT_FRAGMENT)
             .replace("{MERCHANT_INLINE}", MERCHANT_INLINE_FRAGMENT)
             .replace("{MERCHANT}", MERCHANT_FRAGMENT),
             re.IGNORECASE | re.MULTILINE,
@@ -100,6 +109,55 @@ _PAY_DE = r"(?:Kartenzahlung|Zahlung|Transaktion|Einkauf|Belastung)"
 _PAY_EN = r"(?:Card\s+payment|Payment|Purchase|Transaction|Charge)"
 
 PATTERNS: tuple[NotificationPattern, ...] = (
+    NotificationPattern(
+        "de_you_paid_converted",
+        "purchase",
+        r"\b(?:Sie\s+haben|Du\s+hast)\s+{AMOUNT}\s*{AMOUNT2}\s+(?:bei|an|in)\s+{MERCHANT_INLINE}\s+bezahlt\b",
+        (
+            "Sie haben EUR 20.00 (CHF 19.40) bei Example Bakery bezahlt.",
+            "Sie haben EUR 20.00 (entspricht CHF 19.40) bei Example Bakery bezahlt.",
+        ),
+    ),
+    NotificationPattern(
+        "de_payment_at_converted",
+        "purchase",
+        rf"\b{_PAY_DE}(?:\s+(?:über|von))?\s*[:\-]?\s*{{AMOUNT}}\s*{{AMOUNT2}}\s+(?:bei|an|in|für)\s+{{MERCHANT}}",
+        (
+            "Kartenzahlung: EUR 20.00 (CHF 19.40) bei Example Kiosk",
+            "Zahlung von 20,00 EUR (umgerechnet 19,40 CHF) bei Example Garage am 12.11.2026 um 14:03",
+        ),
+    ),
+    NotificationPattern(
+        "de_refund_converted",
+        "refund",
+        r"\b(?:Rückerstattung|Rueckerstattung|Rückzahlung|Erstattung|Gutschrift)(?:\s+(?:über|von))?\s*[:\-]?\s*"
+        r"{AMOUNT}\s*{AMOUNT2}\s+(?:von|durch|bei|aus)\s+{MERCHANT}",
+        ("Rückerstattung von EUR 12.00 (CHF 11.60) von Example Shop",),
+    ),
+    NotificationPattern(
+        "en_you_paid_converted",
+        "purchase",
+        r"\bYou\s+(?:paid|spent)\s+{AMOUNT}\s*{AMOUNT2}\s+(?:at|to|in)\s+{MERCHANT}",
+        (
+            "You paid EUR 20.00 (CHF 19.40) at Example Bakery",
+            "You paid EUR 20.00 (equivalent to CHF 19.40) at Example Bakery",
+        ),
+    ),
+    NotificationPattern(
+        "en_payment_at_converted",
+        "purchase",
+        rf"\b{_PAY_EN}(?:\s+of)?\s*[:\-]?\s*{{AMOUNT}}\s*{{AMOUNT2}}\s+(?:at|to|in|with)\s+{{MERCHANT}}",
+        (
+            "Card payment: EUR 20.00 (CHF 19.40) at Example Kiosk",
+            "Payment of EUR 7.00 (approx. CHF 6.80) at Example Cafe on 12.11.2026 at 09:15",
+        ),
+    ),
+    NotificationPattern(
+        "en_refund_converted",
+        "refund",
+        r"\b(?:Refund|Credit)(?:\s+of)?\s*[:\-]?\s*{AMOUNT}\s*{AMOUNT2}\s+(?:from|at|by)\s+{MERCHANT}",
+        ("Refund of EUR 12.00 (CHF 11.60) from Example Shop",),
+    ),
     NotificationPattern(
         "de_you_paid",
         "purchase",
@@ -172,6 +230,21 @@ class CardNotification:
     currency: str
     merchant: str | None
     card_last4: str | None
+    second_amount: Decimal | None = None  # the same payment in a second currency, when the text states it
+    second_currency: str | None = None
+
+
+def _second(found: re.Match[str]) -> tuple[Decimal | None, str | None]:
+    groups = found.groupdict()
+    raw = groups.get("amt3") or groups.get("amt4")
+    currency = groups.get("cur3") or groups.get("cur4")
+    if not raw or not currency:
+        return None, None
+    try:
+        value = parse_number(raw)
+    except ValueError:
+        return None, None
+    return (value, currency.upper()) if value > 0 else (None, None)
 
 
 def _groups(found: re.Match[str]) -> tuple[str, str]:
@@ -215,6 +288,7 @@ def match_text(text: str, patterns: tuple[NotificationPattern, ...] | None = Non
         if amount <= 0:
             continue
         merchant = (found.groupdict().get("merchant") or "").strip(" ,;:-") or None
+        second_amount, second_currency = _second(found)
         return CardNotification(
             pattern=pattern.name,
             kind=pattern.kind,
@@ -222,6 +296,8 @@ def match_text(text: str, patterns: tuple[NotificationPattern, ...] | None = Non
             currency=currency,
             merchant=merchant[:MERCHANT_MAX] if merchant else None,
             card_last4=last4,
+            second_amount=second_amount,
+            second_currency=second_currency,
         )
     return None
 
@@ -238,7 +314,7 @@ class VisecaNotification:
     account_kind: ClassVar[AccountKind] = AccountKind.CARD
     institution: ClassVar[str | None] = "Viseca"
     MATCH_POLICY: ClassVar[MatchPolicy] = CARD_POLICY
-    parser_version: ClassVar[int] = 1
+    parser_version: ClassVar[int] = 2
     mail_senders: ClassVar[tuple[str, ...]] = ()
 
     def _event(self, source: str, external_id: str, at: dt.datetime, text: str) -> LiveEvent | None:
@@ -256,6 +332,8 @@ class VisecaNotification:
             card_last4=found.card_last4,
             account_label=None,
             balance_after=None,
+            second_amount=found.second_amount,
+            second_currency=found.second_currency,
         )
 
     def parse_push(self, payload: PushPayload) -> LiveEvent | None:

@@ -122,7 +122,7 @@ async def test_unrouted_goes_to_review(db, user_id):
     queue = await review.get_queue(db, user_id)
     item = next(i for i in queue.items if i.kind == "notification")
     assert item.id == note.id and item.reason == "unrouted"
-    assert item.actions == ["assign_account", "dismiss"]
+    assert item.actions == ["assign_account", "reparse", "dismiss"]
 
 
 async def test_no_label_with_two_bank_accounts_is_never_guessed(db, user_id):

@@ -49,6 +49,8 @@ class TransactionResponse(BaseModel):
     currency: str
     original_amount: MoneyOut | None
     original_currency: str | None
+    # True while `amount` is an estimate (about CHF 19.40) that the statement line will replace.
+    amount_estimated: bool = False
     category_id: str | None
     category_name: str | None = None
     parent_category_name: str | None = None
