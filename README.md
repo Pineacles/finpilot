@@ -30,7 +30,7 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
 - **Portfolio**: positions and trades with live Yahoo Finance quotes, staleness and FX warnings,
   asset-type classification (equity, ETF, index, ...), value timeline and price charts, and an
   optional public read-only share link.
-- **Gmail poller**: reads bank notification emails over IMAP and records the transactions.
+- **Mail reader**: reads bank and card notification mails over IMAP (any provider) and records the payments; see `docs/mail-reader.md`.
 - **Planning**: monthly and yearly statistics, budgets, savings goals with milestones, recurring
   payment detection with an upcoming-payments view, and a watchlist.
 - **Customizable dashboard**: widget registry with per-user visibility and order.
@@ -47,7 +47,7 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
 | Database | PostgreSQL 17 |
 | Auth | server-side sessions in an HttpOnly cookie for the UI (argon2id, optional TOTP), scoped per-user API keys for the agent API |
 | ML | scikit-learn, thefuzz |
-| External | Yahoo Finance, Anthropic / OpenAI-compatible LLM, Gmail IMAP |
+| External | Yahoo Finance, Anthropic / OpenAI-compatible LLM, your mail provider's IMAP |
 | Infra | Docker Compose, GitHub Actions (ruff, mypy, pytest, tsc, eslint, build, audits, smoke test) |
 
 Login lockout: five failed password or TOTP attempts lock new logins for that account for 15 minutes (the lock never grows; failures are forgotten after 24 hours; signed-in sessions are unaffected). To end a lock at once run `python -m app.cli unlock-user --email you@example.com` (the CLI ships with the user lifecycle package).
@@ -82,7 +82,7 @@ docker compose exec api python -m app.cli create-user --email you@example.com --
 
 Open the web port (`http://127.0.0.1:3010` by default; published on loopback only) and sign in.
 `docker compose ps` shows all three services `healthy`. `.env` is created with mode 600; back up
-`TOKEN_ENCRYPTION_KEY` from it (stored Gmail, AI and agent credentials cannot be decrypted without
+`TOKEN_ENCRYPTION_KEY` from it (stored mail, AI and agent credentials cannot be decrypted without
 it). `check-config` prints every problem with its variable name and exits non-zero, so it is safe to
 run again after editing `.env`.
 

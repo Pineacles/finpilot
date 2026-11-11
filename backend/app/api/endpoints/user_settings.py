@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
+from app.mail import config as mail_config
 from app.models.user import User
 from app.schemas.user_settings import (
     AiTestResponse,
@@ -67,9 +68,18 @@ async def get_settings(
                 "label": "Agent",
                 "keys": ["agent_endpoint", "agent_auth_header"],
             },
-            "gmail": {
-                "label": "Gmail (Bank Notifications)",
-                "keys": ["gmail_address", "gmail_app_password", "gmail_sender_filter", "gmail_poll_interval"],
+            "gmail": {  # group key kept until the PWA; the keys are generic IMAP settings
+                "label": "Mail (Bank Notifications)",
+                "keys": [
+                    "mail_imap_host",
+                    "mail_imap_port",
+                    "mail_username",
+                    "mail_password",
+                    "mail_folder",
+                    "mail_sender_overrides",
+                    "mail_trusted_authserv",
+                    "mail_poll_minutes",
+                ],
             },
         },
     }
@@ -99,6 +109,10 @@ async def update_settings(
         _validate_url_setting(valid["ai_endpoint"], "ai_endpoint")
     if "ai_search_url" in valid:
         _validate_url_setting(valid["ai_search_url"], "ai_search_url")
+    try:
+        mail_config.validate_updates(valid)
+    except mail_config.MailConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await set_many(db, user.id, valid)
     return {"status": "ok", "updated": list(valid.keys())}
 

@@ -78,8 +78,9 @@ ignore = ["S101"]
     "E712", "E741", "F821", "F841", "PT028", "RUF001", "RUF005", "RUF059", "S105",
     "S106", "S311", "S324", "SIM103", "SIM105", "SIM108", "UP042",
 ]
-# imaplib is replaced by the mail package.
-"app/services/gmail_poller.py" = ["TID251"]
+# imaplib is confined to the mail package.
+"app/mail/imap_client.py" = ["TID251"]
+"tests/mail/*.py" = ["TID251"]  # the fake server raises imaplib errors
 "alembic/versions/*.py" = ["E501"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -124,7 +125,6 @@ module = [
     "app.core.client_ip",
     "app.core.database",
     "app.main",
-    "app.services.gmail_poller",
     "app.services.defaults",
     "app.services.seed_merchants",
     "app.services.stats",

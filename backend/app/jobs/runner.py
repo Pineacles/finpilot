@@ -79,6 +79,7 @@ async def execute_job(
     user_id: str | None,
     *,
     clock: Callable[[], dt.datetime] = utcnow,
+    manual: bool = False,
 ) -> RunOutcome:
     """Run `job` once on `db` and record it. Never raises (except for cancellation, which is
     recorded as a failed run first): the caller's loop must survive any job."""
@@ -94,7 +95,8 @@ async def execute_job(
     error: str | None = None
     try:
         result = await asyncio.wait_for(
-            job.run(db, JobContext(job=job.name, user_id=user_id, now=started)), timeout=job.timeout_s
+            job.run(db, JobContext(job=job.name, user_id=user_id, now=started, manual=manual)),
+            timeout=job.timeout_s,
         )
         await db.commit()
         status, items, error = result.status, result.items, result.note

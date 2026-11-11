@@ -14,3 +14,10 @@ class GmailPollResponse(BaseModel):
     new_transactions: int
     balance: MoneyOut | None
     errors: list[str]
+
+
+class MailTestResponse(BaseModel):
+    ok: bool
+    stage: str
+    error_class: str | None
+    message: str

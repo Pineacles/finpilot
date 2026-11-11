@@ -69,16 +69,16 @@ async def test_sensitive_settings_encrypted_at_rest(db, user_id, monkeypatch):
     from app.models.settings import UserSetting
 
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
-    await settings_svc.set_setting(db, user_id, "gmail_app_password", "abcd efgh ijkl mnop")
-    await settings_svc.set_setting(db, user_id, "gmail_address", "me@example.com")
+    await settings_svc.set_setting(db, user_id, "mail_password", "abcd efgh ijkl mnop")
+    await settings_svc.set_setting(db, user_id, "mail_username", "me@example.com")
     raw = {r.key: r.value for r in (await db.execute(select(UserSetting))).scalars()}
-    assert raw["gmail_app_password"].startswith(crypto.PREFIX)
-    assert "abcd" not in raw["gmail_app_password"]
-    assert raw["gmail_address"] == "me@example.com"
-    assert await settings_svc.get_setting(db, user_id, "gmail_app_password") == "abcd efgh ijkl mnop"
+    assert raw["mail_password"].startswith(crypto.PREFIX)
+    assert "abcd" not in raw["mail_password"]
+    assert raw["mail_username"] == "me@example.com"
+    assert await settings_svc.get_setting(db, user_id, "mail_password") == "abcd efgh ijkl mnop"
 
     # legacy plaintext row still reads back
-    row = (await db.execute(select(UserSetting).where(UserSetting.key == "gmail_app_password"))).scalar_one()
+    row = (await db.execute(select(UserSetting).where(UserSetting.key == "mail_password"))).scalar_one()
     row.value = "plain-legacy"
     await db.commit()
-    assert await settings_svc.get_setting(db, user_id, "gmail_app_password") == "plain-legacy"
+    assert await settings_svc.get_setting(db, user_id, "mail_password") == "plain-legacy"

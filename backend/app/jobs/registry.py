@@ -26,6 +26,7 @@ JOB_MODULES = (
     "app.jobs.raw_purge",
     "app.jobs.pending_expiry",
     "app.jobs.backup_check",
+    "app.jobs.mail_poll",
 )
 
 
@@ -71,6 +72,7 @@ class JobContext:
     job: str
     user_id: str | None
     now: dt.datetime
+    manual: bool = False  # started by a person (CLI, sync endpoint) rather than by the schedule
 
 
 @dataclass(frozen=True, slots=True)

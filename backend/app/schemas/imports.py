@@ -42,7 +42,7 @@ class BatchDetail(BatchSummary):
 
 
 class ReviewItem(BaseModel):
-    kind: str  # batch | card_statement | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule
+    kind: str  # batch | card_statement | transaction | deleted_transaction | notification | balance_observation | expired_pending | rule | mail_connection
     id: str
     reason: str
     account_id: str | None = None
