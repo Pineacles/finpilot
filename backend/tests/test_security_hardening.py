@@ -82,14 +82,3 @@ async def test_sensitive_settings_encrypted_at_rest(db, user_id, monkeypatch):
     row.value = "plain-legacy"
     await db.commit()
     assert await settings_svc.get_setting(db, user_id, "gmail_app_password") == "plain-legacy"
-
-
-async def test_no_key_means_plaintext(db, user_id, monkeypatch):
-    from sqlalchemy import select
-
-    from app.models.settings import UserSetting
-
-    monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", "")
-    await settings_svc.set_setting(db, user_id, "agent_auth_header", "tok123")
-    row = (await db.execute(select(UserSetting))).scalar_one()
-    assert row.value == "tok123"

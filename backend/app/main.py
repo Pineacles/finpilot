@@ -2,8 +2,6 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from slowapi import _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
 
 from app.api.endpoints import (
     agent,
@@ -25,6 +23,8 @@ from app.api.endpoints import (
     watchlist,
 )
 from app.core.config import settings
+from app.core.errors import register_error_handlers
+from app.core.headers import SecurityHeadersMiddleware
 from app.core.ratelimit import limiter
 from app.services.gmail_scheduler import (
     start_scheduler as start_gmail_scheduler,
@@ -36,53 +36,55 @@ from app.services.gmail_scheduler import (
 logger = logging.getLogger(__name__)
 
 
-def _validate_settings() -> None:
-    """Raise a clear error at startup if critical settings are misconfigured."""
-    if not settings.TOKEN_ENCRYPTION_KEY.strip():
-        logger.warning(
-            "TOKEN_ENCRYPTION_KEY is empty: Gmail, AI and agent credentials "
-            "are stored in plaintext in the database. Set a Fernet key to encrypt them."
-        )
+def _log_startup_warnings() -> None:
+    """Settings are validated when `Settings()` is built (refuses to start); log what is merely risky."""
+    for message in settings.startup_warnings():
+        logger.warning(message)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _validate_settings()
+    _log_startup_warnings()
     start_gmail_scheduler()
     yield
     stop_gmail_scheduler()
 
 
-# Disable interactive API docs in production (set ENVIRONMENT=production in .env to activate)
-_docs_url = None if settings.ENVIRONMENT == "production" else "/docs"
-_redoc_url = None if settings.ENVIRONMENT == "production" else "/redoc"
+def create_app(environment: str | None = None) -> FastAPI:
+    """Build the app. Interactive docs and the OpenAPI schema exist only in development."""
+    development = (environment or settings.ENVIRONMENT) == "development"
+    app = FastAPI(
+        title="FinPilot",
+        description="Finance & Stock Dashboard API",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if development else None,
+        redoc_url="/redoc" if development else None,
+        openapi_url="/openapi.json" if development else None,
+    )
 
-app = FastAPI(
-    title="FinPilot",
-    description="Finance & Stock Dashboard API",
-    version="0.1.0",
-    lifespan=lifespan,
-    docs_url=_docs_url,
-    redoc_url=_redoc_url,
-)
+    app.state.limiter = limiter
+    register_error_handlers(app)
+    app.add_middleware(SecurityHeadersMiddleware)
 
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(agent_keys.router)
+    app.include_router(dashboard.router)
+    app.include_router(portfolio.router)
+    app.include_router(sync.router)
+    app.include_router(transactions.router)
+    app.include_router(finance.router)
+    app.include_router(agent.router)
+    app.include_router(user_settings.router)
+    app.include_router(stats.router)
+    app.include_router(csv_import.router)
+    app.include_router(categorize.router)
+    app.include_router(merchants.router)
+    app.include_router(docs.router)
+    app.include_router(portfolio_sharing.public_router)
+    app.include_router(watchlist.router)
+    return app
 
-app.include_router(health.router)
-app.include_router(auth.router)
-app.include_router(agent_keys.router)
-app.include_router(dashboard.router)
-app.include_router(portfolio.router)
-app.include_router(sync.router)
-app.include_router(transactions.router)
-app.include_router(finance.router)
-app.include_router(agent.router)
-app.include_router(user_settings.router)
-app.include_router(stats.router)
-app.include_router(csv_import.router)
-app.include_router(categorize.router)
-app.include_router(merchants.router)
-app.include_router(docs.router)
-app.include_router(portfolio_sharing.public_router)
-app.include_router(watchlist.router)
+
+app = create_app()

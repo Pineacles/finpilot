@@ -16,7 +16,8 @@ class UserSetting(Base):
     key: Mapped[str] = mapped_column(String(100), nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     # Set from the registry in services/settings.py, never from request input.
-    is_secret: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # No default: every caller states it.
+    is_secret: Mapped[bool] = mapped_column(Boolean, nullable=False)
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc, server_default=NOW
     )

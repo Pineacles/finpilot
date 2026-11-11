@@ -156,7 +156,8 @@ The agent can do a lot, but not everything a logged-in user can do:
 ## Authoritative schema
 
 `GET /openapi.json` is the source of truth for exact request/response
-fields and status codes for every route (including the ones below). This
+fields and status codes for every route (including the ones below); it is
+served only by development instances (ENVIRONMENT=development). This
 document is generated directly from the running app's routes, so it cannot
 go stale the way a hand-written reference can, but it intentionally stays
 high-level (path, method, one-line summary).
@@ -204,7 +205,7 @@ def render_json(app: FastAPI) -> dict:
         "title": "FinPilot Agent API",
         "description": "Gateway for an AI agent to read the user's full financial state and fix data mistakes.",
         "base_url": "https://your-finpilot-domain.example.com/api/agent",
-        "authoritative_schema": "GET /openapi.json: full request/response schemas for every route",
+        "authoritative_schema": "GET /openapi.json (development instances only): full request/response schemas for every route",
         "auth": {
             "header": "X-API-Key: <user_api_key>",
         },
@@ -228,7 +229,7 @@ def render_summary(app: FastAPI) -> dict:
             f"{info.methods[0] if info.methods else '?'} {info.path}: {info.summary}" for info in groups[key]
         ]
     summary["_meta"] = [
-        "GET /openapi.json is the source of truth for exact request/response schemas.",
+        "GET /openapi.json (development instances only) is the source of truth for exact request/response schemas.",
         "This summary is generated directly from app.routes (see GET /api/docs/agent for the full reference).",
     ]
     return summary

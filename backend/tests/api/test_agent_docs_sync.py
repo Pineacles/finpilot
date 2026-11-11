@@ -3,8 +3,8 @@ live route table (app.services.docs_service), so every route they document
 must exist on the app, and every /api/agent route must be documented.
 This is the regression guard that makes stale docs structurally impossible.
 
-Uses FastAPI's TestClient without the lifespan context (no DB, no
-SECRET_KEY validation needed: the docs endpoints are pure introspection).
+Uses FastAPI's TestClient without the lifespan context (no DB: the docs
+endpoints are pure introspection).
 """
 
 from __future__ import annotations
@@ -13,13 +13,18 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from app.api.deps.auth import agent_key_or_session
 from app.main import app
 from app.services import docs_service
 
 
 @pytest.fixture(scope="module")
-def client() -> TestClient:
-    return TestClient(app)
+def client():
+    """Authentication is stubbed out here: these tests only check the generated content.
+    (Authentication of the docs routes is tested in tests/test_production_defaults.py.)"""
+    app.dependency_overrides[agent_key_or_session] = lambda: None
+    yield TestClient(app)
+    app.dependency_overrides.pop(agent_key_or_session, None)
 
 
 def _live_agent_routes() -> set[tuple[str, str]]:

@@ -200,12 +200,12 @@ def test_startup_warns_without_encryption_key(monkeypatch, caplog):
 
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", "")
     with caplog.at_level(logging.WARNING):
-        main._validate_settings()
+        main._log_startup_warnings()
     assert "TOKEN_ENCRYPTION_KEY is empty" in caplog.text
     caplog.clear()
     monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
     with caplog.at_level(logging.WARNING):
-        main._validate_settings()
+        main._log_startup_warnings()
     assert "TOKEN_ENCRYPTION_KEY" not in caplog.text
 
 
