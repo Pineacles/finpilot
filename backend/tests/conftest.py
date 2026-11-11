@@ -16,6 +16,7 @@ import os
 # The app refuses to start with production defaults and no secrets; the suite runs as ENVIRONMENT=test.
 # Must be set before any `app` module is imported (settings are built at import).
 os.environ.setdefault("ENVIRONMENT", "test")
+os.environ.setdefault("JOBS_ENABLED", "false")
 
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator

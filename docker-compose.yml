@@ -71,10 +71,18 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANALYSIS_MODEL: ${ANALYSIS_MODEL:-claude-haiku-4-5-20251001}
       CLASSIFIER_MODEL_DIR: /data/models
+      JOBS_ENABLED: ${JOBS_ENABLED:-true}
+      JOBS_TICK_SECONDS: ${JOBS_TICK_SECONDS:-15}
+      JOBS_JITTER_SECONDS: ${JOBS_JITTER_SECONDS:-30}
+      RAW_PAYLOAD_RETENTION_DAYS: ${RAW_PAYLOAD_RETENTION_DAYS:-90}
+      BACKUP_STALE_HOURS: ${BACKUP_STALE_HOURS:-36}
+      BACKUP_STATUS_FILE: /backups/.last_success
     ports:
       - "${BIND_HOST:-127.0.0.1}:${API_PORT:-8001}:8000"
     volumes:
       - classifier_models:/data/models
+      # The backup service's marker file, read-only. Empty volume when the backup profile is unused.
+      - backups:/backups:ro
     tmpfs:
       - /tmp
     depends_on:
