@@ -22,7 +22,18 @@ export default function LoginPage() {
   // Only same-site relative paths; anything else goes to the dashboard.
   const goNext = () => {
     const next = new URLSearchParams(window.location.search).get("next") || "/";
-    router.push(next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/");
+    // Only ever navigate within this site: resolve against our own origin and
+    // refuse anything that lands elsewhere or carries control characters.
+    let target = "/";
+    if (!/[\u0000-\u001f\\]/.test(next)) {
+      try {
+        const url = new URL(next, window.location.origin);
+        if (url.origin === window.location.origin) target = url.pathname + url.search;
+      } catch {
+        target = "/";
+      }
+    }
+    router.push(target);
   };
 
   // The session cookie is SameSite=Strict, so a first navigation from another
