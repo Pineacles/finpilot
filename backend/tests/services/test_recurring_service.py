@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from tests.fixtures.users import ensure_user
 from app.models.finance import Category
 from app.schemas.finance import RecurringExpenseCreate, RecurringExpenseUpdate
 from app.services import recurring_service
@@ -38,6 +39,7 @@ async def test_list_recurring_scoped_to_user(db, user_id):
     await recurring_service.create_recurring(db, user_id, RecurringExpenseCreate(
         name="Netflix", amount=15.90, frequency="monthly", next_due_date=date(2026, 8, 1),
     ))
+    await ensure_user(db, "other-user")
     await recurring_service.create_recurring(db, "other-user", RecurringExpenseCreate(
         name="Spotify", amount=9.90, frequency="monthly", next_due_date=date(2026, 8, 1),
     ))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.fixtures.users import ensure_user
 from app.services import import_profile_service
 from app.services.import_profile_service import ImportProfileNotFoundError
 
@@ -25,6 +26,7 @@ async def test_create_and_list_profiles(db, user_id):
 
 async def test_profiles_scoped_per_user(db, user_id):
     await import_profile_service.create_profile(db, user_id, "Mine", None, SAMPLE_MAPPING)
+    await ensure_user(db, "other-user")
     await import_profile_service.create_profile(db, "other-user", "Theirs", None, SAMPLE_MAPPING)
 
     mine = await import_profile_service.list_profiles(db, user_id)
@@ -43,6 +45,7 @@ async def test_delete_profile_not_found_raises(db, user_id):
 
 
 async def test_delete_profile_scoped_to_owner(db, user_id):
+    await ensure_user(db, "other-user")
     created = await import_profile_service.create_profile(db, "other-user", "Theirs", None, SAMPLE_MAPPING)
     with pytest.raises(ImportProfileNotFoundError):
         await import_profile_service.delete_profile(db, user_id, created.id)

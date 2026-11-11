@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from tests.fixtures.users import ensure_user
 from app.models.account import Account
 from app.models.finance import Category, Transaction
 from app.models.merchant import Merchant
@@ -14,6 +15,7 @@ from app.services.transaction_service import TransactionNotFoundError
 
 
 async def _make_account(db, user_id: str, name: str = "Bank") -> Account:
+    await ensure_user(db, user_id)
     acct = Account(user_id=user_id, name=name, type="bank", currency="CHF")
     db.add(acct)
     await db.flush()
@@ -21,6 +23,7 @@ async def _make_account(db, user_id: str, name: str = "Bank") -> Account:
 
 
 async def _make_category(db, user_id: str, name: str = "Groceries") -> Category:
+    await ensure_user(db, user_id)
     cat = Category(user_id=user_id, name=name, type="expense")
     db.add(cat)
     await db.flush()

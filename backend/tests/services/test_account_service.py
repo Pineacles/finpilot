@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
+from tests.fixtures.users import ensure_user
 from app.models.account import Account
 from app.models.finance import Transaction
 from app.services import account_service
@@ -12,6 +13,7 @@ from app.services.account_service import AccountNotFoundError
 
 
 async def _make_account(db, user_id: str, type_: str = "bank", name: str = "Bank", **kwargs) -> Account:
+    await ensure_user(db, user_id)
     acct = Account(user_id=user_id, name=name, type=type_, currency="CHF", **kwargs)
     db.add(acct)
     await db.flush()

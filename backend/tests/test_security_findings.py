@@ -100,7 +100,6 @@ async def test_poll_logs_no_amounts_and_skips_unverified(db, user_id, monkeypatc
     await settings_svc.set_setting(db, user_id, "gmail_address", "me@example.com")
     await settings_svc.set_setting(db, user_id, "gmail_app_password", "pw")
     from app.models.account import Account
-    db.add(User(id=user_id, email="u@t.test", password_hash="x", api_key="k", display_name="U"))
     await db.commit()
     caplog.set_level(logging.DEBUG, logger="app")
     result = await gmail_poller.poll_gmail(db, user_id)
@@ -133,7 +132,6 @@ async def test_poll_verified_mail_creates_txn_without_logging_amounts(db, user_i
     monkeypatch.setattr(gmail_poller.imaplib, "IMAP4_SSL", FakeIMAP)
     await settings_svc.set_setting(db, user_id, "gmail_address", "me@example.com")
     await settings_svc.set_setting(db, user_id, "gmail_app_password", "pw")
-    db.add(User(id=user_id, email="u@t.test", password_hash="x", api_key="k", display_name="U"))
     await db.commit()
     caplog.set_level(logging.DEBUG, logger="app")
     result = await gmail_poller.poll_gmail(db, user_id)
@@ -156,7 +154,7 @@ async def test_api_key_lookup_uses_hash(db, user_id):
     from app.api.deps.auth import get_user_by_api_key
 
     key = generate_api_key()
-    db.add(User(id=user_id, email="u@t.test", password_hash="x", api_key=hash_api_key(key), display_name="U"))
+    (await db.get(User, user_id)).api_key = hash_api_key(key)
     await db.commit()
     assert (await get_user_by_api_key(x_api_key=key, db=db)).id == user_id
     with pytest.raises(HTTPException):
@@ -168,8 +166,8 @@ async def test_api_key_lookup_uses_hash(db, user_id):
 async def test_regenerate_returns_key_once_and_stores_hash(db, user_id):
     from app.api.endpoints.user_settings import regenerate_api_key
 
-    user = User(id=user_id, email="u@t.test", password_hash="x", api_key="old", display_name="U")
-    db.add(user)
+    user = await db.get(User, user_id)
+    user.api_key = "old"
     await db.commit()
     out = await regenerate_api_key(user=user, db=db)
     assert user.api_key == hash_api_key(out["api_key"])
