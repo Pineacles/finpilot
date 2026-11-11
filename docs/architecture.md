@@ -76,4 +76,8 @@ Routes: `/` (widget dashboard), `/portfolio`, `/transactions`, `/stats`, `/budge
 
 Ports bind to loopback by default, login and sensitive routes are rate limited using a
 trusted-proxy-aware client IP, user-supplied AI and search URLs pass an SSRF guard, and stored
-Gmail, AI and agent credentials are encrypted with `TOKEN_ENCRYPTION_KEY` when it is set.
+Gmail, AI and agent credentials are always encrypted with `TOKEN_ENCRYPTION_KEY` (there is no plaintext
+mode) and the settings API only ever returns the constant mask `********` for them. Production is the
+default environment and refuses to start without an encryption key, https `APP_ORIGINS` and secure
+cookies; interactive docs and `/openapi.json` exist only in development, `/api/docs/agent*` needs an
+agent key or a session, and the public share routes are rate limited and bounded.

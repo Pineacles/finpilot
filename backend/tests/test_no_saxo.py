@@ -13,10 +13,5 @@ def test_no_saxo_routes() -> None:
 
 
 def test_no_saxo_setting_keys() -> None:
-    keys = (
-        set(settings_svc.SETTING_KEYS)
-        | settings_svc.ENCRYPTED_KEYS
-        | settings_svc.SENSITIVE_KEYS
-        | settings_svc.HIDDEN_KEYS
-    )
+    keys = set(settings_svc.SETTING_KEYS) | settings_svc.SECRET_KEYS | settings_svc.HIDDEN_KEYS
     assert [k for k in keys if "saxo" in k.lower()] == []

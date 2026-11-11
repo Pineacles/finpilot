@@ -1,10 +1,47 @@
+import ipaddress
+from urllib.parse import urlsplit
+
+from cryptography.fernet import Fernet
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
+
+ENVIRONMENTS = ("production", "development", "test")
+LOOPBACK_BIND_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+def fernet_keys_problem(keys: str) -> str | None:
+    """Why `keys` (comma-separated Fernet keys) is unusable, or None when every key parses."""
+    parts = [k.strip() for k in keys.split(",") if k.strip()]
+    if not parts:
+        return "it is empty"
+    for part in parts:
+        try:
+            Fernet(part.encode())
+        except (ValueError, TypeError):
+            return "it contains a value that is not a valid Fernet key (32 url-safe base64 bytes)"
+    return None
+
+
+def _bad_origin(origin: str) -> bool:
+    parts = urlsplit(origin.strip())
+    return parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/")
+
+
+def is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://finpilot:finpilot_dev@localhost:5432/finpilot"
-    ENVIRONMENT: str = "development"
+    # production (default), development or test. Anything else refuses to start.
+    ENVIRONMENT: str = "production"
+    # Echo SQL statements to the log. Refused in production. Bound parameters are never logged.
+    SQL_ECHO: bool = False
 
     # ISO 4217 code used for new accounts and users when nothing else is given.
     DEFAULT_CURRENCY: str = "CHF"
@@ -13,8 +50,9 @@ class Settings(BaseSettings):
 
     # --- Authentication and sessions (P1-07) ---
     # Comma-separated origins the browser app is served from, for the CSRF
-    # Origin check (e.g. "http://localhost:3000,https://app.example.com").
-    # Empty = no browser origin is accepted, so cookie-authenticated writes fail closed.
+    # Origin check (e.g. "https://finpilot.example.com"). Required in production
+    # and there every origin must be https. Empty = no browser origin is accepted,
+    # so cookie-authenticated writes fail closed.
     APP_ORIGINS: str = ""
     # Secure cookie with the `__Host-` prefix. May be false only when ENVIRONMENT=development.
     COOKIE_SECURE: bool = True
@@ -23,15 +61,16 @@ class Settings(BaseSettings):
     # --- end authentication block ---
 
     # Fernet key(s) (comma-separated; the first encrypts, all decrypt) used to
-    # encrypt Gmail, AI and agent credentials at rest. Empty = they
-    # are stored in plaintext. Generate with:
+    # encrypt Gmail, AI and agent credentials at rest. Required in production;
+    # there is no plaintext mode. Generate with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     # Losing the key makes the encrypted settings unreadable (re-enter them).
     TOKEN_ENCRYPTION_KEY: str = ""
 
     # Hostnames that user-supplied AI/search URLs may reach even though they
     # resolve to private addresses (e.g. "ollama,searxng,host.docker.internal").
-    # Everything else must resolve to a public address (SSRF guard).
+    # Everything else must resolve to a public address (SSRF guard). Empty by default.
+    # DANGEROUS on a public deployment: every listed host is exempt from the guard.
     ALLOWED_PRIVATE_HOSTS: str = ""
 
     # Honour CF-Connecting-IP / X-Forwarded-For for rate limiting. Off by
@@ -39,6 +78,9 @@ class Settings(BaseSettings):
     # that sets or overwrites those headers (e.g. a Cloudflare tunnel in front
     # of the web container). Otherwise a client can pick its own rate bucket.
     TRUST_PROXY_HEADERS: bool = False
+    # Address the published API port is bound to on the host (docker-compose passes BIND_HOST).
+    # Only used for the startup warning about TRUST_PROXY_HEADERS; empty = unknown.
+    BIND_HOST: str = ""
 
     # AI Analysis
     ANTHROPIC_API_KEY: str = ""
@@ -47,10 +89,64 @@ class Settings(BaseSettings):
     model_config = {"env_file": ".env", "extra": "ignore"}
 
     @model_validator(mode="after")
-    def _cookie_secure_only_relaxed_in_development(self) -> "Settings":
+    def _check_environment_rules(self) -> "Settings":
+        """Refuse to start with a configuration that is unsafe for the environment.
+
+        Every problem is collected so one start attempt names all of them.
+        """
+        if self.ENVIRONMENT not in ENVIRONMENTS:
+            raise ValueError(
+                f"ENVIRONMENT={self.ENVIRONMENT!r} is not valid: use one of {', '.join(ENVIRONMENTS)}"
+            )
+        problems: list[str] = []
+        production = self.ENVIRONMENT == "production"
         if not self.COOKIE_SECURE and self.ENVIRONMENT != "development":
-            raise ValueError("COOKIE_SECURE=false is allowed only with ENVIRONMENT=development")
+            problems.append("COOKIE_SECURE=false is allowed only with ENVIRONMENT=development")
+        if production and self.SQL_ECHO:
+            problems.append("SQL_ECHO=true is not allowed with ENVIRONMENT=production")
+        key = self.TOKEN_ENCRYPTION_KEY.strip()
+        if key or production:
+            reason = fernet_keys_problem(key)
+            if reason:
+                problems.append(
+                    f"TOKEN_ENCRYPTION_KEY is unusable: {reason}. Generate one with: "
+                    'python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
+                )
+        if production:
+            origins = [o for o in self.APP_ORIGINS.split(",") if o.strip()]
+            if not origins:
+                problems.append(
+                    "APP_ORIGINS is required in production: set it to the https origin(s) the app is "
+                    "served from, e.g. https://finpilot.example.com"
+                )
+            elif any(_bad_origin(o) for o in origins):
+                problems.append("APP_ORIGINS must contain only https origins (scheme and host, no path)")
+        if problems:
+            raise ValueError("; ".join(problems))
         return self
+
+    def startup_warnings(self) -> list[str]:
+        """Non-fatal configuration problems, logged at startup."""
+        warnings: list[str] = []
+        if self.TRUST_PROXY_HEADERS and self.BIND_HOST and not is_loopback_host(self.BIND_HOST):
+            warnings.append(
+                f"TRUST_PROXY_HEADERS=true while BIND_HOST={self.BIND_HOST} is not loopback: anything that "
+                "can reach the port directly can forge its client IP and dodge rate limits. "
+                "Bind to 127.0.0.1 and put the trusted proxy in front."
+            )
+        if self.TRUST_PROXY_HEADERS and self.ENVIRONMENT == "production" and not self.BIND_HOST:
+            warnings.append(
+                "TRUST_PROXY_HEADERS=true: make sure the only path to the app is a trusted reverse "
+                "proxy and the ports are bound to loopback (set BIND_HOST to let this check run)."
+            )
+        if self.ALLOWED_PRIVATE_HOSTS.strip() and self.ENVIRONMENT == "production":
+            warnings.append(
+                "ALLOWED_PRIVATE_HOSTS is set: those hosts bypass the SSRF guard. "
+                "Dangerous on a public deployment."
+            )
+        if not self.TOKEN_ENCRYPTION_KEY.strip():
+            warnings.append("TOKEN_ENCRYPTION_KEY is empty: storing credentials (secret settings) will fail.")
+        return warnings
 
 
 settings = Settings()

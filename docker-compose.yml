@@ -23,16 +23,17 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finpilot}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-finpilot}
-      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
-      ENVIRONMENT: ${ENVIRONMENT:-development}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      APP_ORIGINS: ${APP_ORIGINS:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-CHF}
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Zurich}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3010}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANALYSIS_MODEL: ${ANALYSIS_MODEL:-claude-haiku-4-5-20251001}
-      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?TOKEN_ENCRYPTION_KEY must be set in .env (generate one with python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")}
       ALLOWED_PRIVATE_HOSTS: ${ALLOWED_PRIVATE_HOSTS:-}
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      BIND_HOST: ${BIND_HOST:-127.0.0.1}
       CLASSIFIER_MODEL_DIR: /data/models
     ports:
       - "${BIND_HOST:-127.0.0.1}:${API_PORT:-8001}:8000"

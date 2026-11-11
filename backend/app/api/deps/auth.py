@@ -146,3 +146,15 @@ async def current_actor(
         return agent_keys.actor_for_key(row)
     ctx = await _cookie_session(request, db, SessionState.ACTIVE)
     return Actor(kind=ActorKind.USER, user_id=ctx.user.id)
+
+
+async def agent_key_or_session(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Any valid agent key (every scope) or any active cookie session. For read-only reference routes."""
+    if x_api_key is not None:
+        await _key_from_header(request, db, x_api_key)
+        return
+    await _cookie_session(request, db, SessionState.ACTIVE)

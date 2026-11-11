@@ -3,7 +3,7 @@
 The API sits behind the Next.js proxy (and, in production, a Cloudflare
 tunnel), so the direct TCP peer is always the proxy. Forwarded headers are
 honoured only when TRUST_PROXY_HEADERS is enabled AND the direct peer is on a
-private/loopback network (the docker network or localhost); otherwise the peer
+private or loopback address (the docker network or localhost); otherwise the peer
 address itself is used, so a caller cannot spoof its own bucket.
 """
 
@@ -22,6 +22,8 @@ def _parse(value: str):
 
 
 def _is_internal(ip) -> bool:
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
 

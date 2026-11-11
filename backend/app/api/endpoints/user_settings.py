@@ -21,7 +21,14 @@ from app.services.categorize import (
     _parse_ai_results,
     load_ai_config,
 )
-from app.services.settings import HIDDEN_KEYS, SETTING_KEYS, get_all_settings, set_many
+from app.services.settings import (
+    HIDDEN_KEYS,
+    SETTING_KEYS,
+    delete_keys,
+    get_all_settings,
+    is_unchanged_secret,
+    set_many,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +82,11 @@ async def update_settings(
     db: AsyncSession = Depends(get_db),
 ):
     # Filter out unknown keys and internal state (tokens, verifiers)
-    valid = {k: v for k, v in body.settings.items() if k in SETTING_KEYS and k not in HIDDEN_KEYS}
+    valid = {
+        k: v
+        for k, v in body.settings.items()
+        if k in SETTING_KEYS and k not in HIDDEN_KEYS and not is_unchanged_secret(k, v)
+    }
     if "ai_provider" in valid and valid["ai_provider"] not in AI_PROVIDERS:
         raise HTTPException(
             status_code=400, detail="ai_provider must be one of '', 'anthropic', 'openai', 'custom'."
@@ -90,6 +101,19 @@ async def update_settings(
         _validate_url_setting(valid["ai_search_url"], "ai_search_url")
     await set_many(db, user.id, valid)
     return {"status": "ok", "updated": list(valid.keys())}
+
+
+@router.delete("/{key}", response_model=SettingsUpdateResponse)
+async def clear_setting(
+    key: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Clear one setting (the way to remove a secret, since an empty or masked PUT means no change)."""
+    if key not in SETTING_KEYS or key in HIDDEN_KEYS:
+        raise HTTPException(status_code=404, detail="Unknown setting")
+    await delete_keys(db, user.id, [key])
+    return {"status": "ok", "updated": [key]}
 
 
 @router.post("/ai/test", response_model=AiTestResponse)

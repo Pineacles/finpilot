@@ -112,11 +112,11 @@ async def test_external_ref_unique_per_user_account_source(db: AsyncSession, use
 
 async def test_user_settings_unique_key(db: AsyncSession, user: UserFactory) -> None:
     owner = await user()
-    db.add(UserSetting(user_id=owner.id, key="ai_model", value="a"))
+    db.add(UserSetting(user_id=owner.id, key="ai_model", value="a", is_secret=False))
     await db.flush()
-    await _rejected(db, UserSetting(user_id=owner.id, key="ai_model", value="b"))
+    await _rejected(db, UserSetting(user_id=owner.id, key="ai_model", value="b", is_secret=False))
     other = await user()
-    db.add(UserSetting(user_id=other.id, key="ai_model", value="b"))
+    db.add(UserSetting(user_id=other.id, key="ai_model", value="b", is_secret=False))
     await db.flush()
 
 

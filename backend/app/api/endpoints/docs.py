@@ -1,6 +1,7 @@
 """API documentation endpoints: the agent API reference, generated live.
 
 Available at (paths kept stable across the docs regeneration redesign):
+  (all need an agent key or a session)
   GET /api/docs/agent          → Markdown (full agent API reference)
   GET /api/docs/agent/json     → Structured JSON (grouped endpoint listing)
   GET /api/docs/agent/summary  → Quick one-line-per-endpoint summary
@@ -21,12 +22,14 @@ absent from these docs:
 These exclusions are intentional security boundaries, not gaps.
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import PlainTextResponse
 
+from app.api.deps.auth import agent_key_or_session
 from app.services import docs_service
 
-router = APIRouter(prefix="/api/docs", tags=["docs"])
+# Needs an agent key (any scope) or a signed-in session: the route list is not public.
+router = APIRouter(prefix="/api/docs", tags=["docs"], dependencies=[Depends(agent_key_or_session)])
 
 # Rendered docs are cached after the first request: route tables are fixed
 # once the app has started, so introspection output can't change until
@@ -46,7 +49,7 @@ def _cached(request: Request, kind: str, render):
 async def get_agent_docs(request: Request):
     """Full agent API reference in Markdown, generated from the live route
     table (auth, base URL, error shape, every /api/agent endpoint with its
-    summary). No authentication required."""
+    summary)."""
     return _cached(request, "markdown", docs_service.render_markdown)
 
 
@@ -55,7 +58,7 @@ async def get_agent_docs_json(request: Request):
     """Structured JSON listing of every /api/agent endpoint, grouped by
     resource, generated from the live route table, so it can't go stale.
     GET /openapi.json is the authoritative source for exact request/response
-    schemas. No authentication required."""
+    schemas."""
     return _cached(request, "json", docs_service.render_json)
 
 

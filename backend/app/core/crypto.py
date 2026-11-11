@@ -2,8 +2,9 @@
 
 Values are stored as ``enc:v1:<fernet token>``. Reads accept legacy plaintext
 (no prefix) so existing rows keep working until the migration encrypts them.
-With no TOKEN_ENCRYPTION_KEY configured, encryption is disabled and values are
-stored as before. Losing the key makes encrypted values unreadable: they read
+There is no plaintext mode: without a usable TOKEN_ENCRYPTION_KEY, storing a
+secret raises EncryptionNotConfigured (production refuses to start without one,
+see core/config.py). Losing the key makes encrypted values unreadable: they read
 back as empty and must be re-entered.
 """
 
@@ -17,6 +18,13 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 PREFIX = "enc:v1:"
+
+
+class EncryptionNotConfigured(RuntimeError):
+    """A secret was to be stored but TOKEN_ENCRYPTION_KEY is not set."""
+
+    def __init__(self) -> None:
+        super().__init__("TOKEN_ENCRYPTION_KEY is not set: secrets cannot be stored")
 
 
 @lru_cache(maxsize=4)
@@ -36,9 +44,11 @@ def encryption_enabled() -> bool:
 
 
 def encrypt_value(value: str) -> str:
-    f = _fernet()
-    if not value or f is None or value.startswith(PREFIX):
+    if not value or value.startswith(PREFIX):
         return value
+    f = _fernet()
+    if f is None:
+        raise EncryptionNotConfigured
     return PREFIX + f.encrypt(value.encode()).decode()
 
 

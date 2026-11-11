@@ -68,35 +68,39 @@ LEGACY_ALIASES = {
 # compatibility, just not enumerated).
 DEPRECATED_KEYS = set(LEGACY_ALIASES.values())
 
-# Keys stored encrypted at rest (see app.core.crypto). No-op without
-# TOKEN_ENCRYPTION_KEY.
-ENCRYPTED_KEYS = {
-    "gmail_app_password",
-    "ai_api_key",
-    "anthropic_api_key",
-    "ai_auth_header",
-    "analysis_auth_header",
-    "agent_auth_header",
-}
+# Secret keys: always stored encrypted at rest (see app.core.crypto) and never
+# returned by the API. GET shows MASK when one is set and "" when not.
+SECRET_KEYS = frozenset(
+    {
+        "gmail_app_password",
+        "ai_api_key",
+        "anthropic_api_key",
+        "ai_auth_header",
+        "analysis_auth_header",
+        "agent_auth_header",
+    }
+)
+
+# Constant shown instead of a secret. Reveals nothing about the value.
+MASK = "********"
+
+
+def is_secret(key: str) -> bool:
+    return key in SECRET_KEYS
 
 
 def _enc(key: str, value: str) -> str:
-    return encrypt_value(value) if key in ENCRYPTED_KEYS else value
+    return encrypt_value(value) if is_secret(key) else value
 
 
 def _dec(key: str, value: str) -> str:
-    return decrypt_value(value) if key in ENCRYPTED_KEYS else value
+    return decrypt_value(value) if is_secret(key) else value
 
 
-# Keys that should be masked in API responses
-SENSITIVE_KEYS = {
-    "anthropic_api_key",
-    "ai_api_key",
-    "ai_auth_header",
-    "analysis_auth_header",
-    "agent_auth_header",
-    "gmail_app_password",
-}
+def is_unchanged_secret(key: str, value: str | None) -> bool:
+    """True for a write that means "leave this secret as it is": the mask or an empty value."""
+    return is_secret(key) and value in (MASK, "", None)
+
 
 # Keys that should NEVER be returned in any API response, even masked.
 # Internal state (verifiers, short-lived tokens) that the UI never needs goes here.
@@ -150,9 +154,8 @@ async def get_all_settings(db: AsyncSession, user_id: str) -> dict[str, str]:
         value = db_settings.get(key, "")
         if not value and env_key:
             value = getattr(env_settings, env_key, "")
-        # Mask sensitive values
-        if key in SENSITIVE_KEYS and value:
-            merged[key] = value[:4] + "..." + value[-4:] if len(value) > 8 else "****"
+        if is_secret(key):
+            merged[key] = MASK if value else ""
         else:
             merged[key] = value
     return merged
@@ -187,14 +190,14 @@ async def set_setting(db: AsyncSession, user_id: str, key: str, value: str) -> N
     if existing:
         existing.value = value
     else:
-        db.add(UserSetting(user_id=user_id, key=key, value=value, is_secret=key in ENCRYPTED_KEYS))
+        db.add(UserSetting(user_id=user_id, key=key, value=value, is_secret=is_secret(key)))
     await db.commit()
 
 
 async def set_many(db: AsyncSession, user_id: str, settings: dict[str, str]) -> None:
-    """Set multiple settings at once."""
+    """Set multiple settings at once. A secret sent as the mask or empty is left unchanged."""
     for key, value in settings.items():
-        if key in SETTING_KEYS and value is not None:
+        if key in SETTING_KEYS and value is not None and not is_unchanged_secret(key, value):
             await set_setting(db, user_id, key, value)
 
 
@@ -222,7 +225,7 @@ async def set_many_atomic(db: AsyncSession, user_id: str, settings: dict[str, st
         if key in by_key:
             by_key[key].value = value
         else:
-            db.add(UserSetting(user_id=user_id, key=key, value=value, is_secret=key in ENCRYPTED_KEYS))
+            db.add(UserSetting(user_id=user_id, key=key, value=value, is_secret=is_secret(key)))
     await db.commit()
 
 

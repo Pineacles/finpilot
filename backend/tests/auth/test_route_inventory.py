@@ -12,6 +12,7 @@ AUTH_DEPENDENCIES = {
     deps.get_user_by_api_key,
     deps.get_user_by_api_key_read,
     deps.current_actor,
+    deps.agent_key_or_session,
 }
 
 # Reachable without a session or key, and why.
@@ -24,9 +25,6 @@ PUBLIC = {
     ("GET", "/api/public/portfolio/{token}/live-prices"): "public share",
     ("GET", "/api/public/portfolio/{token}/value-timeline"): "public share",
     ("GET", "/api/public/portfolio/{token}/history"): "public share",
-    ("GET", "/api/docs/agent"): "route documentation generated from the route table, no user data",
-    ("GET", "/api/docs/agent/json"): "same",
-    ("GET", "/api/docs/agent/summary"): "same",
 }
 FRAMEWORK_ROUTES = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 

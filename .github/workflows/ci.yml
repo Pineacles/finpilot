@@ -85,7 +85,6 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://finpilot_test:finpilot_test@localhost:5432/finpilot_test
           DATABASE_URL: postgresql+asyncpg://finpilot_test:finpilot_test@localhost:5432/finpilot_test
-          SECRET_KEY: ci-secret-key-for-testing-only-not-used-in-prod-1234567890abcdef
           ENVIRONMENT: test
         run: uv run pytest -q
 

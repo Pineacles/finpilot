@@ -3,13 +3,14 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import today, user_tz
 from app.core.database import get_db
 from app.core.money import quantize_to
+from app.core.ratelimit import PUBLIC_LIMIT, limiter
 from app.models.portfolio import PortfolioSnapshot, StockPosition, StockTransaction
 from app.models.user import User
 from app.services import portfolio_service
@@ -19,6 +20,22 @@ from app.services.prices import get_history, get_quotes_batch
 # ── Public portfolio view (no auth) ────────────────────────────
 
 public_router = APIRouter(prefix="/api/public", tags=["public"])
+
+MAX_TRADES = 500
+MAX_HISTORY_DAYS = 3650
+VALID_RANGES = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "max"}
+VALID_INTERVALS = {"1m", "5m", "15m", "30m", "60m", "90m", "1h", "1d", "1wk", "1mo"}
+
+
+async def _shared_symbols(db: AsyncSession, user_id: str) -> set[str]:
+    """Tickers that are part of the shared portfolio: held positions and traded symbols."""
+    held = await db.execute(
+        select(StockPosition.symbol).where(StockPosition.user_id == user_id, StockPosition.symbol != "CASH")
+    )
+    traded = await db.execute(
+        select(StockTransaction.symbol).where(StockTransaction.user_id == user_id).distinct()
+    )
+    return {s.upper() for s in held.scalars().all()} | {s.upper() for s in traded.scalars().all()}
 
 
 async def _lookup_public_user(db: AsyncSession, token: str) -> User:
@@ -32,7 +49,8 @@ async def _lookup_public_user(db: AsyncSession, token: str) -> User:
 
 
 @public_router.get("/portfolio/{token}")
-async def get_public_portfolio(token: str, db: AsyncSession = Depends(get_db)):
+@limiter.limit(PUBLIC_LIMIT)
+async def get_public_portfolio(request: Request, token: str, db: AsyncSession = Depends(get_db)):
     """Mirrors the private dashboard's valuation logic exactly (same
     honesty guarantees: no silent FX=1.0, staleness/warnings surfaced) via
     portfolio_service.get_public_portfolio; this router only resolves the
@@ -43,18 +61,24 @@ async def get_public_portfolio(token: str, db: AsyncSession = Depends(get_db)):
 
 
 @public_router.get("/portfolio/{token}/chart/{ticker}")
+@limiter.limit(PUBLIC_LIMIT)
 async def get_public_chart(
+    request: Request,
     token: str,
     ticker: str,
     range: str = "1y",
     interval: str | None = None,
     db: AsyncSession = Depends(get_db),
 ):
-    """Public price chart. Validates the share token first."""
-    await _lookup_public_user(db, token)
-    valid_ranges = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "max"}
-    if range not in valid_ranges:
+    """Public price chart for a ticker of the shared portfolio only (not a general quote proxy)."""
+    user = await _lookup_public_user(db, token)
+    if range not in VALID_RANGES:
         raise HTTPException(status_code=400, detail="Invalid range")
+    if interval is not None and interval not in VALID_INTERVALS:
+        raise HTTPException(status_code=400, detail="Invalid interval")
+    symbol = ticker.upper()
+    if symbol not in await _shared_symbols(db, user.id):
+        raise HTTPException(status_code=404, detail="Ticker not found in this portfolio")
     # Auto-select interval if not explicitly provided so 1D/1W show intraday detail
     if interval is None:
         if range == "1d":
@@ -63,15 +87,20 @@ async def get_public_chart(
             interval = "30m"
         else:
             interval = "1d"
-    data = await get_history(ticker, range=range, interval=interval)
+    data = await get_history(symbol, range=range, interval=interval)
     if not data:
-        raise HTTPException(status_code=404, detail=f"No data for {ticker}")
-    return {"ticker": ticker, "range": range, "data": data}
+        raise HTTPException(status_code=404, detail=f"No data for {symbol}")
+    return {"ticker": symbol, "range": range, "data": data}
 
 
 @public_router.get("/portfolio/{token}/trades")
+@limiter.limit(PUBLIC_LIMIT)
 async def get_public_trades(
-    token: str, symbol: str | None = None, limit: int = 100, db: AsyncSession = Depends(get_db)
+    request: Request,
+    token: str,
+    symbol: str | None = Query(default=None, max_length=32),
+    limit: int = Query(default=100, ge=1, le=MAX_TRADES),
+    db: AsyncSession = Depends(get_db),
 ):
     """Public trade history. Validates the share token first."""
     user = await _lookup_public_user(db, token)
@@ -105,7 +134,8 @@ async def get_public_trades(
 
 
 @public_router.get("/portfolio/{token}/live-prices")
-async def get_public_live_prices(token: str, db: AsyncSession = Depends(get_db)):
+@limiter.limit(PUBLIC_LIMIT)
+async def get_public_live_prices(request: Request, token: str, db: AsyncSession = Depends(get_db)):
     """Public lightweight live prices for held positions."""
     user = await _lookup_public_user(db, token)
 
@@ -136,14 +166,21 @@ async def get_public_live_prices(token: str, db: AsyncSession = Depends(get_db))
 
 
 @public_router.get("/portfolio/{token}/value-timeline")
-async def get_public_value_timeline(token: str, db: AsyncSession = Depends(get_db)):
+@limiter.limit(PUBLIC_LIMIT)
+async def get_public_value_timeline(request: Request, token: str, db: AsyncSession = Depends(get_db)):
     """Public portfolio value timeline built from transactions + yfinance."""
     user = await _lookup_public_user(db, token)
     return await build_value_timeline(db, user.id)
 
 
 @public_router.get("/portfolio/{token}/history")
-async def get_public_portfolio_history(token: str, days: int = 365, db: AsyncSession = Depends(get_db)):
+@limiter.limit(PUBLIC_LIMIT)
+async def get_public_portfolio_history(
+    request: Request,
+    token: str,
+    days: int = Query(default=365, ge=1, le=MAX_HISTORY_DAYS),
+    db: AsyncSession = Depends(get_db),
+):
     """Public portfolio value history."""
     user = await _lookup_public_user(db, token)
 

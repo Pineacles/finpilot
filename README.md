@@ -55,10 +55,21 @@ Architecture, data model and integrations are described in [docs/architecture.md
 ## Run it locally
 
 ```bash
-cp .env.example .env        # set SECRET_KEY and POSTGRES_PASSWORD (optionally TOKEN_ENCRYPTION_KEY)
+cp .env.example .env        # set POSTGRES_PASSWORD, TOKEN_ENCRYPTION_KEY, APP_ORIGINS (see below)
 docker compose up -d        # web on :3010, api on :8001
 docker compose exec -e SEED_PASSWORD='choose-a-password' api python seed.py --demo
 ```
+
+## Configuration
+
+All settings live in `.env` (documented in [.env.example](.env.example)). The defaults are
+production values: with `ENVIRONMENT=production` (the default) the API refuses to start unless
+`TOKEN_ENCRYPTION_KEY` is a valid Fernet key, `APP_ORIGINS` lists https origins and
+`COOKIE_SECURE` is true, and it serves no `/docs`, `/redoc` or `/openapi.json`. To try it on
+`http://localhost` set `ENVIRONMENT=development`, `COOKIE_SECURE=false` and
+`APP_ORIGINS=http://localhost:3010` (never on a public host). Enable `TRUST_PROXY_HEADERS` only
+when a trusted reverse proxy is the only path to the app and the ports are bound to loopback.
+Rate limits are kept in memory, so the API must run with one uvicorn worker.
 
 Tests run offline: `cd backend && pytest tests -q`, and `cd frontend && npx tsc --noEmit`.
 
