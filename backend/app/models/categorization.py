@@ -1,4 +1,5 @@
 import datetime as dt
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
@@ -90,8 +91,8 @@ class CategorizationRule(Base):
     match_type: Mapped[str] = mapped_column(String(8), nullable=False)
     pattern: Mapped[str] = mapped_column(String(255), nullable=False)
     account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
-    amount_min: Mapped[float | None] = mapped_column(MONEY, nullable=True)
-    amount_max: Mapped[float | None] = mapped_column(MONEY, nullable=True)
+    amount_min: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    amount_max: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100, server_default=text("100"))
     created_by: Mapped[str] = mapped_column(String(8), nullable=False)
     hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))

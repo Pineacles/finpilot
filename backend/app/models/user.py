@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.enums import SessionState, in_list
-from app.models.types import CURRENCY, NOW, UUID, new_id, now_utc
+from app.models.types import CURRENCY, NOW, UUID, default_currency, default_timezone, new_id, now_utc
 
 if TYPE_CHECKING:
     from app.models.account import Account
@@ -37,8 +37,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    base_currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default="CHF")
-    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="Europe/Zurich")
+    base_currency: Mapped[str] = mapped_column(CURRENCY, nullable=False, default=default_currency)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default=default_timezone)
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     totp_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     totp_enabled_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -79,6 +79,11 @@ def default_timezone() -> str:
     return settings.APP_TIMEZONE
 
 
+def default_currency() -> str:
+    """Python-side default for currency columns (`DEFAULT_CURRENCY` setting)."""
+    return settings.DEFAULT_CURRENCY
+
+
 def owned_fk(
     column: str,
     target: str,
