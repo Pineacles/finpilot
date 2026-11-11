@@ -61,6 +61,9 @@ class AccountOut(BaseModel):
     booked_balance: MoneyOut | None = None
     available_balance: MoneyOut | None = None
     owed: MoneyOut | None = None  # cards: what is owed (minus the available balance)
+    owed_pending: MoneyOut | None = None  # cards: the part of `owed` from pending purchases
+    owed_confirmed: MoneyOut | None = None  # cards: `owed` without pending purchases
+    settlement_account_id: str | None = None  # cards: the bank account that pays the bill
     reconciled_through: str | None = None  # last day proven complete by balanced statements
     settlement_patterns: list[str] | None = None
 
@@ -81,6 +84,8 @@ class CreditCardAccountResponse(BaseModel):
     name: str
     currency: str
     settlement_patterns: list[str] | None = None
+    counterparty_ibans: list[str] | None = None
+    settlement_account_id: str | None = None
 
     model_config = {"from_attributes": True}
 

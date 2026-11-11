@@ -12,6 +12,7 @@ from sqlalchemy import and_, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.ingest import settle
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
 from app.models.ledger import Transaction
@@ -189,6 +190,8 @@ async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str
     if not txn:
         raise TransactionNotFoundError(transaction_id)
     _soft_delete(txn)
+    await db.flush()
+    await settle.on_voided(db, user_id, txn)
     await db.commit()
 
 
@@ -228,6 +231,9 @@ async def bulk_delete_transactions(db: AsyncSession, user_id: str, transaction_i
     txns = await get_owned_many(db, Transaction, user_id, transaction_ids)
     for txn in txns:
         _soft_delete(txn)
+    await db.flush()
+    for txn in txns:
+        await settle.on_voided(db, user_id, txn)
     await db.commit()
     return len(txns)
 

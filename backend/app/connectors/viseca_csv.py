@@ -51,6 +51,8 @@ class VisecaCsv:
     account_kind: ClassVar[AccountKind] = AccountKind.CARD
     institution: ClassVar[str | None] = "Viseca"
     MATCH_POLICY: ClassVar[MatchPolicy] = CARD_POLICY
+    # Lower-case words that mark the bank debit paying this issuer's bill (plan B.6.1).
+    DEFAULT_SETTLEMENT_PATTERNS: ClassVar[tuple[str, ...]] = ("viseca",)
 
     def sniff(self, filename: str, head: bytes) -> float:
         text = head_text(head)

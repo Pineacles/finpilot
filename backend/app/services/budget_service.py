@@ -18,6 +18,7 @@ from app.models.ledger import Transaction
 from app.models.planning import Budget
 from app.schemas.finance import BudgetCreate, BudgetResponse
 from app.services.ownership import check_owned
+from app.services.stats import counts_in_flow, is_spending_row, spend_amount
 from app.services.user_time import user_today
 
 
@@ -52,12 +53,13 @@ async def list_budgets(db: AsyncSession, user_id: str) -> list[BudgetResponse]:
     for budget, cat in result.all():
         period_start, period_end = get_period_range(budget.period, today)
 
-        spent_query = select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(
+        spent_query = select(func.coalesce(func.sum(spend_amount()), 0)).where(
             and_(
                 Transaction.user_id == user_id,
+                counts_in_flow(),
                 Transaction.date >= period_start,
                 Transaction.date <= period_end,
-                Transaction.amount < 0,  # expenses only
+                is_spending_row(),
             )
         )
         if budget.category_id:

@@ -7,6 +7,7 @@ from app.api.endpoints import (
     agent,
     agent_keys,
     auth,
+    cards,
     categorize,
     connectors,
     csv_import,
@@ -94,6 +95,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(imports.router)
     app.include_router(connectors.router)
     app.include_router(review.router)
+    app.include_router(cards.router)
     app.include_router(categorize.router)
     app.include_router(merchants.router)
     app.include_router(docs.router)

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.money import quantize_to, to_decimal
 from app.models.ledger import Transaction
 from app.models.planning import RecurringExpense
+from app.services.stats import counts_in_flow
 
 # (frequency name, nominal gap in days, tolerance in days)
 _FREQUENCIES: list[tuple[str, int, int]] = [
@@ -140,7 +141,7 @@ async def detect_recurring_expenses(db: AsyncSession, user_id: str) -> list[Recu
     """DB-backed entry point: fetch this user's transactions and already
     tracked RecurringExpenses, return detected suggestions excluding
     merchants already covered by an existing RecurringExpense."""
-    txn_result = await db.execute(select(Transaction).where(Transaction.user_id == user_id))
+    txn_result = await db.execute(select(Transaction).where(Transaction.user_id == user_id, counts_in_flow()))
     transactions = list(txn_result.scalars().all())
 
     existing_result = await db.execute(select(RecurringExpense).where(RecurringExpense.user_id == user_id))
