@@ -12,8 +12,9 @@ from app.schemas.dashboard import (
     SetBalanceResponse,
     SettlementPatternsRequest,
 )
+from app.schemas.month import MonthSummary
 from app.services import accounts as account_service
-from app.services import overview
+from app.services import month_summary, overview
 from app.services.accounts import AccountNotFoundError
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -25,6 +26,17 @@ async def get_overview(
     db: AsyncSession = Depends(get_db),
 ):
     return await overview.build_overview(db, user)
+
+
+@router.get("/month-summary", response_model=MonthSummary)
+async def get_month_summary(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The month tile: spent this month (booked and pending), what is owed per card, and the safe
+    to spend until payday. Needs `payday` and `monthly_spending_plan` in the settings; unset ones
+    come back as null and are listed in `needs_setup`."""
+    return await month_summary.month_summary(db, user.id)
 
 
 @router.get("/accounts", response_model=list[AccountOut])

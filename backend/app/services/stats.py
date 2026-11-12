@@ -63,6 +63,27 @@ def income_amount() -> ColumnElement[Decimal]:
     return case((and_(Transaction.amount > 0, not_(is_refund())), Transaction.amount), else_=0)
 
 
+async def spent_between(
+    db: AsyncSession, user_id: str, start: date, end: date, *, pending_only: bool = False
+) -> Decimal:
+    """Spending from `start` to `end` (inclusive, event dates): booked and pending purchases, refunds
+    counted negatively, card purchases on the day they were made, transfers and bill settlements
+    left out. `pending_only` returns just the part that is still pending."""
+    conditions = [
+        Transaction.user_id == user_id,
+        counts_in_flow(),
+        is_spending_row(),
+        Transaction.date >= start,
+        Transaction.date <= end,
+    ]
+    if pending_only:
+        conditions.append(Transaction.status == TransactionStatus.PENDING.value)
+    total = (
+        await db.execute(select(func.coalesce(func.sum(spend_amount()), 0)).where(and_(*conditions)))
+    ).scalar()
+    return to_decimal(total)
+
+
 def _pct(part: Decimal, whole: Decimal) -> Decimal:
     return quantize_to(part / whole * 100, "0.01") if whole else ZERO
 
