@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field
 
 from app.core.money import MoneyIn, MoneyOut, default_currency
 
-
 # --- Categories ---
 HEX_COLOR = r"^#[0-9a-fA-F]{6}$"  # the column is CHAR(7)
 
