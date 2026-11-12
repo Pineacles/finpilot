@@ -149,3 +149,22 @@ async def test_portfolio_response_and_position_patch_carry_color(db, auth_client
         assert after["positions"][0]["color_index"] == 4
         bad = await auth_client.patch(f"/api/dashboard/portfolio/{position.id}", json={"color_index": 9})
         assert bad.status_code == 422
+
+
+async def test_database_refuses_an_out_of_range_hue(db, user_id):
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models.categorization import Category
+    from app.models.portfolio import HoldingColor
+
+    for row in (
+        Category(user_id=user_id, name="Bad", type="expense", color_index=6),
+        HoldingColor(user_id=user_id, symbol="ZZZ", color_index=-1),
+    ):
+        try:
+            async with db.begin_nested():
+                db.add(row)
+                await db.flush()
+        except IntegrityError:
+            continue
+        raise AssertionError("an out-of-range color_index was accepted")
