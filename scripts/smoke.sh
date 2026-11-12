@@ -83,7 +83,8 @@ port_free "$WEB_PORT" || fail "port $WEB_PORT is in use (set SMOKE_WEB_PORT)"
 
 step "generate .env with scripts/init-env.sh"
 "$ROOT/scripts/init-env.sh" --origin "$ORIGIN" --out "$ENVF" \
-    --set API_PORT="$API_PORT" --set WEB_PORT="$WEB_PORT" --set HSTS_ENABLED="$HSTS" >/dev/null
+    --set API_PORT="$API_PORT" --set WEB_PORT="$WEB_PORT" --set HSTS_ENABLED="$HSTS" \
+    --set TRUST_PROXY_HEADERS=true >/dev/null
 chmod 600 "$ENVF"
 
 step "docker compose up -d --build --wait (project $PROJECT)"
@@ -144,6 +145,80 @@ http GET "$API/health"; expect 200 "API /health"
 case "$(header content-security-policy)" in *"default-src 'none'"*) ;; *) fail "API CSP" ;; esac
 has_header x-request-id || fail "API X-Request-ID"
 
+step "database least privilege: the api connects as a non-superuser role that owns the schema"
+dc exec -T api python - >"$WORK/role.txt" 2>&1 <<'PY' || { cat "$WORK/role.txt" >&2; fail "could not query the database as the api role"; }
+import asyncio, os
+import asyncpg
+
+async def main():
+    url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+    c = await asyncpg.connect(url)
+    r = await c.fetchrow(
+        "SELECT current_user AS u, r.rolsuper AS su, (r.rolcreaterole OR r.rolcreatedb) AS admin, "
+        "(SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> current_user) AS foreign_tables, "
+        "(SELECT count(*) FROM pg_tables WHERE schemaname = 'public') AS tables "
+        "FROM pg_roles r WHERE r.rolname = current_user"
+    )
+    print(r["u"], r["su"], r["admin"], r["foreign_tables"], r["tables"])
+
+asyncio.run(main())
+PY
+read -r APP_ROLE APP_SU APP_ADMIN APP_FOREIGN APP_TABLES <"$WORK/role.txt"
+SUPERUSER_="$(grep '^POSTGRES_USER=' "$ENVF" | cut -d= -f2)"
+[ "$APP_SU" = False ] && [ "$APP_ADMIN" = False ] || fail "the api role '$APP_ROLE' is a superuser or can create roles/databases"
+[ "$APP_ROLE" != "$SUPERUSER_" ] || fail "the api connects as the bootstrap superuser"
+[ "$APP_FOREIGN" = 0 ] && [ "$APP_TABLES" -gt 20 ] || fail "the migrations did not run as the app role ($APP_FOREIGN of $APP_TABLES tables owned by someone else)"
+BACKUP_ROLE_="$(grep '^BACKUP_DB_USER=' "$ENVF" | cut -d= -f2)"
+PGDB0="$(grep '^POSTGRES_DB=' "$ENVF" | cut -d= -f2)"
+dc exec -T db psql -U "$BACKUP_ROLE_" -d "$PGDB0" -qAt -c 'SELECT count(*) FROM users' >/dev/null || fail "the backup role cannot read"
+if dc exec -T db psql -U "$BACKUP_ROLE_" -d "$PGDB0" -qAt -c 'CREATE TABLE smoke_should_fail (a int)' >/dev/null 2>&1; then
+    fail "the backup role can write to the database"
+fi
+
+step "networks: the api reaches the database, the web container cannot (by name or by address)"
+dc exec -T api python -c "import socket; socket.create_connection(('db', 5432), 5).close()" || fail "the api cannot reach db:5432"
+DB_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(dc ps -q db)" | awk '{print $1}')"
+[ -n "$DB_IP" ] || fail "could not read the database container address"
+NODE_PROBE="const s=require('net').connect({host:process.argv[1],port:5432,timeout:3000});s.on('connect',()=>{console.log('CONNECTED');process.exit(0)});s.on('error',e=>{console.log('refused:'+e.code);process.exit(1)});s.on('timeout',()=>{console.log('timeout');process.exit(1)})"
+for target in db "$DB_IP"; do
+    if dc exec -T web node -e "$NODE_PROBE" "$target" >"$WORK/probe.txt" 2>&1; then
+        fail "the web container opened a connection to $target:5432"
+    fi
+done
+
+step "agent API stays off the web port: X-API-Key is 404 through web (except /api/ingest/), served on the API port"
+http POST "$WEB/api/auth/login" "${JSON[@]}" "${BROWSER[@]}" -d '{"email":"nobody@example.com","password":"x"}'; expect 401 "a login through the web port still works"
+READ_KEY="$(dc exec -T api python -m app.cli create-agent-key --email "$EMAIL" --name smoke-read --scope read | grep '^fp_r_' | tr -d '\r')"
+INGEST_KEY="$(dc exec -T api python -m app.cli create-agent-key --email "$EMAIL" --name smoke-ingest --scope ingest --ingest-source viseca_push | grep '^fp_i_' | tr -d '\r')"
+[ -n "$READ_KEY" ] && [ -n "$INGEST_KEY" ] || fail "could not create agent keys"
+http GET "$WEB/api/agent/summary" -H "X-API-Key: $READ_KEY"; expect 404 "agent summary through the web port"
+http GET "$API/api/agent/summary" -H "X-API-Key: $READ_KEY"; expect 200 "agent summary on the API port"
+POSTED_AT="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).isoformat())')"
+NOTE="{\"event_id\":\"smoke-1\",\"app\":\"smoke.example\",\"title\":\"Smoke\",\"text\":\"nothing a parser knows\",\"posted_at\":\"$POSTED_AT\"}"
+http POST "$WEB/api/ingest/notifications" "${JSON[@]}" -H "X-API-Key: $INGEST_KEY" -d "$NOTE"
+case "$CODE" in 200 | 202) ;; *) fail "ingest through the web port: expected 200/202, got $CODE" ;; esac
+
+step "request limits: oversized bodies are refused before auth (413), through web and on the API port"
+head -c 200000 /dev/zero | tr '\0' 'a' >"$WORK/big.txt"
+http POST "$WEB/api/auth/login" "${JSON[@]}" --data-binary "@$WORK/big.txt"; expect 413 "oversized login body through web"
+http POST "$API/api/auth/login" "${JSON[@]}" --data-binary "@$WORK/big.txt"; expect 413 "oversized login body on the API port"
+http POST "$API/api/auth/login" "${JSON[@]}" -H 'Transfer-Encoding: chunked' --data-binary "@$WORK/big.txt"; expect 413 "oversized chunked body on the API port"
+http POST "$API/api/auth/login" -F "file=@$WORK/big.txt"; expect 415 "multipart on a non-upload route"
+
+step "static security headers also reach requests that skip the proxy (router prefetch)"
+http GET "$WEB/login" -H "Next-Router-Prefetch: 1"
+[ "$(header x-content-type-options)" = nosniff ] || fail "prefetch response lacks X-Content-Type-Options"
+[ "$(header referrer-policy)" = no-referrer ] || fail "prefetch response lacks Referrer-Policy"
+has_header permissions-policy || fail "prefetch response lacks Permissions-Policy"
+
+step "client address chain: the tunnel's CF-Connecting-IP reaches the backend; one client's lockout does not lock another"
+for _ in 1 2 3 4 5; do
+    http POST "$WEB/api/auth/login" "${JSON[@]}" "${BROWSER[@]}" -H "CF-Connecting-IP: 203.0.113.9" -d "{\"email\":\"$EMAIL\",\"password\":\"wrong-password-123\"}"; expect 401 "failed login from the attacker address"
+done
+http POST "$WEB/api/auth/login" "${JSON[@]}" "${BROWSER[@]}" -H "CF-Connecting-IP: 203.0.113.9" -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"; expect 401 "the locked client address is refused even with the right password"
+http POST "$WEB/api/auth/login" "${JSON[@]}" "${BROWSER[@]}" -H "CF-Connecting-IP: 198.51.100.4" -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"; expect 200 "the owner from another address logs in"
+http POST "$WEB/api/auth/logout" "${BROWSER[@]}"; expect 204 "logout after the chain check"
+
 step "login through the web port: wrong password 401, missing Origin 403, correct login sets the cookie"
 http POST "$WEB/api/auth/login" "${JSON[@]}" "${BROWSER[@]}" -d "{\"email\":\"$EMAIL\",\"password\":\"wrong-password-123\"}"; expect 401 "wrong password"
 http POST "$WEB/api/auth/login" "${JSON[@]}" -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"; expect 403 "login without Origin"
@@ -198,7 +273,7 @@ http GET "$WEB/api/dashboard/transactions"; expect 401 "transactions with the re
 
 # ---- backup service: encrypted dump of the real data restores into an empty database ----
 step "backup: self-test (retention and round trip on throwaway databases)"
-dc --profile backup run --rm --no-deps -T backup --self-test >"$WORK/bk.log" 2>&1 || { cat "$WORK/bk.log" >&2; fail "backup self-test failed"; }
+dc --profile backup run --rm --no-deps -T -e PGUSER="$SUPERUSER_" -e PGPASSWORD="$(grep '^POSTGRES_PASSWORD=' "$ENVF" | cut -d= -f2)" backup --self-test >"$WORK/bk.log" 2>&1 || { cat "$WORK/bk.log" >&2; fail "backup self-test failed"; }
 
 step "backup: a dump of the real database, encrypted to a public key, restores with the same row counts"
 # The app keeps writing (job runner, queued work) while it runs, so stop it first: the
@@ -220,7 +295,8 @@ dc exec -T backup sh -c 'env | grep -c AGE-SECRET-KEY' >/dev/null 2>&1 && fail "
 PGUSER_="$(grep '^POSTGRES_USER=' "$ENVF" | cut -d= -f2)"
 PGDB_="$(grep '^POSTGRES_DB=' "$ENVF" | cut -d= -f2)"
 dc exec -T db psql -U "$PGUSER_" -d postgres -qAt -c 'CREATE DATABASE restore_check' >/dev/null
-AGE_KEY="$(cat "$WORK/age.key")" dc --profile backup run --rm --no-deps -T -e AGE_KEY -e PGDATABASE=restore_check backup \
+AGE_KEY="$(cat "$WORK/age.key")" dc --profile backup run --rm --no-deps -T -e AGE_KEY -e PGDATABASE=restore_check \
+    -e PGUSER="$SUPERUSER_" -e PGPASSWORD="$(grep '^POSTGRES_PASSWORD=' "$ENVF" | cut -d= -f2)" backup \
     --restore-stdin <"$WORK/dump.age" >"$WORK/restore.log" 2>&1 || { cat "$WORK/restore.log" >&2; fail "restore failed"; }
 COUNTS_SQL="SELECT string_agg(relname || '=' || n, ',' ORDER BY relname) FROM (SELECT c.relname, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND n.nspname = 'public') s"
 ORIG="$(dc exec -T db psql -U "$PGUSER_" -d "$PGDB_" -qAt -c "$COUNTS_SQL")"

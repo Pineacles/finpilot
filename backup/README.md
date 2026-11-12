@@ -65,11 +65,17 @@ Do this on a trusted machine that has the private key, with the stack from the s
 
    ```bash
    docker compose stop web api
-   docker compose exec -T db sh -c 'pg_restore --clean --if-exists --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < finpilot.dump
+   docker compose exec -T db sh -c 'pg_restore --clean --if-exists --no-owner --role="$APP_DB_USER" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < finpilot.dump
    ```
 4. Start everything: `docker compose up -d`. The API applies any newer migrations on start. Use the
    same `TOKEN_ENCRYPTION_KEY` as the backed-up installation.
 5. Delete `finpilot.dump` (it is not encrypted).
+
+The backup service connects as the read-only `BACKUP_DB_USER` (it can dump, not change anything), so a
+restore runs as the superuser inside the `db` container; `--role` makes the application role the owner
+of the restored tables, which the api needs to apply migrations. The self-test below creates throwaway
+databases and therefore needs superuser credentials (`-e PGUSER=... -e PGPASSWORD=...`, as
+`scripts/smoke.sh` does).
 
 The script has a built-in check, also run by `scripts/smoke.sh`: `docker compose --profile backup run
 --rm --no-deps backup --self-test` tests retention and a dump, encrypt, decrypt, restore round trip on

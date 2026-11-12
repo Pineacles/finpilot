@@ -30,6 +30,8 @@ done
 
 secret() { python3 -c "$1"; }
 password="$(secret 'import secrets; print(secrets.token_urlsafe(32))')"
+app_password="$(secret 'import secrets; print(secrets.token_urlsafe(32))')"
+backup_password="$(secret 'import secrets; print(secrets.token_urlsafe(32))')"
 fernet="$(secret 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
 
 set_value() { # set_value KEY VALUE: replace the KEY= line (values here never contain '|' or newlines)
@@ -41,6 +43,8 @@ set_value() { # set_value KEY VALUE: replace the KEY= line (values here never co
 umask 077
 cp "$root/.env.example" "$out"
 set_value POSTGRES_PASSWORD "$password"
+set_value APP_DB_PASSWORD "$app_password"
+set_value BACKUP_DB_PASSWORD "$backup_password"
 set_value TOKEN_ENCRYPTION_KEY "$fernet"
 set_value APP_ORIGINS "$origin"
 for pair in "${sets[@]+"${sets[@]}"}"; do

@@ -135,6 +135,21 @@ docker compose up -d          # database migrations run automatically when the a
 
 Take a backup first. A rollback is restoring the backup on the previous version.
 
+**Database roles.** The api and the backup service no longer connect as the Postgres superuser:
+`db/init/10-roles.sh` creates `APP_DB_USER` (owns the application database, not a superuser) and
+`BACKUP_DB_USER` (read-only) the first time the database starts. For an install created before this
+change, add `APP_DB_PASSWORD` and `BACKUP_DB_PASSWORD` (random, letters, digits, `-` and `_`) to
+`.env`, then run once:
+
+```bash
+docker compose up -d db        # recreates db so it sees the new variables
+docker compose exec db sh /docker-entrypoint-initdb.d/10-roles.sh
+docker compose up -d           # api now connects as the application role
+```
+
+The script is idempotent and hands the existing tables to the application role. The web container is
+on a separate network and cannot reach the database at all.
+
 ### Behind a reverse proxy or tunnel
 
 The containers publish on `BIND_HOST` (default `127.0.0.1`). Point your proxy or tunnel at the **web**
@@ -169,8 +184,9 @@ Rate limits are kept in memory, so the API runs exactly one worker (the image en
 
 `bash scripts/smoke.sh` is the proof that the steps above work: from a generated `.env` it builds the
 images, starts a separate compose project on loopback ports 18120 and 13120, signs in through the web
-port, imports a synthetic statement, checks headers, CSP, 404s for `/docs`, session end, and a backup
-restore, then removes everything it created. It touches nothing outside its own project.
+port, imports a synthetic statement, checks headers, CSP, 404s for `/docs`, request size limits, that the
+agent API is not served through the web port, the database roles and networks, the client-address
+chain, session end, and a backup restore, then removes everything it created. It touches nothing outside its own project.
 
 ## Development
 
