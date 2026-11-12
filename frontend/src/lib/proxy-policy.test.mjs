@@ -21,6 +21,7 @@ test("agent keys are refused everywhere except /api/ingest/", () => {
 test("body caps per path", () => {
   assert.equal(bodyCapFor("/api/auth/login"), 64 * 1024);
   assert.equal(bodyCapFor("/api/ingest/notifications"), 8 * 1024);
+  assert.ok(bodyCapFor("/api/imports/preview") > 20 * 1024 * 1024);
   assert.ok(bodyCapFor("/api/import/csv") > 20 * 1024 * 1024);
   assert.ok(bodyCapFor("/api/dashboard/portfolio/imports/commit") > 10 * 1024 * 1024);
   assert.ok(bodyCapFor("/api/dashboard/portfolio/imports/commit") < 11 * 1024 * 1024);

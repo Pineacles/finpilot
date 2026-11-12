@@ -2,70 +2,60 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { FileText, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/fp/empty-state";
 import { CardHeading } from "@/components/fp/card-heading";
-import { readSharedFiles, type SharedFile } from "@/lib/share-stash";
+import { readSharedFiles } from "@/lib/share-stash";
 
-// Stub landing page for the share target. It shows the received file name(s). Handing the file
-// to the import flow comes with the import screen package: it reads the same stash
-// (readSharedFiles) and clears it when done.
-
-function fileSize(bytes: number): string {
-  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+// Landing page of the share target. The service worker parked the shared file in Cache Storage;
+// when it is there this page hands over to the import screen, which reads the same stash. Without
+// the worker (not installed yet) only the file name arrives, and the file has to be chosen again.
 
 function ShareContent() {
   const params = useSearchParams();
-  const [files, setFiles] = useState<SharedFile[] | null>(null);
+  const router = useRouter();
+  const [state, setState] = useState<"checking" | "none">("checking");
   const fallbackName = params.get("name");
 
   useEffect(() => {
     let alive = true;
     readSharedFiles()
-      .then((f) => alive && setFiles(f))
-      .catch(() => alive && setFiles([]));
+      .then((f) => {
+        if (!alive) return;
+        if (f.length > 0) router.replace("/import?shared=1");
+        else setState("none");
+      })
+      .catch(() => alive && setState("none"));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [router]);
 
-  const names = files && files.length > 0 ? files.map((f) => ({ name: f.name, detail: fileSize(f.size) })) : fallbackName ? [{ name: fallbackName, detail: "" }] : [];
+  if (state === "checking") return <p className="type-meta text-muted-foreground" role="status">Opening the shared file&hellip;</p>;
 
-  if (files === null) return <p className="type-meta text-muted-foreground" role="status">Loading&hellip;</p>;
-
-  if (names.length === 0) {
+  if (!fallbackName) {
     return (
       <EmptyState
         icon={Share2}
         title="No shared file received"
-        description="Share a bank statement to FinPilot from another app and it appears here."
-        action={<Button render={<Link href="/transactions?import=1" />}>Import a statement</Button>}
+        description="Share a bank statement to FinPilot from another app and it opens here."
+        action={<Button nativeButton={false} render={<Link href="/import" />}>Import a statement</Button>}
       />
     );
   }
 
   return (
     <Card className="max-w-xl">
-      <CardHeading icon={Share2} title="Received" description="This file is ready for the import flow." />
-      <CardContent>
-        <ul className="flex flex-col gap-2">
-          {names.map((n, i) => (
-            <li key={i} className="flex items-center gap-3 rounded-lg bg-muted px-3 py-2.5">
-              <FileText className="size-5 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate text-[14px] font-[580]" translate="no">{n.name}</span>
-              {n.detail && <span className="type-meta text-muted-foreground tabular-nums">{n.detail}</span>}
-            </li>
-          ))}
-        </ul>
-        {params.get("kept") === "0" && (
-          <p className="mt-3 type-meta text-muted-foreground">
-            The file was not stored. Install the app and share it again, or choose it from Import a statement.
-          </p>
-        )}
+      <CardHeading icon={Share2} title="File received" description="The file itself could not be kept, so choose it again to import it." />
+      <CardContent className="flex flex-col gap-4">
+        <div className="flex items-center gap-3 rounded-lg bg-muted px-3 py-2.5">
+          <FileText className="size-5 text-muted-foreground" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-[14px] font-[580]" translate="no">{fallbackName}</span>
+        </div>
+        <div><Button nativeButton={false} render={<Link href="/import" />}>Choose the file</Button></div>
       </CardContent>
     </Card>
   );

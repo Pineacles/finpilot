@@ -15,7 +15,6 @@ import { MonthCard, ReviewCard } from "@/components/activity/month-card";
 import { useActivityParams } from "@/components/activity/use-activity-params";
 import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
 import { AddTransactionDialog } from "@/components/transactions/add-transaction-dialog";
-import { ImportOverlay } from "@/components/transactions/import-overlay";
 import { chipCounts, filterActivity, groupActivity, monthTotals, monthsIn } from "@/lib/activity";
 import { zurichDay } from "@/lib/format";
 import { useOverviewQuery } from "@/hooks/queries";
@@ -92,7 +91,10 @@ function ActivityInner() {
       <div className="flex min-w-0 flex-col gap-5">
         <div className="flex items-center justify-between gap-3">
           <p className="type-meta text-muted-foreground">All accounts, newest first</p>
-          <ImportOverlay onImported={refresh} />
+          <Button variant="outline" nativeButton={false} render={<Link href="/import" />}>
+            <FilePlus2 aria-hidden="true" />
+            <span className="max-md:sr-only">Import statement</span>
+          </Button>
         </div>
         <AddTransactionDialog accounts={overview.data?.accounts ?? []} categories={categories} onCreated={refresh} />
 
@@ -128,7 +130,7 @@ function ActivityInner() {
             <EmptyState
               icon={ArrowLeftRight}
               title="Nothing here yet. Import a statement to see your activity."
-              action={<Button nativeButton={false} render={<Link href="/transactions?import=1" />}><FilePlus2 aria-hidden="true" />Import a statement</Button>}
+              action={<Button nativeButton={false} render={<Link href="/import" />}><FilePlus2 aria-hidden="true" />Import a statement</Button>}
               secondaryAction={<Button variant="ghost" nativeButton={false} render={<Link href="/transactions?add=1" />}>Add by hand</Button>}
             />
           ) : (

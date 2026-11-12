@@ -48,7 +48,7 @@ export function RecentTransactionsWidget() {
         ) : activity.isLoading ? (
           <LoadingBlock><SkeletonRows count={4} /></LoadingBlock>
         ) : rows.length === 0 ? (
-          <EmptyState icon={ArrowLeftRight} title="No activity yet. Import a statement to get started." action={<Button variant="outline" nativeButton={false} render={<Link href="/transactions?import=1" />}>Import a statement</Button>} className="border-0 p-2" />
+          <EmptyState icon={ArrowLeftRight} title="No activity yet. Import a statement to get started." action={<Button variant="outline" nativeButton={false} render={<Link href="/import" />}>Import a statement</Button>} className="border-0 p-2" />
         ) : (
           <ul className="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
             {rows.map((t) => {

@@ -16,6 +16,7 @@ const STATEMENT_UPLOAD_PATHS = new Set([
   "/api/import/csv/preview",
   "/api/import/csv/mapped",
   "/api/imports",
+  "/api/imports/preview",
   "/api/agent/imports",
   "/api/agent/imports/preview",
 ]);
