@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     COOKIE_SECURE: bool = True
     SESSION_IDLE_DAYS: int = 7
     SESSION_TTL_DAYS: int = 30
+    # Failed logins for one account across ALL client IPs within an hour that lock the account
+    # for everyone (15 minutes). Far above the per-(account, IP) limit of 5, so a stranger who
+    # knows the e-mail address cannot keep the owner out, but a distributed guesser is throttled.
+    LOGIN_ACCOUNT_CEILING: int = 50
     # --- end authentication block ---
 
     # Fernet key(s) (comma-separated; the first encrypts, all decrypt) used to
@@ -126,6 +130,21 @@ class Settings(BaseSettings):
     # Address the published API port is bound to on the host (docker-compose passes BIND_HOST).
     # Only used for the startup warning about TRUST_PROXY_HEADERS; empty = unknown.
     BIND_HOST: str = ""
+
+    # --- Request body limits (enforced before routing and auth, see core/body_limit.py) ---
+    # JSON and form routes, the phone notification endpoint, and the two file upload caps (the
+    # latter apply only to the exact upload paths; multipart is refused everywhere else).
+    MAX_BODY_BYTES: int = 64 * 1024
+    MAX_INGEST_BODY_BYTES: int = 8 * 1024
+    MAX_STATEMENT_UPLOAD_BYTES: int = 20 * 1024 * 1024
+    MAX_BROKER_UPLOAD_BYTES: int = 10 * 1024 * 1024
+    # Parts (fields and files) a multipart upload may contain.
+    MAX_MULTIPART_PARTS: int = 20
+
+    # PDF text extraction runs in a child process with these limits (address space in MB, and
+    # a wall-clock/CPU timeout in seconds); a PDF that exceeds them is refused as unreadable.
+    PDF_PARSE_MEMORY_MB: int = 1024
+    PDF_PARSE_TIMEOUT_SECONDS: int = 30
 
     # Comma-separated connector codes to hide (for example "postfinance_pdf,generic_csv").
     # Disabled connectors are not offered by the API and are never picked when sniffing files.
@@ -211,6 +230,14 @@ class Settings(BaseSettings):
             warnings.append(
                 "TRUST_PROXY_HEADERS=true: make sure the only path to the app is a trusted reverse "
                 "proxy and the ports are bound to loopback (set BIND_HOST to let this check run)."
+            )
+        if not self.TRUST_PROXY_HEADERS and any(
+            o.strip().lower().startswith("https://") for o in self.APP_ORIGINS.split(",")
+        ):
+            warnings.append(
+                "APP_ORIGINS is https but TRUST_PROXY_HEADERS=false: behind a reverse proxy or tunnel every "
+                "visitor shares the proxy's address, so rate limits and the login lockout see one client. "
+                "Set TRUST_PROXY_HEADERS=true (and HSTS_ENABLED=true) when the only way in is that proxy."
             )
         if self.ALLOWED_PRIVATE_HOSTS.strip() and self.ENVIRONMENT == "production":
             warnings.append(

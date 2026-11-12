@@ -48,7 +48,9 @@ async def reset_password(ctx: Context, args: argparse.Namespace) -> int:
     user = await ctx.find_user(args.email)
     password = ctx.read_password(args)
     try:
-        await admin.reset_password(ctx.db, user, password)
+        await admin.reset_password(
+            ctx.db, user, password, revoke_agent_keys=args.revoke_agent_keys, now=ctx.now()
+        )
     except admin.AdminError as exc:
         raise CliError(str(exc)) from exc
     ctx.say(f"password reset for {user.email}; all sessions ended and the lock cleared")
@@ -104,6 +106,9 @@ def register(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None
     p = sub.add_parser("reset-password", help="set a new password, end all sessions, clear the lock")
     _user_fields(p)
     _password_stdin(p)
+    p.add_argument(
+        "--revoke-agent-keys", action="store_true", help="also revoke every agent key of the account"
+    )
     p.set_defaults(handler=reset_password)
 
     p = sub.add_parser("unlock-user", help="clear failed logins and the lock")

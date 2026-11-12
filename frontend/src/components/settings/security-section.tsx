@@ -71,8 +71,9 @@ export function SecuritySection() {
 
   const signOutEverywhere = async () => {
     if (!confirm("Sign out of every device, including this one?")) return;
+    const revokeKeys = confirm("Also revoke every agent key (assistants and the phone forwarder)?");
     await run(async () => {
-      await api.logoutAll();
+      await api.logoutAll(revokeKeys);
       queryClient.clear();
       router.push("/login");
     }, "Could not sign out.");

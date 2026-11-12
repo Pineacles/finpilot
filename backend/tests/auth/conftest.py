@@ -51,3 +51,23 @@ def session_cookie(response: httpx.Response) -> str | None:
 @pytest.fixture
 def dev_cookie_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "COOKIE_SECURE", False)
+
+
+TEST_CLIENT_IP = "127.0.0.1"  # what httpx's ASGI transport reports as the peer
+
+
+async def pair_state(db: Any, user_id: str, ip: str = TEST_CLIENT_IP) -> tuple[int, dt.datetime | None]:
+    """(failed count, locked_until) of one (account, client IP) pair; (0, None) when it has no row."""
+    from sqlalchemy import select
+
+    from app.models.user import LoginFailure
+    from app.services.auth.login import ip_digest
+
+    row = (
+        await db.execute(
+            select(LoginFailure.failed_count, LoginFailure.locked_until).where(
+                LoginFailure.user_id == user_id, LoginFailure.ip_hash == ip_digest(ip)
+            )
+        )
+    ).first()
+    return (row[0], row[1]) if row else (0, None)

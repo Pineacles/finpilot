@@ -61,6 +61,10 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
 Login lockout: five failed password or TOTP attempts lock new logins for that account for 15 minutes (the lock never grows; failures are forgotten after 24 hours; signed-in sessions are unaffected). To end a lock at once run `python -m app.cli unlock-user --email you@example.com` (the CLI ships with the user lifecycle package).
 
 Privacy: AI categorization sends merchant names, amounts and descriptions to the AI endpoint you configure, and Yahoo Finance receives the tickers you hold.
+Deleting a user (`python -m app.cli delete-user`) removes everything they own and blanks the
+before/after payloads of their audit rows; one row naming the address and the delete event remains.
+Data that was deleted still lives on in the encrypted database backups until those backups age out
+(see the backup retention in `backup/README.md`); restoring an old backup brings it back.
 
 Architecture, data model and integrations are described in [docs/architecture.md](docs/architecture.md).
 
@@ -131,6 +135,21 @@ docker compose up -d          # database migrations run automatically when the a
 
 Take a backup first. A rollback is restoring the backup on the previous version.
 
+**Database roles.** The api and the backup service no longer connect as the Postgres superuser:
+`db/init/10-roles.sh` creates `APP_DB_USER` (owns the application database, not a superuser) and
+`BACKUP_DB_USER` (read-only) the first time the database starts. For an install created before this
+change, add `APP_DB_PASSWORD` and `BACKUP_DB_PASSWORD` (random, letters, digits, `-` and `_`) to
+`.env`, then run once:
+
+```bash
+docker compose up -d db        # recreates db so it sees the new variables
+docker compose exec db sh /docker-entrypoint-initdb.d/10-roles.sh
+docker compose up -d           # api now connects as the application role
+```
+
+The script is idempotent and hands the existing tables to the application role. The web container is
+on a separate network and cannot reach the database at all.
+
 ### Behind a reverse proxy or tunnel
 
 The containers publish on `BIND_HOST` (default `127.0.0.1`). Point your proxy or tunnel at the **web**
@@ -138,12 +157,26 @@ port only (`127.0.0.1:3010`), never at the API port, and let the proxy terminate
 
 - `APP_ORIGINS` must be exactly the origin browsers use (`https://finpilot.example.com`). Writes
   from any other origin get 403.
-- `TRUST_PROXY_HEADERS=true` makes the rate limiter use `CF-Connecting-IP` / `X-Forwarded-For`.
-  Set it only when the proxy is the only way to reach the app, it overwrites those headers, and
-  `BIND_HOST` stays `127.0.0.1`; otherwise anyone can pick their own rate-limit bucket. Leave it
-  `false` when you connect directly.
+- **Set `TRUST_PROXY_HEADERS=true` and `HSTS_ENABLED=true` behind a reverse proxy or tunnel.** Both
+  default to `false` because they are only correct in that setup: with `TRUST_PROXY_HEADERS=false`
+  every visitor looks like the proxy's address, so rate limits and the login lockout see one single
+  client; with it `true` and no proxy in front, a client could pick its own address. Likewise HSTS
+  must not be sent until the site really works over HTTPS. `python -m app.cli check-config` warns when
+  `APP_ORIGINS` is https and `TRUST_PROXY_HEADERS` is false.
+- With `TRUST_PROXY_HEADERS=true` the web container takes the client address from
+  `CF-Connecting-IP` / `X-Forwarded-For` only when the connection reaches it from a loopback or
+  private address (the tunnel or a local proxy), and sets (never appends to) the headers it passes on to
+  the API; a client-supplied value from anywhere else is discarded. The API again honours them only
+  from an internal peer. Keep `BIND_HOST` at `127.0.0.1` and make the proxy overwrite those headers.
 - `HSTS_ENABLED=true` adds `Strict-Transport-Security` once the site really works over HTTPS.
 - Do not publish the ports on `0.0.0.0` instead of using a proxy.
+- **The agent API is not reachable through the web port.** The web container answers 404 to any request
+  that carries an `X-API-Key` header, except under `/api/ingest/` (the phone notification forwarder).
+  AI assistants call the agent API (`/api/agent/*`) on its own loopback port,
+  `http://127.0.0.1:${API_PORT}`, from the same machine (or over an SSH tunnel), never through the
+  public URL.
+- Request bodies are limited before authentication: 64 KB for JSON and form routes, 8 KB for the
+  notification endpoint, and 20 MB (statements) or 10 MB (broker files) only on the upload routes.
 
 Rate limits are kept in memory, so the API runs exactly one worker (the image enforces this).
 
@@ -151,8 +184,9 @@ Rate limits are kept in memory, so the API runs exactly one worker (the image en
 
 `bash scripts/smoke.sh` is the proof that the steps above work: from a generated `.env` it builds the
 images, starts a separate compose project on loopback ports 18120 and 13120, signs in through the web
-port, imports a synthetic statement, checks headers, CSP, 404s for `/docs`, session end, and a backup
-restore, then removes everything it created. It touches nothing outside its own project.
+port, imports a synthetic statement, checks headers, CSP, 404s for `/docs`, request size limits, that the
+agent API is not served through the web port, the database roles and networks, the client-address
+chain, session end, and a backup restore, then removes everything it created. It touches nothing outside its own project.
 
 ## Development
 

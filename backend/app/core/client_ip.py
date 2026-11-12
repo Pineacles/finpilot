@@ -27,6 +27,24 @@ def _is_internal(ip) -> bool:
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
 
+# An IPv6 subscriber usually owns a whole /64, so one address per guess is free for an attacker:
+# counters and rate limits key on the /64 prefix (IPv4 as is, IPv4-mapped IPv6 as its IPv4 form).
+IPV6_PREFIX_LENGTH = 64
+
+
+def normalize_client(value: str) -> str:
+    """Bucket identity of a client address: IPv4, or the IPv6 /64 prefix; other text unchanged."""
+    ip = _parse(value)
+    if ip is None:
+        return value
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        network = ipaddress.ip_network(f"{ip}/{IPV6_PREFIX_LENGTH}", strict=False)
+        return f"{network.network_address}/{IPV6_PREFIX_LENGTH}"
+    return str(ip)
+
+
 def get_client_ip(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
     peer_ip = _parse(peer)
@@ -49,3 +67,8 @@ def get_client_ip(request: Request) -> str:
         if not _is_internal(ip):
             return str(ip)
     return peer
+
+
+def get_client_bucket(request: Request) -> str:
+    """`get_client_ip` normalised for counters and rate limits (see `normalize_client`)."""
+    return normalize_client(get_client_ip(request))

@@ -232,8 +232,8 @@ def build(app: FastAPI) -> dict[str, Any]:
         "auth": {
             "header": "X-API-Key: <agent key>",
             "scopes": {
-                "read": "GET routes and previews; accepted by read and write keys",
-                "write": "everything a read key may do plus the writes marked scope=write",
+                "read": "GET routes; accepted by read and write keys",
+                "write": "everything a read key may do plus the writes and file previews marked scope=write",
                 "ingest": "none of these routes (an ingest key only posts notifications)",
             },
             "wrong_scope": "403; unknown, revoked or expired key: 401",

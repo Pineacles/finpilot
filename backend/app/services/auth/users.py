@@ -1,10 +1,10 @@
 """User lookups and credential-change helpers shared by the API and the CLI."""
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.passwords import hash_password_async
-from app.models.user import User, UserSession
+from app.models.user import LoginFailure, User, UserSession
 from app.services.auth import sessions
 
 
@@ -18,6 +18,11 @@ async def get_user_by_email(db: AsyncSession, email: str, *, for_update: bool = 
         # populate_existing: the row lock must yield the current counters, not a stale loaded copy
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def clear_failures(db: AsyncSession, user_id: str) -> None:
+    """Forget every per-IP login failure counter of one account (unlock, password reset)."""
+    await db.execute(delete(LoginFailure).where(LoginFailure.user_id == user_id))
 
 
 async def end_all_sessions(db: AsyncSession, user: User) -> None:
@@ -39,5 +44,7 @@ async def set_password(db: AsyncSession, user: User, new_password: str) -> None:
     """New hash, all sessions ended, lock cleared (reset-password)."""
     user.password_hash = await hash_password_async(new_password)
     user.failed_login_count = 0
+    user.failed_window_start = None
     user.locked_until = None
+    await clear_failures(db, user.id)
     await end_all_sessions(db, user)

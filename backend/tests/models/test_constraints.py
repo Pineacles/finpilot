@@ -26,6 +26,7 @@ from app.models import (
     ImportBatch,
     ImportProfile,
     JobRun,
+    LoginFailure,
     MailCursor,
     Merchant,
     Milestone,
@@ -262,6 +263,7 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
             expires_at=NOW + timedelta(days=30),
         ),
         "recovery_codes": RecoveryCode(user_id=uid, code_hash="b" * 64),
+        "login_failures": LoginFailure(user_id=uid, ip_hash="f" * 64, failed_count=1, last_failed_at=NOW),
         "agent_idempotency": AgentIdempotency(
             user_id=uid, agent_key_id=ids["agent_key"], key_hash="d" * 64, request_hash="e" * 64, response={}
         ),

@@ -22,8 +22,9 @@ from app.core.passwords import hash_password
 from app.core.ratelimit import limiter
 from app.main import app
 from app.models.audit import AuditLog
-from app.models.user import User
-from tests.auth.conftest import ORIGIN, post_login
+from app.models.user import LoginFailure, User
+from app.services.auth.login import ip_digest
+from tests.auth.conftest import ORIGIN, TEST_CLIENT_IP, pair_state, post_login
 
 PASSWORD = "correct-horse-battery"
 WRONG = "definitely-wrong-password"
@@ -77,7 +78,15 @@ async def _state(maker, user_id: str) -> tuple[int, dt.datetime | None, dict[str
                 )
             ).all()
         )
-        return row.failed_login_count, row.locked_until, counts
+        pair = (
+            await s.execute(
+                select(LoginFailure.failed_count, LoginFailure.locked_until).where(
+                    LoginFailure.user_id == user_id, LoginFailure.ip_hash == ip_digest(TEST_CLIENT_IP)
+                )
+            )
+        ).first()
+        assert row.failed_login_count == pair[0]  # one client only: pair and account counts agree
+        return pair[0], pair[1], counts
 
 
 async def test_parallel_wrong_passwords_are_all_counted_then_locked(committed):
@@ -93,6 +102,45 @@ async def test_parallel_wrong_passwords_are_all_counted_then_locked(committed):
     assert actions["auth.lockout"] == 1
     # And the right password is refused while locked.
     assert (await post_login(client, owner.email, PASSWORD)).status_code == 401
+
+
+async def test_parallel_attempts_from_two_clients_are_counted_per_client(committed):
+    _, owner, maker = committed
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("203.0.113.50", 1)),
+            base_url="https://test",
+            headers=ORIGIN,
+        ) as attacker,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("198.51.100.7", 1)),
+            base_url="https://test",
+            headers=ORIGIN,
+        ) as home,
+    ):
+        results = await asyncio.gather(
+            *[post_login(attacker, owner.email, WRONG) for _ in range(7)],
+            *[post_login(home, owner.email, WRONG) for _ in range(2)],
+        )
+        assert [r.status_code for r in results] == [401] * 9
+        async with maker() as s:
+            counts = {
+                ip: (
+                    await s.execute(
+                        select(LoginFailure.failed_count, LoginFailure.locked_until).where(
+                            LoginFailure.user_id == owner.id, LoginFailure.ip_hash == ip_digest(ip)
+                        )
+                    )
+                ).one()
+                for ip in ("203.0.113.50", "198.51.100.7")
+            }
+            account = (
+                await s.execute(select(User.failed_login_count).where(User.id == owner.id))
+            ).scalar_one()
+        assert counts["203.0.113.50"][0] == 5 and counts["203.0.113.50"][1] is not None
+        assert counts["198.51.100.7"] == (2, None)
+        assert account == 7  # 5 counted from the attacker + 2 from home; two attacker attempts met the lock
+        assert (await post_login(home, owner.email, PASSWORD)).status_code == 200
 
 
 async def test_parallel_wrong_totp_codes_are_all_counted_then_locked(committed):
@@ -159,7 +207,8 @@ async def test_locked_account_refuses_setup_even_with_correct_password(auth_clie
     for _ in range(5):
         assert (await auth_client.post("/api/auth/totp/setup", json={"password": WRONG})).status_code == 401
     await db.refresh(owner)
-    assert owner.failed_login_count == 5 and owner.locked_until is not None
+    count, locked_until = await pair_state(db, owner.id)
+    assert count == 5 and locked_until is not None
     resp = await auth_client.post("/api/auth/totp/setup", json={"password": owner.raw_password})
     assert resp.status_code == 401
     await db.refresh(owner)
@@ -198,9 +247,9 @@ async def test_wrong_code_on_disable_is_a_failure(clock, auth_client, db):
             "/api/auth/totp/disable", json={"password": owner.raw_password, "code": "000000"}
         )
         assert resp.status_code == 401
-    await db.refresh(owner)
-    assert owner.failed_login_count == 5
-    assert owner.locked_until is not None
+    count, locked_until = await pair_state(db, owner.id)
+    assert count == 5
+    assert locked_until is not None
     actions = (await db.execute(select(AuditLog.action).where(AuditLog.user_id == owner.id))).scalars().all()
     assert actions.count("auth.totp_failed") == 5
     assert owner.totp_enabled_at is not None
@@ -226,9 +275,9 @@ async def test_lock_never_exceeds_fifteen_minutes(client, user, db, clock):
     for _ in range(4):
         clock.advance(minutes=16)
         await post_login(client, owner.email, WRONG)
-        await db.refresh(owner)
-        assert owner.locked_until == clock.now + dt.timedelta(minutes=15)
-    assert owner.failed_login_count == 9
+        count, locked_until = await pair_state(db, owner.id)
+        assert locked_until == clock.now + dt.timedelta(minutes=15)
+    assert count == 9
 
 
 async def test_failure_counter_forgotten_after_24_hours(client, user, db, clock):
@@ -237,21 +286,17 @@ async def test_failure_counter_forgotten_after_24_hours(client, user, db, clock)
         await post_login(client, owner.email, WRONG)
     clock.advance(hours=23)
     await post_login(client, owner.email, WRONG)
-    await db.refresh(owner)
-    assert owner.failed_login_count == 4
+    assert await pair_state(db, owner.id) == (4, None)
     clock.advance(hours=25)
     await post_login(client, owner.email, WRONG)
-    await db.refresh(owner)
-    assert owner.failed_login_count == 1
-    assert owner.locked_until is None
+    assert await pair_state(db, owner.id) == (1, None)
 
 
 async def test_lock_does_not_end_existing_sessions(auth_client, client, db):
     owner = auth_client.user
     for _ in range(5):
         await post_login(client, owner.email, WRONG)
-    await db.refresh(owner)
-    assert owner.locked_until is not None
+    assert (await pair_state(db, owner.id))[1] is not None
     assert (await auth_client.get("/api/auth/me")).status_code == 200
 
 
@@ -330,15 +375,19 @@ def test_decrypt_with_malformed_key_does_not_raise(monkeypatch):
     assert totp.decrypt_secret("enc:v1:abc") == ""
 
 
-# ---- item 7: explicit read marker for preview routes ---------------------------------------
+# ---- preview routes parse untrusted files, so they need the write scope --------------------
 
 CSV = b"Date;Text;Amount\n2030-01-01;Shop;-1.00\n"
 
 
-async def test_read_key_can_call_the_import_preview(agent_client):
-    c = await agent_client("read")
-    resp = await c.post("/api/agent/imports/preview", files={"file": ("x.csv", CSV, "text/csv")})
-    assert resp.status_code == 200
+async def test_read_key_cannot_call_the_import_previews_but_write_can(agent_client):
+    reader = await agent_client("read")
+    files = {"file": ("x.csv", CSV, "text/csv")}
+    assert (await reader.post("/api/agent/imports/preview", files=files)).status_code == 403
+    broker = await reader.post("/api/agent/portfolio/imports/preview", files=files, data={"account_id": "x"})
+    assert broker.status_code == 403
+    writer = await agent_client("write")
+    assert (await writer.post("/api/agent/imports/preview", files=files)).status_code == 200
 
 
 async def test_preview_still_refuses_ingest_and_missing_keys(agent_client, client):

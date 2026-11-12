@@ -41,12 +41,12 @@ async def new_recovery_codes(db: AsyncSession, user: User) -> list[str]:
 
 
 async def enable(
-    db: AsyncSession, user: User, session: UserSession, code: str, now: dt.datetime
+    db: AsyncSession, user: User, session: UserSession, code: str, now: dt.datetime, ip: str
 ) -> list[str] | None:
     """Activate TOTP when `code` matches the pending secret. None for a wrong code."""
     if user.totp_enabled_at is not None or not user.totp_secret_enc:
         raise TotpSetupError("start TOTP setup first")
-    if not await login.verify_totp_checked(db, user.id, code, now):
+    if not await login.verify_totp_checked(db, user.id, code, now, ip):
         return None
     user.totp_enabled_at = now
     codes = await new_recovery_codes(db, user)

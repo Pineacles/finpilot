@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, type AgentKey, type AgentKeyCreated, type AgentScope } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { GlassCard } from "@/components/glass-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,10 @@ function fmt(iso: string | null): string {
 }
 
 export function AgentKeysSection() {
+  const { user } = useAuth();
+  const totpEnabled = !!user?.totp_enabled;
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
   const [keys, setKeys] = useState<AgentKey[]>([]);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -46,11 +51,13 @@ export function AgentKeysSection() {
       const result = await api.createAgentKey({
         name: name.trim(),
         scope,
+        password,
+        ...(totpEnabled ? { code: code.trim() } : {}),
         ...(scope === "ingest" ? { ingest_source: ingestSource.trim() } : {}),
         ...(days ? { expires_days: days } : {}),
       });
       setCreated(result);
-      setName(""); setIngestSource(""); setExpiresDays("");
+      setName(""); setIngestSource(""); setExpiresDays(""); setPassword(""); setCode("");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create the key.");
@@ -191,16 +198,34 @@ export function AgentKeysSection() {
           </div>
         )}
         <div>
-          <label className={LABEL}>Expires after (days, optional)</label>
+          <label className={LABEL}>Expires after (days, default 90)</label>
           <Input
-            type="number" min={1} max={3650}
+            type="number" min={1} max={3650} placeholder="90"
             value={expiresDays}
             onChange={(e) => setExpiresDays(e.target.value)}
             className="rounded-xl h-11"
           />
         </div>
+        <div>
+          <label className={LABEL}>Your password</label>
+          <Input
+            type="password" autoComplete="current-password" required
+            value={password} onChange={(e) => setPassword(e.target.value)}
+            className="rounded-xl h-11"
+          />
+        </div>
+        {totpEnabled && (
+          <div>
+            <label className={LABEL}>Two-factor code</label>
+            <Input
+              inputMode="numeric" autoComplete="one-time-code" required maxLength={16}
+              value={code} onChange={(e) => setCode(e.target.value)}
+              className="rounded-xl h-11 font-mono"
+            />
+          </div>
+        )}
         <div className="sm:col-span-2 flex items-center gap-3">
-          <Button type="submit" disabled={busy || !name.trim()} className="rounded-xl">
+          <Button type="submit" disabled={busy || !name.trim() || !password} className="rounded-xl">
             {busy ? "Creating..." : "Create key"}
           </Button>
           {error && <span className="text-[13px] text-loss">{error}</span>}

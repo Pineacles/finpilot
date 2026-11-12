@@ -8,7 +8,7 @@ from app.core.tokens import recovery_code_digest
 from app.models.audit import AuditLog
 from app.models.user import RecoveryCode, User, UserSession
 from app.services.auth import totp_setup
-from tests.auth.conftest import ORIGIN, post_login, session_cookie
+from tests.auth.conftest import ORIGIN, pair_state, post_login, session_cookie
 
 
 def code_at(secret: str, clock) -> str:
@@ -139,8 +139,7 @@ async def test_totp_failures_count_toward_lockout(client, user, db, clock):
             await client.post("/api/auth/totp", json={"code": "000000"}, headers=ORIGIN)
         ).status_code == 401
     await db.refresh(owner)
-    assert owner.failed_login_count == 5
-    assert owner.locked_until == clock.now + dt.timedelta(minutes=15)
+    assert await pair_state(db, owner.id) == (5, clock.now + dt.timedelta(minutes=15))
     # Even the right code is refused while locked.
     right = await client.post("/api/auth/totp", json={"code": code_at(secret, clock)}, headers=ORIGIN)
     assert right.status_code == 401

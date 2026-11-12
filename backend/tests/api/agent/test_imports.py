@@ -47,13 +47,16 @@ async def test_import_with_a_write_key_is_audited_and_idempotent(db, agent_clien
     assert (await db.execute(select(func.count()).select_from(Transaction))).scalar_one() == 1
 
 
-async def test_a_read_key_cannot_import_but_can_preview(agent_client):
+async def test_a_read_key_cannot_import_or_preview_but_a_write_key_can_preview(agent_client):
     reader = await agent_client("read")
     good = camt(
         [entry("2026-03-10", "-1.00", "A", ref="R1")], start="2026-03-01", end="2026-03-31", opening=None
     )
     assert (await reader.post("/api/agent/imports", files=upload(good))).status_code == 403
-    preview = await reader.post("/api/agent/imports/preview", files={"file": ("x.csv", CSV, "text/csv")})
+    files = {"file": ("x.csv", CSV, "text/csv")}
+    assert (await reader.post("/api/agent/imports/preview", files=files)).status_code == 403
+    writer = await agent_client("write")
+    preview = await writer.post("/api/agent/imports/preview", files=files)
     assert preview.status_code == 200 and preview.json()["columns"] == ["Date", "Text", "Amount"]
 
 

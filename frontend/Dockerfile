@@ -28,6 +28,9 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
+# Stamps the TCP peer address on every request (x-fp-peer), see peer-stamp.cjs.
+COPY --chown=node:node peer-stamp.cjs ./peer-stamp.cjs
+ENV NODE_OPTIONS=--require=/app/peer-stamp.cjs
 
 # Next writes its runtime cache here; compose mounts a tmpfs on it for a read-only root.
 RUN mkdir -p /app/.next/cache && chown node:node /app/.next/cache

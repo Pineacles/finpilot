@@ -4,7 +4,7 @@ Business logic lives in app.services.stats; this router just calls
 into it and shapes the HTTP response.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -18,8 +18,8 @@ router = APIRouter(prefix="/api/dashboard/stats", tags=["stats"])
 
 @router.get("/monthly", response_model=MonthlyStatsResponse)
 async def monthly_stats(
-    year: int | None = None,
-    month: int | None = None,
+    year: int | None = Query(default=None, ge=1900, le=2200),
+    month: int | None = Query(default=None, ge=1, le=12),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -28,7 +28,7 @@ async def monthly_stats(
 
 @router.get("/yearly", response_model=YearlyStatsResponse)
 async def yearly_stats(
-    year: int | None = None,
+    year: int | None = Query(default=None, ge=1900, le=2200),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

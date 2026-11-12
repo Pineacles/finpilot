@@ -39,11 +39,11 @@ async def get_import(batch_id: str, ctx: Read, db: Db) -> BatchDetail:
 
 @router.post("/imports/preview", response_model=CsvPreviewResponse, summary="Preview an unknown CSV")
 async def preview_csv(
-    ctx: Read,
+    ctx: Write,
     file: Annotated[UploadFile, File()],
 ) -> CsvPreviewResponse:
     """Delimiter, encoding, header and the first rows of a CSV no connector recognises, to build the
-    `mapping` of `POST /imports`. Writes nothing (so a `read` key may call it)."""
+    `mapping` of `POST /imports`. Writes nothing, but it parses an untrusted file, so it needs a `write` key."""
     raw = await read_upload(file, max_bytes=limits.MAX_UPLOAD_MB * 1024 * 1024)
     return CsvPreviewResponse.model_validate(imports.preview_csv(raw))
 

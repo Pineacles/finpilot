@@ -28,6 +28,12 @@ class TotpRequest(BaseModel):
         return self
 
 
+class LogoutAllRequest(BaseModel):
+    """Optional body of "sign out everywhere": also revoke every agent key of the account."""
+
+    revoke_agent_keys: bool = False
+
+
 class MeResponse(BaseModel):
     id: str
     email: str
@@ -71,6 +77,9 @@ class TotpDisableRequest(BaseModel):
 
 
 class AgentKeyCreate(BaseModel):
+    # Creating a key re-checks the password (and a TOTP code when the account has TOTP).
+    password: str = Field(max_length=4096)
+    code: str | None = Field(default=None, max_length=16)
     name: str = Field(min_length=1, max_length=100)
     scope: AgentScope
     ingest_source: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,32}$")

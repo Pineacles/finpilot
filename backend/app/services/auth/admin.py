@@ -9,22 +9,31 @@ import re
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import totp
+from app.core import clock, totp
 from app.core.money import default_currency
 from app.core.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, hash_password_async
 from app.models.agent_key import AgentKey
+from app.models.audit import AuditLog
 from app.models.enums import ActorKind
-from app.models.user import RecoveryCode, User
-from app.services import audit, defaults
-from app.services.auth import login, totp_setup
-from app.services.auth.users import end_all_sessions, get_user_by_email, normalize_email, set_password
+from app.models.user import LoginFailure, RecoveryCode, User
+from app.services import audit, classifier, defaults
+from app.services.actor import Actor
+from app.services.auth import agent_keys, login, totp_setup
+from app.services.auth.users import (
+    clear_failures,
+    end_all_sessions,
+    get_user_by_email,
+    normalize_email,
+    set_password,
+)
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_DISTINCT_CHARS = 5
 DISPLAY_NAME_MAX = 100
+CLI_CLIENT = "cli"  # stands in for a client address when the operator acts
 
 
 class AdminError(ValueError):
@@ -105,10 +114,17 @@ async def create_user(
 
 
 async def delete_user(db: AsyncSession, user: User) -> str:
-    """Delete the user; the database cascades remove everything they own. The audit row
-    keeps no user id (the column is nulled for old rows too) but names the address.
-    Returns the deleted user's id."""
+    """Delete the user; the database cascades remove everything they own. The user's audit rows
+    keep their action and time but lose their before/after payloads (the column `user_id` is
+    nulled by the cascade), and one tombstone row names the address and the delete event. The
+    in-process classifier model for the user is evicted. Returns the deleted user's id."""
     user_id, email = user.id, user.email
+    await db.execute(
+        update(AuditLog)
+        .where(or_(AuditLog.user_id == user_id, AuditLog.actor_email == email))
+        .values(before=None, after=None)
+    )
+    classifier.evict_cached_model(user_id)
     await db.execute(delete(User).where(User.id == user_id))
     db.expunge(user)
     await audit.record(
@@ -125,19 +141,36 @@ async def delete_user(db: AsyncSession, user: User) -> str:
 
 async def unlock_user(db: AsyncSession, user: User) -> bool:
     """Clear failed_login_count and locked_until. True when there was something to clear."""
-    was_locked = user.failed_login_count > 0 or user.locked_until is not None
+    has_pairs = (
+        await db.execute(select(LoginFailure.user_id).where(LoginFailure.user_id == user.id).limit(1))
+    ).first() is not None
+    was_locked = user.failed_login_count > 0 or user.locked_until is not None or has_pairs
     user.failed_login_count = 0
+    user.failed_window_start = None
     user.locked_until = None
+    await clear_failures(db, user.id)
     await db.flush()
     await _record(db, user, "user.unlock", after={"was_locked": was_locked})
     return was_locked
 
 
-async def reset_password(db: AsyncSession, user: User, new_password: str) -> None:
+async def reset_password(
+    db: AsyncSession,
+    user: User,
+    new_password: str,
+    *,
+    revoke_agent_keys: bool = False,
+    now: dt.datetime | None = None,
+) -> None:
     """New hash, `token_version += 1` (every session ends), lock cleared."""
     check_password_strength(new_password, user.email)
     await set_password(db, user, new_password)
     await _record(db, user, "user.password_reset")
+    if revoke_agent_keys:
+        revoked = await agent_keys.revoke_all_keys(
+            db, Actor(kind=ActorKind.CLI, user_id=user.id), now or clock.utcnow()
+        )
+        await _record(db, user, "user.agent_keys_revoked", after={"revoked": revoked})
 
 
 async def begin_totp(db: AsyncSession, user: User) -> tuple[str, str]:
@@ -154,7 +187,7 @@ async def finish_totp(db: AsyncSession, user: User, code: str, now: dt.datetime)
     All sessions end, as the second factor changes."""
     if user.totp_enabled_at is not None or not user.totp_secret_enc:
         raise AdminError("start TOTP setup first")
-    if not await login.verify_totp_checked(db, user.id, code, now):
+    if not await login.verify_totp_checked(db, user.id, code, now, CLI_CLIENT):
         raise AdminError("the code does not match")
     user.totp_enabled_at = now
     codes = await totp_setup.new_recovery_codes(db, user)

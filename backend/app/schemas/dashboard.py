@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Annotated
 
 from pydantic import BaseModel, Field
 
@@ -91,4 +92,4 @@ class CreditCardAccountResponse(BaseModel):
 
 
 class SettlementPatternsRequest(BaseModel):
-    patterns: list[str] | None = None
+    patterns: list[Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=50)

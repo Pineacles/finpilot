@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.errors import NotFound
+from app.core.sql import LIKE_ESCAPE, escape_like
 from app.ingest import reconcile, settle
 from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
@@ -80,7 +81,7 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
     if f.to_date:
         conditions.append(Transaction.date <= f.to_date)
     if f.search:
-        conditions.append(Transaction.merchant.ilike(f"%{f.search}%"))
+        conditions.append(Transaction.merchant.ilike(f"%{escape_like(f.search)}%", escape=LIKE_ESCAPE))
     if f.needs_review is not None:
         conditions.append(Transaction.needs_review.is_(f.needs_review))
     if f.counted or f.direction:
@@ -250,7 +251,9 @@ async def update_transaction(
         ]
         # Scope by description if provided (e.g. only "carvolution" notes, not all "revolut")
         if body.description_filter:
-            conditions.append(Transaction.notes.ilike(f"%{body.description_filter}%"))
+            conditions.append(
+                Transaction.notes.ilike(f"%{escape_like(body.description_filter)}%", escape=LIKE_ESCAPE)
+            )
 
         others = await db.execute(select(Transaction).where(and_(*conditions)))
         for other in others.scalars().all():

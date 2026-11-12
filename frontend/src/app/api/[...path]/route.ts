@@ -1,9 +1,18 @@
 import { NextRequest } from "next/server";
 
+import {
+  BodyTooLargeError,
+  agentKeyAllowed,
+  bodyCapFor,
+  capStream,
+  clientAddressHeaders,
+  declaredLengthTooLarge,
+} from "@/lib/proxy-policy";
+
 // Same-origin proxy to the backend. The browser only ever talks to this
 // origin; the backend's session cookie, Origin check and rate limiter all
 // depend on the request arriving here unchanged, so the headers below are
-// forwarded as the client sent them and nothing is synthesized.
+// forwarded as the client sent them, except the client address headers (see below).
 //
 // In Docker: API_URL=http://api:8000 (internal network)
 // Local dev: falls back to localhost:8001
@@ -26,8 +35,11 @@ const FORWARD_REQUEST_HEADERS = [
   "accept",
   "user-agent",
   "x-request-id",
-  "x-api-key",
 ];
+// The agent key is forwarded only to the phone notification endpoint (see agentKeyAllowed).
+const INGEST_ONLY_HEADERS = ["x-api-key"];
+// Set by peer-stamp.cjs (a --require preload) from the TCP socket, overwriting any client value.
+const PEER_HEADER = "x-fp-peer";
 
 // Response headers passed back. Set-Cookie is handled separately.
 const FORWARD_RESPONSE_HEADERS = [
@@ -56,41 +68,68 @@ function backendUrl(req: NextRequest): URL | null {
   return url;
 }
 
+function isBodyTooLarge(error: unknown): boolean {
+  for (let e = error; e instanceof Error; e = e.cause) {
+    if (e instanceof BodyTooLargeError) return true;
+  }
+  return false;
+}
+
 async function handler(req: NextRequest) {
   const url = backendUrl(req);
   if (!url) return Response.json({ detail: "Bad path" }, { status: 400 });
+
+  // Assistants call the agent API on its loopback port, never through the public web port.
+  const pathname = req.nextUrl.pathname;
+  if (!agentKeyAllowed(pathname, req.headers.has("x-api-key"))) {
+    return Response.json({ detail: "Not found" }, { status: 404 });
+  }
+
+  // Refuse oversized bodies before streaming them on; the backend enforces the same caps.
+  const cap = bodyCapFor(pathname);
+  if (declaredLengthTooLarge(req.headers.get("content-length"), cap)) {
+    return Response.json({ detail: "Request body too large" }, { status: 413 });
+  }
 
   const headers = new Headers();
   for (const name of FORWARD_REQUEST_HEADERS) {
     const value = req.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-
-  // Forward the client address for the backend rate limiter only when the
-  // operator says a trusted proxy (e.g. Cloudflare) sets these headers; the
-  // backend (core/client_ip.py) reads exactly these two. Otherwise a client
-  // could send its own and pick its rate-limit bucket.
-  if (TRUST_PROXY_HEADERS) {
-    const cfIp = req.headers.get("cf-connecting-ip");
-    if (cfIp) headers.set("cf-connecting-ip", cfIp);
-    const xff = req.headers.get("x-forwarded-for");
-    if (xff) headers.set("x-forwarded-for", xff);
+  if (pathname.startsWith("/api/ingest/")) {
+    for (const name of INGEST_ONLY_HEADERS) {
+      const value = req.headers.get(name);
+      if (value !== null) headers.set(name, value);
+    }
   }
 
+  // The client address for the backend's rate limiter and lockout (it reads exactly these two
+  // headers). They are SET here, never appended to: whatever the client sent is dropped unless
+  // our own TCP peer is on a private or loopback address (the tunnel) and TRUST_PROXY_HEADERS is on.
+  const forwarded = clientAddressHeaders({
+    trustProxyHeaders: TRUST_PROXY_HEADERS,
+    peer: req.headers.get(PEER_HEADER),
+    cfConnectingIp: req.headers.get("cf-connecting-ip"),
+    xForwardedFor: req.headers.get("x-forwarded-for"),
+  });
+  for (const [name, value] of Object.entries(forwarded)) headers.set(name, value);
+
   const hasBody = req.method !== "GET" && req.method !== "HEAD" && req.body !== null;
+  const body = hasBody ? req.body!.pipeThrough(capStream(cap)) : undefined;
 
   let upstream: Response;
   try {
     upstream = await fetch(url, {
       method: req.method,
       headers,
-      body: hasBody ? req.body : undefined,
+      body,
       // Required by undici when the body is a stream.
       ...(hasBody ? { duplex: "half" } : {}),
       redirect: "manual",
       cache: "no-store",
     } as RequestInit);
-  } catch {
+  } catch (error) {
+    if (isBodyTooLarge(error)) return Response.json({ detail: "Request body too large" }, { status: 413 });
     return Response.json({ detail: "Backend unavailable" }, { status: 502 });
   }
 

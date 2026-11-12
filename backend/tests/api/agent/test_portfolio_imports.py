@@ -30,15 +30,20 @@ def _files(data: bytes | None = None, name: str = "t.xlsx"):
     return {"file": (name, data if data is not None else make_xlsx(ROWS), XLSX)}
 
 
-async def test_agent_read_key_previews_but_cannot_commit(db, agent_client):
+async def test_agent_read_key_can_neither_preview_nor_commit_a_write_key_previews(db, agent_client):
     read = await agent_client("read")
     acct = await _account(db, read.user.id)
     form = {"account_id": acct.id}
-    resp = await read.post(f"{AGENT}/preview", files=_files(), data=form)
+    assert (await read.post(f"{AGENT}/preview", files=_files(), data=form)).status_code == 403
+    write = await agent_client("write")
+    acct = await _account(db, write.user.id)
+    form = {"account_id": acct.id}
+    resp = await write.post(f"{AGENT}/preview", files=_files(), data=form)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["counts"]["add"] == 5 and body["profile"] == "saxo_transactions"
     assert (await read.post(f"{AGENT}/commit", files=_files(), data=form)).status_code == 403
+    assert (await write.post(f"{AGENT}/preview", files=_files(), data=form)).status_code == 200
     assert (await read.delete(f"{AGENT}/00000000-0000-4000-8000-0000000000aa")).status_code == 403
     assert (await db.execute(select(StockTransaction))).scalars().all() == []
 

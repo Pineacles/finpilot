@@ -5,14 +5,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import current_session, pending_session
 from app.core import clock
+from app.core.client_ip import get_client_ip
 from app.core.csrf import enforce_origin
 from app.core.database import get_db
 from app.core.ratelimit import LOGIN_LIMIT, limiter
 from app.core.tokens import is_uuid
-from app.models.enums import SessionState
+from app.models.enums import ActorKind, SessionState
 from app.models.user import User
 from app.schemas.auth import (
     LoginRequest,
+    LogoutAllRequest,
     MeResponse,
     PasswordRequest,
     SessionOut,
@@ -23,8 +25,9 @@ from app.schemas.auth import (
     TotpRequest,
     TotpSetupResponse,
 )
+from app.services.actor import Actor
+from app.services.auth import agent_keys, sessions, totp_setup
 from app.services.auth import login as login_svc
-from app.services.auth import sessions, totp_setup
 from app.services.auth.login import PasswordOutcome
 from app.services.auth.sessions import SessionContext
 from app.services.auth.users import end_all_sessions
@@ -50,7 +53,9 @@ async def _start_session(
 async def login(
     request: Request, response: Response, body: LoginRequest, db: AsyncSession = Depends(get_db)
 ) -> StatusResponse:
-    result = await login_svc.check_password(db, body.email, body.password, clock.utcnow())
+    result = await login_svc.check_password(
+        db, body.email, body.password, clock.utcnow(), get_client_ip(request)
+    )
     if result.outcome == PasswordOutcome.INVALID or result.user is None:
         await db.commit()  # keep the failure counter, lock and audit row
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
@@ -73,7 +78,12 @@ async def totp_step(
     db: AsyncSession = Depends(get_db),
 ) -> StatusResponse:
     user = await login_svc.check_second_factor(
-        db, ctx.user.id, code=body.code, recovery_code=body.recovery_code, now=clock.utcnow()
+        db,
+        ctx.user.id,
+        code=body.code,
+        recovery_code=body.recovery_code,
+        now=clock.utcnow(),
+        ip=get_client_ip(request),
     )
     if user is None:
         await db.commit()
@@ -95,9 +105,15 @@ async def logout(
 
 @router.post("/logout-all", status_code=204)
 async def logout_all(
-    response: Response, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+    response: Response,
+    body: LogoutAllRequest | None = None,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
+    """Sign out everywhere; with `revoke_agent_keys` the account's agent keys stop working too."""
     await end_all_sessions(db, ctx.user)
+    if body is not None and body.revoke_agent_keys:
+        await agent_keys.revoke_all_keys(db, Actor(kind=ActorKind.USER, user_id=ctx.user.id), clock.utcnow())
     await db.commit()
     sessions.clear_session_cookie(response)
 
@@ -155,7 +171,9 @@ async def totp_setup_start(
     ctx: SessionContext = Depends(current_session),
     db: AsyncSession = Depends(get_db),
 ) -> TotpSetupResponse:
-    if not await login_svc.check_reauth_password(db, ctx.user.id, body.password, clock.utcnow()):
+    if not await login_svc.check_reauth_password(
+        db, ctx.user.id, body.password, clock.utcnow(), get_client_ip(request)
+    ):
         await db.commit()
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
     try:
@@ -177,7 +195,9 @@ async def totp_enable(
     db: AsyncSession = Depends(get_db),
 ) -> TotpEnableResponse:
     try:
-        codes = await totp_setup.enable(db, ctx.user, ctx.session, body.code, clock.utcnow())
+        codes = await totp_setup.enable(
+            db, ctx.user, ctx.session, body.code, clock.utcnow(), get_client_ip(request)
+        )
     except totp_setup.TotpSetupError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if codes is None:
@@ -196,11 +216,12 @@ async def totp_disable(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     now = clock.utcnow()
+    ip = get_client_ip(request)
     user = ctx.user
     if user.totp_enabled_at is None:
         raise HTTPException(status_code=409, detail="TOTP is not enabled")
-    ok = await login_svc.check_reauth_password(db, user.id, body.password, now)
-    ok = ok and await login_svc.verify_totp_checked(db, user.id, body.code, now)
+    ok = await login_svc.check_reauth_password(db, user.id, body.password, now, ip)
+    ok = ok and await login_svc.verify_totp_checked(db, user.id, body.code, now, ip)
     if not ok:
         await db.commit()
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)

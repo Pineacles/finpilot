@@ -7,6 +7,11 @@
 # the few its entrypoint needs), read-only root filesystem with tmpfs/volumes only where a
 # service must write. Ports bind to BIND_HOST (default loopback): put a reverse proxy or tunnel
 # in front, never publish the app directly.
+#
+# Networks: `frontend` joins web and api, `backend` (internal, no outside access) joins api, db
+# and backup. The web container, the only service the internet reaches, cannot open a connection
+# to the database. Roles: the api and the backup service use least-privilege database roles
+# created by db/init/10-roles.sh; the Postgres superuser is not used by the application.
 
 x-hardening: &hardening
   restart: unless-stopped
@@ -31,8 +36,16 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-finpilot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run scripts/init-env.sh)}
       POSTGRES_DB: ${POSTGRES_DB:-finpilot}
+      # Read by db/init/10-roles.sh at first start (see README "Upgrading" for existing installs).
+      APP_DB_USER: ${APP_DB_USER:-finpilot_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set in .env (run scripts/init-env.sh)}
+      BACKUP_DB_USER: ${BACKUP_DB_USER:-finpilot_backup}
+      BACKUP_DB_PASSWORD: ${BACKUP_DB_PASSWORD:?BACKUP_DB_PASSWORD must be set in .env (run scripts/init-env.sh)}
+    networks: [backend]
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # :z relabels the directory for SELinux hosts (Fedora, openSUSE); harmless elsewhere.
+      - ./db/init:/docker-entrypoint-initdb.d:ro,z
     tmpfs:
       - /tmp
       - /run/postgresql
@@ -55,7 +68,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finpilot}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-finpilot}
+      DATABASE_URL: postgresql+asyncpg://${APP_DB_USER:-finpilot_app}:${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-finpilot}
       ENVIRONMENT: ${ENVIRONMENT:-production}
       SQL_ECHO: ${SQL_ECHO:-false}
       APP_ORIGINS: ${APP_ORIGINS:?APP_ORIGINS must be set in .env (the https origin the app is served from)}
@@ -77,6 +90,7 @@ services:
       RAW_PAYLOAD_RETENTION_DAYS: ${RAW_PAYLOAD_RETENTION_DAYS:-90}
       BACKUP_STALE_HOURS: ${BACKUP_STALE_HOURS:-36}
       BACKUP_STATUS_FILE: /backups/.last_success
+    networks: [frontend, backend]
     ports:
       - "${BIND_HOST:-127.0.0.1}:${API_PORT:-8001}:8000"
     volumes:
@@ -105,6 +119,7 @@ services:
       API_URL: http://api:8000
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
       HSTS_ENABLED: ${HSTS_ENABLED:-false}
+    networks: [frontend]
     ports:
       - "${BIND_HOST:-127.0.0.1}:${WEB_PORT:-3010}:3000"
     tmpfs:
@@ -128,8 +143,9 @@ services:
       dockerfile: Dockerfile
     environment:
       PGHOST: db
-      PGUSER: ${POSTGRES_USER:-finpilot}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      # Read-only role (pg_read_all_data): enough for pg_dump, cannot change anything.
+      PGUSER: ${BACKUP_DB_USER:-finpilot_backup}
+      PGPASSWORD: ${BACKUP_DB_PASSWORD:?BACKUP_DB_PASSWORD must be set in .env}
       PGDATABASE: ${POSTGRES_DB:-finpilot}
       # PUBLIC key only (age1...). The private key never belongs on this server.
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
@@ -138,6 +154,7 @@ services:
       BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-8}
       BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-12}
       BACKUP_RUN_ON_START: ${BACKUP_RUN_ON_START:-false}
+    networks: [backend]
     volumes:
       - backups:/backups
     tmpfs:
@@ -151,6 +168,11 @@ services:
         limits:
           cpus: "1.0"
           memory: 256M
+
+networks:
+  frontend:
+  backend:
+    internal: true
 
 volumes:
   pgdata:

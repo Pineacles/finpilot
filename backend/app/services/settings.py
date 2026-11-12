@@ -118,8 +118,53 @@ def is_unchanged_secret(key: str, value: str | None) -> bool:
 HIDDEN_KEYS: set[str] = set()
 
 
-async def get_setting(db: AsyncSession, user_id: str, key: str) -> str:
-    """Get a setting value. DB first, then legacy-key fallback, then env var."""
+# A stored secret is bound to the destination it was entered for. When the destination changes,
+# the secret is cleared unless a new one comes in the same request, so a saved mailbox password
+# or AI key can never be sent to a host the owner (or a hijacked session) types in afterwards.
+DESTINATION_BOUND_SECRETS: dict[str, tuple[str, ...]] = {
+    "mail_password": ("mail_imap_host", "mail_imap_port", "mail_username"),
+    "ai_api_key": ("ai_base_url", "ai_endpoint", "analysis_endpoint", "ai_provider"),
+    "anthropic_api_key": ("ai_base_url", "ai_endpoint", "analysis_endpoint", "ai_provider"),
+    "ai_auth_header": ("ai_endpoint", "analysis_endpoint", "ai_base_url", "ai_provider"),
+    "analysis_auth_header": ("ai_endpoint", "analysis_endpoint", "ai_base_url", "ai_provider"),
+    "agent_auth_header": ("agent_endpoint",),
+}
+
+
+async def secrets_to_clear(db: AsyncSession, user_id: str, updates: dict[str, str]) -> list[str]:
+    """Stored secrets whose destination `updates` changes and that `updates` does not replace.
+
+    `updates` already has "leave unchanged" secret writes (mask, empty) filtered out, so a secret
+    still present in it is a replacement and stays."""
+    clear: list[str] = []
+    for secret, destinations in DESTINATION_BOUND_SECRETS.items():
+        if secret in updates:
+            continue
+        changed = False
+        for key in destinations:
+            if key not in updates:
+                continue
+            current = (await _stored(db, user_id, key)).strip()
+            if updates[key].strip() != current:
+                changed = True
+                break
+        if changed and await _stored(db, user_id, secret):
+            clear.append(secret)
+    return clear
+
+
+async def _stored(db: AsyncSession, user_id: str, key: str) -> str:
+    """The value stored in the database for one key (no legacy or environment fallback)."""
+    row = (
+        await db.execute(
+            select(UserSetting).where(and_(UserSetting.user_id == user_id, UserSetting.key == key))
+        )
+    ).scalar_one_or_none()
+    return _dec(key, row.value) if row and row.value else ""
+
+
+async def get_setting(db: AsyncSession, user_id: str, key: str, *, env_fallback: bool = True) -> str:
+    """Get a setting value. DB first, then legacy-key fallback, then env var (unless disabled)."""
     result = await db.execute(
         select(UserSetting).where(and_(UserSetting.user_id == user_id, UserSetting.key == key))
     )
@@ -139,7 +184,7 @@ async def get_setting(db: AsyncSession, user_id: str, key: str) -> str:
 
     # Env var fallback
     env_key = SETTING_KEYS.get(key)
-    if env_key:
+    if env_key and env_fallback:
         return getattr(env_settings, env_key, "")
     return ""
 

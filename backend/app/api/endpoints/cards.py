@@ -2,7 +2,7 @@
 card is paid. Amounts are exact; nothing here changes an amount."""
 
 import datetime as dt
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -42,8 +42,8 @@ class SettlementRequest(BaseModel):
     """Fields left out stay as they are; `null` clears the setting."""
 
     settlement_account_id: str | None = None
-    patterns: list[str] | None = None
-    counterparty_ibans: list[str] | None = None
+    patterns: list[Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=50)
+    counterparty_ibans: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=50)
 
 
 @router.get("/{card_id}/statements", response_model=list[CardStatementOut])

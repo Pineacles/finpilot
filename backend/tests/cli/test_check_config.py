@@ -55,3 +55,20 @@ def test_unknown_environment_is_reported():
     result = check_config(ENVIRONMENT="staging")
     assert result.returncode == 1
     assert "ENVIRONMENT" in result.stderr
+
+
+def test_warns_when_https_origin_but_proxy_headers_untrusted(monkeypatch):
+    import io
+
+    from app.cli import check_config
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("APP_ORIGINS", "https://finpilot.example.com")
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "false")
+    out, err = io.StringIO(), io.StringIO()
+    assert check_config.check(out, err) == 0
+    assert "TRUST_PROXY_HEADERS" in err.getvalue() and "HSTS_ENABLED" in err.getvalue()
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
+    err = io.StringIO()
+    assert check_config.check(io.StringIO(), err) == 0
+    assert "behind a reverse proxy" not in err.getvalue()

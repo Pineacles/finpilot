@@ -29,6 +29,7 @@ from app.services.settings import (
     delete_keys,
     get_all_settings,
     is_unchanged_secret,
+    secrets_to_clear,
     set_many,
 )
 
@@ -118,8 +119,11 @@ async def update_settings(
         mail_config.validate_updates(valid)
     except mail_config.MailConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    cleared = await secrets_to_clear(db, user.id, valid)
+    if cleared:
+        await delete_keys(db, user.id, cleared)
     await set_many(db, user.id, valid)
-    return {"status": "ok", "updated": list(valid.keys())}
+    return {"status": "ok", "updated": list(valid.keys()), "cleared": cleared}
 
 
 @router.delete("/{key}", response_model=SettingsUpdateResponse)
