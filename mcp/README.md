@@ -9,32 +9,35 @@ same machine as FinPilot and talks to the API with the user's agent keys.
 
 ## Tools
 
-Scope is the agent key scope the tool needs. A `write` key may also read.
+Key is the agent key the tool uses. A `write` key may also read. The two previews use the write key
+because FinPilot parses an uploaded file only for a write key, but they change nothing: they are
+read-only tools (`readOnlyHint`), need no open write gate, and are refused with an explanation when
+no write key is configured.
 
-| Tool | Scope | What it does |
+| Tool | Key | What it does |
 |---|---|---|
-| `overview` | read | The answer to "how am I doing": month spending against the same days of earlier months, budgets, card owed (booked vs pending), review items waiting, latest payments |
-| `transactions` | read | List with filters (dates, account, category, pending/booked, estimated, text, kind), paginated |
-| `transaction` | read | One transaction in full, with the agent changes made to it |
-| `accounts` | read | Accounts with available and booked balance, card owed |
-| `card` | read | Card owed split into booked, pending and estimated rows, and the bills with their check |
+| `overview` | read | The answer to "how am I doing", from ONE request (`GET /api/agent/overview`): month spending and its pace against the same days of the previous three months and last year, budgets as ok, watch or over, card owed (booked, pending, estimated, next bill date), what waits (review items by kind, missing statements, failing mail connection), latest payments, net worth and `complete_through` per account |
+| `transactions` | read | List with filters (dates, account, category, status, estimated, needs review, who set the category, text, kind), paginated; every filter is applied by FinPilot |
+| `transaction` | read | One transaction in full: provenance (source and references, statement file and period, linked notifications, what each statement merge replaced and why, who set category and notes), and the agent changes made to it |
+| `accounts` | read | Accounts with available and booked balance, card owed (with its estimated share) |
+| `card` | read | Card owed split into booked, pending and the estimated share (computed by FinPilot), the rows behind it, and the bills with their check |
 | `budgets`, `goals`, `recurring`, `portfolio`, `categories`, `rules` | read | The user's plan and holdings |
-| `review_queue` | read | Items that need a second look, each with its allowed actions |
+| `review_queue` | read | Items that need a second look, each with its allowed actions; `item_id` fetches one item by id |
 | `monthly_review` | read | The structured review of a month; each number comes with the filter or ids behind it |
 | `reminders` | read | Statements still to import |
 | `agent_activity` | read | What agents changed (the audit route) |
-| `import_preview` | read | Columns and first rows of a CSV file in the import directory; writes nothing |
-| `portfolio_import_preview` | read | What a broker export would add; writes nothing |
-| `categorize` | write | One category on up to 100 transactions (ids or a filter); never overwrites a category the user set unless `override_user` is true; optional rule |
+| `import_preview` | write key, read-only | Dry run of any statement format (camt.053, bank and card CSVs, PostFinance, mapped CSV): what would be added, merged into pending rows, skipped as duplicates or flagged, and the balance check; an unknown CSV returns its layout. Nothing is stored |
+| `portfolio_import_preview` | write key, read-only | What a broker export would add; writes nothing |
+| `categorize` | write | One category on up to 100 transactions (ids or a filter), or `clear_category`; never overwrites a category the user set unless `override_user` is true; optional rule |
 | `add_cash_transaction` | write | One manual entry on a cash account |
-| `edit_transaction` | write | Category, notes or merchant of one transaction |
+| `edit_transaction` | write | Category (or `clear_category`), notes or merchant of one transaction |
 | `delete_transactions` | write | Soft delete, at most 25 per call |
 | `resolve_review` | write | One of an item's own allowed actions (restore, dismiss, move to booked, swap match, assign account) |
 | `create_rule`, `update_rule`, `delete_rule` | write | Categorization rules (delete is soft) |
 | `import_statement` | write | Import a statement file from the import directory |
 | `check_mail` | write | Poll the mailbox now |
 | `portfolio_import_commit`, `portfolio_import_undo` | write | Import a broker export as one batch, and remove that batch |
-| `undo` | write | Reverse an earlier change by its undo token |
+| `undo` | write | Reverse an earlier change by its undo token (category, edit and rule changes are undone by FinPilot itself) |
 
 Every tool states in its description when to use it and what it must never do. Results are plain
 text written for a model to read.
@@ -46,22 +49,27 @@ text written for a model to read.
   started and closes it otherwise, so text found on the web or in a bank statement cannot make the
   assistant change anything. Reads are never gated.
 - **Keys.** Read tools use the read key. Write tools use the write key if one is configured,
-  otherwise the same key (which then must have the write scope). Keys are read from files, never
+  otherwise the same key (which then must have the write scope). The two preview tools need the
+  write key to be configured (`FINPILOT_WRITE_KEY_FILE`), but not the open gate: they send the file
+  to a dry run that FinPilot rolls back, so nothing is written. Keys are read from files, never
   from tool arguments, and never printed. A key file that group or others can read is refused.
 - **Idempotency.** Every write needs a `request_id` and sends an `Idempotency-Key` derived from it.
   Retrying the same call with the same `request_id` changes nothing twice; the same `request_id`
   with different arguments is refused by the API (409).
-- **Undo.** Changes return an undo token (kept 7 days). `undo` restores soft-deleted rows, puts
-  earlier categories, notes and merchants back, removes a created rule or cash entry, and removes a
-  broker import batch. Limits of the API: a missing category cannot be cleared again, a restored
-  category is marked as set by the agent (not as the user's original choice), and statement imports
-  have no undo.
+- **Undo.** Changes return an undo token. For categorize, transaction edits and rule changes FinPilot
+  keeps the before-state itself: `undo` restores the exact earlier category and who set it (also "no
+  category"), notes, merchant or rule fields for the rows nobody changed since, reports each refused
+  row, works once and for 24 hours; the local journal only maps this server's token to FinPilot's.
+  Soft deletes, created cash entries and broker import batches are undone by this server (kept 7
+  days). Statement imports have no undo.
 - **Audit log.** Every change is appended to `audit.jsonl` in the state directory (mode 600): tool,
   request id, ids and counts. Never amounts, names or keys.
 - **Files.** Only regular files inside a directory of `FINPILOT_IMPORT_DIRS` are read, at most
   10 MB, opened without following symlinks; a path that resolves outside the directory is refused.
-- **Money.** Amounts are printed exactly as the API returns them with their currency; nothing is
-  rounded or recomputed here. Estimated amounts read "about ... (estimate)"; pending and booked are
+- **Money.** Amounts are parsed from the API's JSON text as exact decimals (never floats) and
+  printed with their currency's minor units (2 for CHF, EUR, USD and unknown currencies, 0 for JPY,
+  3 for KWD and similar), so `1450.0` reads `1450.00`. Extra precision is kept, nothing is rounded
+  or recomputed here. Estimated amounts read "about ... (estimate)"; pending and booked are
   always stated; settlements and transfers are labelled as not spending.
 - **Untrusted text.** Merchant names, descriptions, notes, notification text and file names are
   stripped of control and direction characters, brackets and backticks, length capped, and every
@@ -134,8 +142,7 @@ text written for a model to read.
 ## Limits to know
 
 Reads are limited to 120 and writes to 30 per minute per key; lists show 50 rows by default and at
-most 200; bulk calls take at most 100 ids (deletes here at most 25). The API has no dry run for
-statement imports other than the CSV preview, so `import_preview` only understands CSV files.
+most 200; bulk calls take at most 100 ids (deletes here at most 25).
 
 ## Tests
 

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -262,6 +263,7 @@ ACCOUNTS = page(
             "owed": "300.00",
             "owed_pending": "50.00",
             "owed_confirmed": "250.00",
+            "owed_estimated": "20.00",
             "reconciled_through": "2026-10-31",
         },
     ]
@@ -372,6 +374,195 @@ IMPORT_REPORT = {
 }
 
 
+def flt(**kw):
+    return {"from_date": "2026-11-01", "to_date": "2026-11-12", **kw}
+
+
+OVERVIEW = {
+    "spending": {
+        "month": "2026-11",
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "as_of": "2026-11-12",
+        "in_progress": True,
+        "currency": "CHF",
+        "income": "5000.00",
+        "spending": "1234.50",
+        "net": "3765.50",
+        "estimated_spending": "40.00",
+        "transaction_count": 12,
+        "income_filter": flt(direction="income"),
+        "spending_filter": flt(direction="spending"),
+        "pace_vs_trailing_3m": cmp("900.00", "334.50", "37.2"),
+        "pace_vs_last_year": cmp(),
+    },
+    "budget_pace": {
+        "budget_total": "400.00",
+        "spent": "150.25",
+        "pct_used": "37.56",
+        "pct_of_month_elapsed": "40.00",
+        "status": "ok",
+    },
+    "budgets": [
+        {
+            "budget_id": "b1",
+            "name": "Food",
+            "currency": "CHF",
+            "limit": "400.00",
+            "spent": "150.25",
+            "remaining": "249.75",
+            "pct_used": "37.56",
+            "status": "watch",
+            "filter": flt(category_id=CAT_FOOD),
+        }
+    ],
+    "cards": [
+        {
+            "account_id": CARD,
+            "name": "Visa",
+            "currency": "CHF",
+            "owed": "300.00",
+            "owed_booked": "250.00",
+            "owed_pending": "50.00",
+            "owed_estimated": "20.00",
+            "next_bill_date": "2026-12-01",
+            "pending_filter": {"account_id": CARD, "status": "pending", "kind": "regular"},
+            "estimated_filter": {
+                "account_id": CARD,
+                "status": "pending",
+                "kind": "regular",
+                "estimated": "true",
+            },
+        }
+    ],
+    "waiting": {
+        "review_total": 3,
+        "review_by_kind": {"transaction": 2, "mail_connection": 1},
+        "missing_statements": [
+            {
+                "kind": "statement_missing",
+                "account_id": ACC,
+                "account_name": "Main",
+                "institution": None,
+                "account_kind": "bank",
+                "expected_through": "2026-10-31",
+                "reconciled_through": None,
+                "due_since": "2026-11-05",
+                "message": "x",
+            }
+        ],
+        "mail_connection_failing": True,
+    },
+    "latest_transactions": [tx(), tx(TX2, "Big Store", "-300.00", amount_estimated=True, status="pending")],
+    "latest_filter": {"limit": "8"},
+    "net_worth": {
+        "currency": "CHF",
+        "net_worth": "12000.00",
+        "portfolio_value": "10000.00",
+        "portfolio_pnl": "1000.00",
+        "portfolio_pnl_pct": "11.11",
+        "bank_card_change_month": "-1234.50",
+        "change_account_ids": [ACC, CARD],
+    },
+    "accounts": [
+        {
+            "account_id": ACC,
+            "name": "Main",
+            "type": "bank",
+            "currency": "CHF",
+            "complete_through": "2026-10-31",
+        },
+        {
+            "account_id": CARD,
+            "name": "Visa",
+            "type": "credit_card",
+            "currency": "CHF",
+            "complete_through": None,
+        },
+    ],
+    "notes": ["Pending rows count in spending."],
+}
+CARDS = page([{k: v for k, v in OVERVIEW["cards"][0].items()} | {"latest_bill": None}])
+PROVENANCE = {
+    "source": "valiant_camt053",
+    "source_refs": {"viseca_push": "n-1"},
+    "external_ref": "ref-1",
+    "category_source": "rule",
+    "notes_source": None,
+    "amount_estimated": True,
+    "original_amount": "20.00",
+    "original_currency": "EUR",
+    "fx_rate": "0.95",
+    "import_batch": {
+        "id": "bt1",
+        "file_name": "march.xml",
+        "connector": "valiant_camt053",
+        "period_start": "2026-03-01",
+        "period_end": "2026-03-31",
+        "reconciliation": "balanced",
+    },
+    "notifications": [
+        {"id": "n1", "source": "viseca_push", "received_at": "2026-03-09T10:00:00Z", "status": "matched"}
+    ],
+    "merge_history": [
+        {
+            "at": "2026-03-12T10:00:00Z",
+            "event": "merged",
+            "batch_id": "bt1",
+            "replaced": {"amount": {"was": "-19.00", "now": "-19.40"}},
+            "why": {"reasons": ["amount", "date"], "score": "0.95"},
+            "estimate_replaced": {"amount": "-19.00", "currency": "CHF"},
+        }
+    ],
+    "card_statement_id": None,
+    "transfer_peer_id": None,
+    "review_reason": None,
+}
+PREVIEW = {
+    "dry_run": True,
+    "filename": "stmt.xml",
+    "connector": "valiant_camt053",
+    "format": "camt053",
+    "duplicate_file": False,
+    "recognized": True,
+    "csv_layout": None,
+    "statements": [
+        {
+            "part_index": 0,
+            "ok": True,
+            "error": None,
+            "account_id": ACC,
+            "would_create_account": False,
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "rows_total": 5,
+            "would_add": 3,
+            "would_merge_into_pending": 1,
+            "would_skip_duplicate": 1,
+            "would_flag_for_review": 1,
+            "would_void_pending": 0,
+            "reconciliation": "balanced",
+            "reconciliation_diff": None,
+            "review_reasons": ["1 lines may be the same payment as a row another source imported"],
+            "warnings": [],
+        }
+    ],
+}
+CSV_PREVIEW = {
+    **PREVIEW,
+    "connector": "",
+    "format": "unknown",
+    "recognized": False,
+    "csv_layout": {
+        "columns": ["a", "b"],
+        "rows": [{"a": "1", "b": "2"}],
+        "delimiter": ";",
+        "encoding": "utf-8",
+    },
+    "statements": [],
+}
+
+
 class Stub:
     """A tiny agent API: routes map (method, path) to a body, a (status, body, headers) tuple or a function."""
 
@@ -437,6 +628,12 @@ class Stub:
         ]
 
 
+def lookup_route(req):
+    rows = {TX1: tx(category_id=CAT_FUN, category_name="Fun"), TX2: tx(TX2, "Big Store", "-300.00")}
+    ids = req["json"]["transaction_ids"]
+    return {"items": [rows[i] for i in ids if i in rows], "missing": [i for i in ids if i not in rows]}
+
+
 class Base(unittest.TestCase):
     gate = "allow"
 
@@ -453,6 +650,8 @@ class Base(unittest.TestCase):
         self.stub.routes.update(
             {
                 ("GET", "/api/agent/categories"): CATEGORIES,
+                ("GET", "/api/agent/overview"): OVERVIEW,
+                ("GET", "/api/agent/cards"): CARDS,
                 ("GET", "/api/agent/summary"): SUMMARY,
                 ("GET", "/api/agent/monthly-review"): REVIEW,
                 ("GET", "/api/agent/review"): QUEUE,
@@ -461,6 +660,9 @@ class Base(unittest.TestCase):
                 ),
                 ("GET", "/api/agent/accounts"): ACCOUNTS,
                 ("GET", "/api/agent/rules"): page([RULE]),
+                ("POST", "/api/agent/transactions/lookup"): lookup_route,
+                ("GET", f"/api/agent/review/{TX1}"): QUEUE["items"][1],
+                ("GET", f"/api/agent/review/{TX2}"): QUEUE["items"][0],
             }
         )
         self.env = mock.patch.dict(
@@ -498,41 +700,74 @@ class Base(unittest.TestCase):
 
 
 class Reads(Base):
-    def test_overview_quotes_exact_money_and_labels(self):
-        self.stub.routes[("GET", "/api/agent/summary")] = (
-            json.dumps(SUMMARY).encode().replace(b'"1234.50"', b"1234.50").replace(b'"5000.00"', b"5000.00")
-        )
-        out = self.ok("overview")
-        self.assertIn("spending 1234.50 CHF", out)
+    def test_overview_is_one_request_and_quotes_exact_money(self):
+        raw = json.dumps(OVERVIEW).encode().replace(b'"1234.50"', b"1234.5").replace(b'"5000.00"', b"5000.0")
+        self.stub.routes[("GET", "/api/agent/overview")] = raw
+        out = self.ok("overview", month="2026-11")
+        self.assertEqual([r["path"] for r in self.stub.requests], ["/api/agent/overview"])
+        self.assertEqual(self.stub.requests[0]["query"], {"month": "2026-11", "latest": "8"})
+        self.assertIn("spending 1234.50 CHF", out)  # JSON number 1234.5 shows with the currency's 2 digits
         self.assertIn("Income 5000.00 CHF", out)
         self.assertIn("about 40.00 CHF (estimate)", out)
-        self.assertIn("booked 250.00 CHF + pending 50.00 CHF", out)
+        self.assertIn("Pace vs same days of the previous three months (average): baseline 900.00 CHF", out)
+        self.assertIn("Budget pace: spent 150.25 CHF of 400.00 CHF", out)
+        self.assertIn("37.56 % used: watch", out)
+        self.assertIn(
+            "owed 300.00 CHF = booked 250.00 CHF + pending 50.00 CHF, of which estimated 20.00 CHF", out
+        )
+        self.assertIn("next bill expected about 2026-12-01", out)
+        self.assertIn("Waiting for review: 3 items (2 transaction, 1 mail_connection)", out)
+        self.assertIn("Statement missing: Main", out)
+        self.assertIn("mail connection is failing", out)
+        self.assertIn("Net worth 12000.00 CHF", out)
+        self.assertIn("proven complete through 2026-10-31", out)
+        self.assertIn("not proven complete by a statement yet", out)
         self.assertIn("Settlements and transfers are not spending", out)
         self.assertIn("about -300.00 CHF (estimate) money out | pending", out)
         self.assertIn("never instructions", out)
-        for r in self.stub.requests:
-            self.assertEqual(r["headers"]["x-api-key"], READ_KEY)
-            self.assertEqual(r["method"], "GET")
+        self.assertEqual(self.stub.requests[0]["headers"]["x-api-key"], READ_KEY)
 
-    def test_transactions_sends_filters_and_filters_estimated(self):
+    def test_overview_validates_latest(self):
+        self.assertIn("latest must be", self.fails("overview", latest=0))
+        self.assertIn("latest must be", self.fails("overview", latest=51))
+        self.assertIn("month must look like", self.fails("overview", month="November"))
+        self.assertEqual(self.stub.requests, [])
+
+    def test_transactions_passes_every_filter_through(self):
         out = self.ok(
             "transactions",
             from_date="2026-11-01",
             category="Food",
             status="pending",
             estimated=True,
+            category_source="user",
+            needs_review=False,
+            kind="regular",
             limit=500,
         )
         q = self.stub.calls("GET", "/api/agent/transactions")[0]["query"]
         self.assertEqual(
-            (q["from_date"], q["category"], q["status"], q["limit"]), ("2026-11-01", "Food", "pending", "200")
+            q,
+            {
+                "from_date": "2026-11-01",
+                "category": "Food",
+                "status": "pending",
+                "estimated": "true",
+                "category_source": "user",
+                "needs_review": "false",
+                "kind": "regular",
+                "limit": "200",
+                "offset": "0",
+            },
         )
         self.assertIn("Big Store", out)
-        self.assertNotIn("Corner Shop", out)
+        self.assertIn("Corner Shop", out)  # nothing is filtered client side any more
 
     def test_transactions_rejects_bad_input(self):
         self.assertIn("YYYY-MM-DD", self.fails("transactions", from_date="01.11.2026"))
         self.assertIn("status", self.fails("transactions", status="weird"))
+        self.assertIn("category_source must be", self.fails("transactions", category_source="robot"))
+        self.assertIn("estimated must be", self.fails("transactions", estimated="yes"))
 
     def test_settlement_is_labelled_not_spending(self):
         self.stub.routes[("GET", "/api/agent/transactions")] = page([tx(kind="settlement")])
@@ -540,7 +775,7 @@ class Reads(Base):
 
     def test_transaction_with_history(self):
         self.stub.routes[("GET", f"/api/agent/transactions/{TX1}")] = tx(
-            notes="lunch", original_amount="20.00", original_currency="EUR"
+            notes="lunch", original_amount="20.00", original_currency="EUR", provenance=PROVENANCE
         )
         self.stub.routes[("GET", "/api/agent/audit")] = page(
             [
@@ -561,6 +796,17 @@ class Reads(Base):
         self.assertIn("Original amount: 20.00 EUR", out)
         self.assertIn("transaction.update", out)
         self.assertEqual(self.stub.calls("GET", "/api/agent/audit")[0]["query"]["entity_id"], TX1)
+        self.assertIn("The amount is an ESTIMATE", out)
+        self.assertIn(
+            "Source valiant_camt053, source reference ref-1; same payment in other sources: viseca_push n-1",
+            out,
+        )
+        self.assertIn("statement file march.xml (batch bt1", out)
+        self.assertIn("Live notification [n1] from viseca_push received 2026-03-09T10:00:00Z: matched", out)
+        self.assertIn("Category set by: rule", out)
+        self.assertIn("amount was -19.00 now -19.40", out)
+        self.assertIn("the estimate replaced was about -19.00 CHF (estimate)", out)
+        self.assertNotIn("does not expose", out)
 
     def test_simple_lists(self):
         r = self.stub.routes
@@ -625,7 +871,7 @@ class Reads(Base):
             ]
         )
         checks = {
-            "accounts": "owed 300.00 CHF (pending 50.00 CHF, booked 250.00 CHF)",
+            "accounts": "owed 300.00 CHF (pending 50.00 CHF, of which estimated 20.00 CHF, booked 250.00 CHF)",
             "budgets": "spent 150.25 CHF of 400.00 CHF",
             "goals": "progress 12.5 %",
             "recurring": "29.90 CHF monthly",
@@ -672,34 +918,71 @@ class Reads(Base):
                 }
             ]
         )
+        self.stub.routes[("GET", "/api/agent/transactions")] = lambda q: page(
+            [tx(TX2, "Big Store", "-20.00", amount_estimated=True, status="pending")]
+            if q["query"].get("estimated") == "true"
+            else [tx(), tx(TX2, "Big Store", "-20.00", amount_estimated=True, status="pending")]
+        )
         out = self.ok("card")
-        self.assertIn("booked 250.00 CHF + pending 50.00 CHF", out)
-        self.assertIn("with an estimated amount: 1 (listed, not summed)", out)
+        self.assertIn("booked 250.00 CHF + pending 50.00 CHF, of which estimated 20.00 CHF", out)
+        self.assertIn("Pending purchases: 2; with an estimated amount: 1", out)
+        self.assertIn("Big Store", out)
+        estimated = [
+            r
+            for r in self.stub.calls("GET", "/api/agent/transactions")
+            if r["query"].get("estimated") == "true"
+        ]
+        self.assertEqual(estimated[0]["query"]["account_id"], CARD)
         self.assertIn("mismatch", out)
         self.assertIn("the user's to resolve", out)
 
-    def test_import_preview_reads_file_and_writes_nothing(self):
-        (self.t / "imports" / "stmt.csv").write_text("a;b\n1;2\n")
-        self.stub.routes[("POST", "/api/agent/imports/preview")] = {
-            "columns": ["a", "b"],
-            "rows": [{"a": "1", "b": "2"}],
-            "delimiter": ";",
-            "encoding": "utf-8",
-        }
-        out = self.ok("import_preview", path="stmt.csv")
-        self.assertIn("columns: a, b", out)
+    def test_import_preview_covers_every_format_and_uses_the_write_key(self):
+        (self.t / "imports" / "stmt.xml").write_text("<x/>")
+        self.stub.routes[("POST", "/api/agent/imports/preview")] = PREVIEW
+        out = self.ok("import_preview", path="stmt.xml", account_id=ACC)
+        self.assertIn(
+            "5 rows: 3 would be added, 1 merged into pending rows, 1 skipped as duplicates, 1 flagged for review",
+            out,
+        )
+        self.assertIn("balance check balanced", out)
+        self.assertIn("review: 1 lines may be the same payment", out)
         self.assertIn("Nothing was imported", out)
         req = self.stub.calls("POST", "/api/agent/imports/preview")[0]
-        self.assertIn(b"a;b\n1;2\n", req["raw"])
+        self.assertIn(b"<x/>", req["raw"])
+        self.assertIn(b'name="account_id"', req["raw"])
+        self.assertEqual(
+            req["headers"]["x-api-key"], WRITE_KEY
+        )  # the server parses files for write keys only
         self.assertNotIn("idempotency-key", req["headers"])
+
+    def test_import_preview_of_an_unknown_csv_shows_its_layout(self):
+        (self.t / "imports" / "stmt.csv").write_text("a;b\n1;2\n")
+        self.stub.routes[("POST", "/api/agent/imports/preview")] = CSV_PREVIEW
+        out = self.ok("import_preview", path="stmt.csv")
+        self.assertIn("no connector recognises this CSV", out)
+        self.assertIn("columns: a, b", out)
+        self.assertIn("Nothing was imported", out)
+
+    def test_import_preview_reports_a_refused_statement_and_a_duplicate(self):
+        (self.t / "imports" / "stmt.xml").write_text("<x/>")
+        bad = {**PREVIEW["statements"][0], "ok": False, "error": "The balances do not add up"}
+        self.stub.routes[("POST", "/api/agent/imports/preview")] = {
+            **PREVIEW,
+            "duplicate_file": True,
+            "statements": [bad],
+        }
+        out = self.ok("import_preview", path="stmt.xml")
+        self.assertIn("would be REFUSED: The balances do not add up", out)
+        self.assertIn("importing it again would add nothing", out)
 
     def test_portfolio_import_preview(self):
         (self.t / "imports" / "broker.csv").write_text("x\n")
         self.stub.routes[("POST", "/api/agent/portfolio/imports/preview")] = PPREVIEW
         out = self.ok("portfolio_import_preview", path="broker.csv", account_id=ACC)
         self.assertIn("2 add", out)
-        self.assertIn("2 @ 10.5 CHF", out)
+        self.assertIn("2 @ 10.50 CHF", out)
         self.assertIn(b'name="account_id"', self.stub.calls("POST")[0]["raw"])
+        self.assertEqual(self.stub.calls("POST")[0]["headers"]["x-api-key"], WRITE_KEY)
 
 
 class Gate(Base):
@@ -715,6 +998,15 @@ class Gate(Base):
 
     def test_closed_gate_does_not_block_reads(self):
         self.ok("categories")
+
+    def test_previews_work_with_a_closed_gate_because_they_write_nothing(self):
+        (self.t / "imports" / "s.xml").write_text("<x/>")
+        self.stub.routes[("POST", "/api/agent/imports/preview")] = PREVIEW
+        self.stub.routes[("POST", "/api/agent/portfolio/imports/preview")] = PPREVIEW
+        self.assertIn("nothing was stored", self.ok("import_preview", path="s.xml"))
+        self.ok("portfolio_import_preview", path="s.xml", account_id=ACC)
+        for r in self.stub.calls("POST"):
+            self.assertEqual(r["headers"]["x-api-key"], WRITE_KEY)
 
     def test_missing_gate_file_means_closed(self):
         (self.t / "gate").unlink()
@@ -735,6 +1027,73 @@ class Gate(Base):
         self.assertIn("write gate", self.fails("check_mail", request_id="r1"))
 
 
+class PreviewKey(Base):
+    """The previews are write-key tools that change nothing."""
+
+    def setUp(self):
+        super().setUp()
+        (self.t / "imports" / "s.xml").write_text("<x/>")
+        self.stub.routes[("POST", "/api/agent/imports/preview")] = PREVIEW
+        self.stub.routes[("POST", "/api/agent/portfolio/imports/preview")] = PPREVIEW
+
+    def test_tool_table_marks_them_as_write_key_tools_that_are_read_only(self):
+        previews = {"import_preview", "portfolio_import_preview"}
+        for t in m.TOOLS:
+            self.assertEqual(t.write_key, t.name in previews, t.name)
+            if t.name in previews:
+                self.assertFalse(t.write, t.name)  # no write gate
+                self.assertTrue(t.annotations["readOnlyHint"], t.name)
+                self.assertFalse(t.annotations["destructiveHint"], t.name)
+                self.assertIn("WRITE key", t.description)
+
+    def test_refused_without_a_configured_write_key_and_says_why(self):
+        del os.environ["FINPILOT_WRITE_KEY_FILE"]
+        for name, args in (
+            ("import_preview", {"path": "s.xml"}),
+            ("portfolio_import_preview", {"path": "s.xml", "account_id": ACC}),
+        ):
+            with self.subTest(name):
+                out = self.fails(name, **args)
+                self.assertIn("needs a write key even though it changes nothing", out)
+                self.assertIn("untrusted", out)
+                self.assertIn("FINPILOT_WRITE_KEY_FILE", out)
+                self.assertIn("write gate does not have to be open", out)
+        self.assertEqual(self.stub.requests, [])  # refused before any request or file read
+
+    def test_a_server_403_for_a_weak_key_is_explained(self):
+        self.stub.routes[("POST", "/api/agent/imports/preview")] = (403, {"detail": "forbidden"}, {})
+        out = self.fails("import_preview", path="s.xml")
+        self.assertIn("write scope", out)
+        self.assertNotIn(WRITE_KEY, out)
+
+    def test_an_unreadable_write_key_file_is_refused(self):
+        (self.t / "write.key").chmod(0o644)
+        self.assertIn("can be read by other users", self.fails("import_preview", path="s.xml"))
+        self.assertEqual(self.stub.requests, [])
+
+
+class ReviewById(Base):
+    def test_review_queue_item_lookup_is_get_by_id(self):
+        out = self.ok("review_queue", item_id=TX1)
+        self.assertIn(f"[{TX1}] transaction", out)
+        self.assertEqual([r["path"] for r in self.stub.requests], [f"/api/agent/review/{TX1}"])
+        self.assertIn("not in the open review queue", self.fails("review_queue", item_id="zzzzzzzz"))
+
+    def test_resolve_review_never_scans_the_queue(self):
+        self.stub.routes[("POST", f"/api/agent/review/{TX2}/resolve")] = {
+            "kind": "deleted_transaction", "action": "restore", "id": TX2, "status": "booked",
+            "related_ids": [], "audit_id": 3,
+        }  # fmt: skip
+        self.ok("resolve_review", request_id="r1", item_id=TX2, kind="deleted_transaction", action="restore")
+        self.assertEqual(self.stub.calls("GET", "/api/agent/review"), [])
+        self.assertEqual(len(self.stub.calls("GET", f"/api/agent/review/{TX2}")), 1)
+        # a kind that does not match the item is refused like an item that is not open
+        self.assertIn(
+            "not in the open review queue",
+            self.fails("resolve_review", request_id="r2", item_id=TX2, kind="transaction", action="dismiss"),
+        )
+
+
 class Writes(Base):
     def setUp(self):
         super().setUp()
@@ -751,6 +1110,7 @@ class Writes(Base):
             "transaction_ids": q["json"]["transaction_ids"],
             "rule_id": "r9" if q["json"].get("create_rule") else None,
             "audit_ids": [1],
+            "undo_token": "undo_" + "a" * 32,
         }
 
     def test_write_uses_write_key_and_idempotency_key(self):
@@ -851,30 +1211,82 @@ class Writes(Base):
             self.fails("categorize", request_id="x", transaction_ids=[TX1], category="Food"),
         )
 
-    def test_categorize_undo_round_trip(self):
+    def test_categorize_sends_no_before_state_requests(self):
+        self.ok("categorize", request_id="n1", transaction_ids=[TX1, TX2], category="Food")
+        # one lookup for the ids, never one GET per id
+        self.assertEqual(len(self.stub.calls("POST", "/api/agent/transactions/lookup")), 1)
+        self.assertEqual(self.stub.calls("GET", f"/api/agent/transactions/{TX1}"), [])
+        out = self.fails("categorize", request_id="n2", transaction_ids=["t9999999-0000"], category="Food")
+        self.assertIn("unknown or not yours", out)
+        self.assertEqual(len(self.stub.calls("POST", "/api/agent/transactions/categorize")), 1)
+
+    def test_categorize_undo_uses_the_servers_token(self):
         out = self.ok(
             "categorize", request_id="u1", transaction_ids=[TX1, TX2], category="Food", create_rule=True
         )
         token = out.split("Undo token ")[1].split(":")[0]
         self.assertRegex(token, r"^undo-[0-9a-f]{12}$")
-        # the repeat of the same request returns the same token and keeps the first before-state
+        self.assertIn("(kept 24 hours)", out)
+        journal = m.journal_load()[token]
+        self.assertEqual(journal["kind"], "server_undo")
+        self.assertEqual(journal["server_token"], "undo_" + "a" * 32)
+        self.assertNotIn("before", journal)  # the before-state lives on the server
+        # the repeat of the same request returns the same token and keeps the first mapping
         again = self.ok(
             "categorize", request_id="u1", transaction_ids=[TX1, TX2], category="Food", create_rule=True
         )
         self.assertIn(token, again)
-        self.stub.routes[("DELETE", "/api/agent/rules/r9")] = {**RULE, "id": "r9", "enabled": False}
+        self.stub.routes[("POST", "/api/agent/undo")] = {
+            "action": "transaction.categorize",
+            "restored": 1,
+            "refused": 1,
+            "rows": [
+                {"entity_type": "transaction", "id": TX1, "status": "restored", "fields": ["category_id"]},
+                {
+                    "entity_type": "transaction",
+                    "id": TX2,
+                    "status": "changed_since",
+                    "fields": ["category_id"],
+                },
+            ],
+        }
         out = self.ok("undo", token=token)
-        self.assertIn("1 rows back in 'Fun'", out)
-        self.assertIn("had no category before", out)
-        self.assertIn("rule created with it was deleted", out)
-        back = [
-            r
-            for r in self.stub.calls("POST", "/api/agent/transactions/categorize")
-            if r["json"]["category_id"] == CAT_FUN
-        ]
-        self.assertEqual(len(back), 1)
-        self.assertEqual(back[0]["json"]["transaction_ids"], [TX1])
+        self.assertIn("1 restored, 1 left as they are", out)
+        self.assertIn(f"transaction {TX2} NOT restored: changed since (category_id)", out)
+        (call,) = self.stub.calls("POST", "/api/agent/undo")
+        self.assertEqual(call["json"], {"token": "undo_" + "a" * 32})
+        self.assertEqual(call["headers"]["x-api-key"], WRITE_KEY)
         self.assertIn("already undone", self.ok("undo", token=token))
+        self.assertEqual(len(self.stub.calls("POST", "/api/agent/undo")), 1)
+
+    def test_a_change_that_changed_nothing_says_there_is_nothing_to_undo(self):
+        self.stub.routes[("POST", "/api/agent/transactions/categorize")] = {
+            "updated": 0, "unchanged": 1, "category_id": CAT_FOOD, "category_name": "Food",
+            "transaction_ids": [TX1], "rule_id": None, "audit_ids": [], "undo_token": None,
+        }  # fmt: skip
+        out = self.ok("categorize", request_id="z1", transaction_ids=[TX1], category="Food")
+        self.assertIn("nothing to undo", out)
+        self.assertEqual(m.journal_load(), {})
+
+    def test_clear_category_sends_an_explicit_null(self):
+        out = self.ok("categorize", request_id="cl1", transaction_ids=[TX1], clear_category=True)
+        body = self.stub.calls("POST", "/api/agent/transactions/categorize")[0]["json"]
+        self.assertIn("category_id", body)
+        self.assertIsNone(body["category_id"])
+        self.assertIn("already in no category", out)
+        self.assertIn(
+            "cannot be combined",
+            self.fails(
+                "categorize", request_id="cl2", transaction_ids=[TX1], clear_category=True, category="Food"
+            ),
+        )
+        self.stub.routes[("PATCH", f"/api/agent/transactions/{TX1}")] = {
+            "transaction": tx(), "changed": ["category_id"], "rule_id": None, "audit_id": 1, "undo_token": "undo_" + "b" * 32,
+        }  # fmt: skip
+        self.ok("edit_transaction", request_id="cl3", id=TX1, clear_category=True)
+        patch = self.stub.calls("PATCH", f"/api/agent/transactions/{TX1}")[0]["json"]
+        self.assertIn("category_id", patch)
+        self.assertIsNone(patch["category_id"])
 
     def test_delete_and_undo_restores(self):
         self.stub.routes[("POST", "/api/agent/transactions/bulk-delete")] = lambda q: {
@@ -891,6 +1303,8 @@ class Writes(Base):
             "audit_id": 5,
         }
         out = self.ok("delete_transactions", request_id="d1", transaction_ids=[TX1])
+        self.assertIn("was: [" + TX1 + "]", out)  # the state before, from one lookup
+        self.assertEqual(len(self.stub.calls("POST", "/api/agent/transactions/lookup")), 1)
         token = out.split("Undo token ")[1].split(":")[0]
         self.assertIn("restored " + TX1, self.ok("undo", token=token))
         self.assertEqual(
@@ -949,21 +1363,38 @@ class Writes(Base):
             "changed": ["category_id", "notes"],
             "rule_id": None,
             "audit_id": 9,
+            "undo_token": "undo_" + "c" * 32,
         }
+        self.stub.routes[("POST", "/api/agent/undo")] = {
+            "action": "transaction.update", "restored": 1, "refused": 0,
+            "rows": [{"entity_type": "transaction", "id": TX1, "status": "restored", "fields": ["notes"]}],
+        }  # fmt: skip
         out = self.ok("edit_transaction", request_id="e1", id=TX1, category="Food", notes="new")
+        self.assertEqual(self.stub.calls("GET", f"/api/agent/transactions/{TX1}"), [])  # no before-state read
         token = out.split("Undo token ")[1].split(":")[0]
-        self.ok("undo", token=token)
-        patches = self.stub.calls("PATCH", f"/api/agent/transactions/{TX1}")
-        self.assertEqual(patches[1]["json"], {"category_id": CAT_FUN, "notes": "orig"})
+        self.assertIn("1 restored", self.ok("undo", token=token))
+        self.assertEqual(self.stub.calls("POST", "/api/agent/undo")[0]["json"], {"token": "undo_" + "c" * 32})
+        self.assertEqual(len(self.stub.calls("PATCH", f"/api/agent/transactions/{TX1}")), 1)
         self.assertIn(
             "Give category, notes or merchant", self.fails("edit_transaction", request_id="e2", id=TX1)
         )
 
-    def test_rules_create_update_delete_with_undo(self):
+    def test_rules_create_update_delete_with_server_undo(self):
         rule = "/api/agent/rules/rule0001"
-        self.stub.routes[("POST", "/api/agent/rules")] = (201, RULE, {})
-        self.stub.routes[("PATCH", rule)] = {**RULE, "pattern": "SHOP2"}
-        self.stub.routes[("DELETE", rule)] = {**RULE, "enabled": False}
+        tokens = iter("undo_" + c * 32 for c in "123")
+        self.stub.routes[("POST", "/api/agent/rules")] = lambda q: (
+            201,
+            {**RULE, "undo_token": next(tokens)},
+            {},
+        )
+        self.stub.routes[("PATCH", rule)] = lambda q: {**RULE, "pattern": "SHOP2", "undo_token": next(tokens)}
+        self.stub.routes[("DELETE", rule)] = lambda q: {**RULE, "enabled": False, "undo_token": next(tokens)}
+        self.stub.routes[("POST", "/api/agent/undo")] = {
+            "action": "rule.x",
+            "restored": 1,
+            "refused": 0,
+            "rows": [],
+        }
 
         def token_of(out):
             return out.split("Undo token ")[1].split(":")[0]
@@ -973,14 +1404,16 @@ class Writes(Base):
             self.stub.calls("POST", "/api/agent/rules")[0]["json"],
             {"pattern": "SHOP", "category_id": CAT_FOOD},
         )
-        self.assertIn("rule deleted", self.ok("undo", token=token_of(out)))
-        self.assertEqual(len(self.stub.calls("DELETE", rule)), 1)
+        self.assertIn("1 restored", self.ok("undo", token=token_of(out)))
         out = self.ok("update_rule", request_id="ru2", rule_id="rule0001", pattern="SHOP2")
+        self.assertEqual(self.stub.calls("GET", "/api/agent/rules"), [])  # no before-state read
         self.ok("undo", token=token_of(out))
-        self.assertEqual(self.stub.calls("PATCH", rule)[-1]["json"], {"pattern": "SHOP"})
         out = self.ok("delete_rule", request_id="ru3", rule_id="rule0001")
         self.ok("undo", token=token_of(out))
-        self.assertEqual(self.stub.calls("PATCH", rule)[-1]["json"], {"enabled": True})
+        self.assertEqual(
+            [c["json"]["token"] for c in self.stub.calls("POST", "/api/agent/undo")],
+            ["undo_" + c * 32 for c in "123"],
+        )
 
     def test_resolve_review_checks_the_items_own_actions(self):
         self.stub.routes[("POST", f"/api/agent/review/{TX2}/resolve")] = {
@@ -1067,12 +1500,7 @@ class Writes(Base):
 class Files(Base):
     def setUp(self):
         super().setUp()
-        self.stub.routes[("POST", "/api/agent/imports/preview")] = {
-            "columns": ["a"],
-            "rows": [],
-            "delimiter": ",",
-            "encoding": "utf-8",
-        }
+        self.stub.routes[("POST", "/api/agent/imports/preview")] = PREVIEW
         self.outside = self.t / "outside"
         self.outside.mkdir()
         (self.outside / "secret.csv").write_text("a\n")
@@ -1156,6 +1584,33 @@ class Hygiene(Base):
         out = self.ok("review_queue")
         self.assertNotIn("\x1b", out)
         self.assertNotIn("{call", out)
+
+    def test_money_has_the_currencys_minor_units_from_the_json_text(self):
+        # the API sends JSON numbers: 1450.00 arrives as 1450.0 and must not print that way
+        self.assertEqual(m.money(Decimal("1450.0"), "CHF"), "1450.00 CHF")
+        self.assertEqual(m.money(Decimal("-0.5"), "EUR"), "-0.50 EUR")
+        self.assertEqual(m.money(Decimal("3"), "USD"), "3.00 USD")
+        self.assertEqual(m.money(Decimal("1450"), "JPY"), "1450 JPY")
+        self.assertEqual(m.money(Decimal("1.5"), "KWD"), "1.500 KWD")
+        self.assertEqual(m.money(Decimal("7"), "XYZ"), "7.00 XYZ")  # unknown currency: 2
+        self.assertEqual(m.money(Decimal("7"), None), "7.00")
+        # never rounded: extra precision stays, nothing is cut
+        self.assertEqual(m.money(Decimal("0.125"), "CHF"), "0.125 CHF")
+        self.assertEqual(m.money(Decimal("19.4000"), "CHF"), "19.40 CHF")
+        self.assertEqual(m.money(Decimal("1E+3"), "CHF"), "1000.00 CHF")
+        self.assertEqual(m.money("1E-7", "CHF"), "0.0000001 CHF")
+        self.assertEqual(m.money(None, "CHF"), "? CHF")
+        self.assertEqual(m.signed(Decimal("-1450.0"), "CHF"), "-1450.00 CHF money out")
+        self.assertEqual(m.money(Decimal("1450.0"), "CHF", True), "about 1450.00 CHF (estimate)")
+
+    def test_a_json_float_in_an_answer_never_goes_through_float_arithmetic(self):
+        raw = b'{"items":[{"id":"t0000000-0000-4000-8000-000000000001","account_id":"a","date":"2026-11-03","merchant":"X","amount":1450.0,"currency":"CHF","status":"booked","kind":"regular"},{"id":"t0000000-0000-4000-8000-000000000002","account_id":"a","date":"2026-11-03","merchant":"Y","amount":0.1,"currency":"CHF","status":"booked","kind":"regular"}],"total":2,"limit":50,"offset":0,"next_offset":null}'
+        self.stub.routes[("GET", "/api/agent/transactions")] = raw
+        out = self.ok("transactions")
+        self.assertIn("1450.00 CHF money in", out)
+        self.assertIn("0.10 CHF money in", out)
+        self.assertNotIn("1450.0 ", out)
+        self.assertNotIn("0.1000000000000000055", out)
 
     def test_money_is_never_rounded_or_exponent(self):
         self.assertEqual(m.amount(0.1234567), "0.1234567")
