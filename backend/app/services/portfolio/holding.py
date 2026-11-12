@@ -70,11 +70,13 @@ async def _from_closes(
     db: AsyncSession, symbol: str, currency: str, key: str, last_price: Decimal | None, today: dt.date
 ) -> dict[str, Any] | None:
     """The series of a daily range from `daily_closes` (backfilled on first use), or None when the
-    table has nothing for the range. The live price closes the line on today when today has no row."""
-    await daily_closes.ensure_backfilled(db, symbol, currency)
-    await db.commit()
+    table has nothing for the range. The live price closes the line on today when today has no row.
+    The backfill runs whenever the earliest stored close is later than the start of the range."""
     days = CLOSE_DAYS[key]
-    stored = await daily_closes.closes_since(db, symbol, today - dt.timedelta(days=days) if days else None)
+    since = today - dt.timedelta(days=days) if days else None
+    await daily_closes.ensure_backfilled(db, symbol, currency, since)
+    await db.commit()
+    stored = await daily_closes.closes_since(db, symbol, since)
     if not stored:
         return None
     points = [{"date": d.isoformat(), "close": c} for d, c in stored]
@@ -101,12 +103,14 @@ async def _series(
     today: dt.date,
 ) -> dict[str, Any]:
     feed_range, interval, days = RANGES[key]
+    stored: dict[str, Any] | None = None
     if key in CLOSE_DAYS:
         stored = await _from_closes(db, symbol, currency, key, last_price, today)
-        if stored is not None:
+        if stored is not None and not stored["sparse"]:
             return stored
     history = await get_history(symbol, range=feed_range, interval=interval)
-    if history:
+    # a sparse stored series gives way to the feed only when the feed has more to show
+    if history and (stored is None or len(history) > len(stored["points"])):
         points = [{"date": h["date"], "close": to_decimal(h["close"])} for h in history]
         sparse = len(points) < MIN_POINTS[key]
         note = (
@@ -122,6 +126,8 @@ async def _series(
             "note": note,
             "points": points,
         }
+    if stored is not None:
+        return stored
 
     since = today - dt.timedelta(days=days) if days is not None else None
     own = [

@@ -40,6 +40,7 @@ def _parse_quote(ticker: str, meta: dict[str, Any]) -> dict[str, Any]:
         )
 
     change = price - prev_close
+    traded = meta.get("regularMarketTime")
     return {
         "ticker": ticker,
         "price": price,
@@ -50,6 +51,10 @@ def _parse_quote(ticker: str, meta: dict[str, Any]) -> dict[str, Any]:
         "quoted_currency": raw_ccy,
         "quoted_price": raw_price,
         "as_of": utcnow(),
+        # When the last trade happened (the market's clock, not ours) and the exchange's UTC offset:
+        # what the day's close is dated by, so a quote fetched on a weekend belongs to Friday.
+        "market_time": datetime.fromtimestamp(traded, tz=UTC) if isinstance(traded, int | float) else None,
+        "exchange_gmtoffset": int(meta.get("gmtoffset") or 0),
         "name": meta.get("shortName", ticker),
         "exchange": meta.get("exchangeName", ""),
         "market_state": meta.get("marketState", ""),
