@@ -72,6 +72,9 @@ class TransactionResponse(BaseModel):
     kind: str = "regular"  # regular | transfer | settlement | adjustment
     needs_review: bool = False
     split_count: int = 0  # allocations of a split transaction; 0 = not split
+    # Only on the answer to a bulk re-categorise: how many other transactions were left alone because
+    # they are split (a split is a decision about that one payment).
+    bulk_skipped_split: int = 0
 
     model_config = {"from_attributes": True}
 
@@ -126,6 +129,15 @@ class BudgetUpdate(BaseModel):
     amount: MoneyIn | None = Field(default=None, ge=0)
     period: Literal["weekly", "monthly", "yearly"] | None = None
     end_date: date | None = None
+
+
+class BudgetMove(BaseModel):
+    """Move part of one budget's amount to another, in one step."""
+
+    from_id: str
+    to_id: str
+    amount: MoneyIn = Field(gt=0)
+    month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM")
 
 
 class BudgetResponse(BaseModel):

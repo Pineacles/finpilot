@@ -85,7 +85,7 @@ async def spending_by_month(
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 is_spending_row(),
                 Transaction.date >= start,
                 Transaction.date <= today.replace(day=1) + relativedelta(months=1, days=-1),

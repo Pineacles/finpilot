@@ -378,6 +378,9 @@ export const screensApi = {
   budgetsFor: (month?: string) => request<Budget[]>(`/api/dashboard/budgets${month ? `?month=${month}` : ""}`),
   updateBudget: (id: string, data: { name?: string; amount?: number; category_id?: string | null; period?: string; end_date?: string | null }) =>
     request<Budget>(`/api/dashboard/budgets/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(data) }),
+  /** Move part of one budget to another in one step (both change or neither). */
+  moveBudget: (data: { from_id: string; to_id: string; amount: number; month?: string }) =>
+    request<Budget[]>("/api/dashboard/budgets/move", { method: "POST", body: JSON.stringify(data) }),
   /** Split a transaction: parts are positive and add up to its amount. */
   putSplits: (id: string, parts: { category_id: string; amount: number; note?: string }[]) =>
     request<TransactionSplitPart[]>(`/api/dashboard/transactions/${encodeURIComponent(id)}/splits`, { method: "PUT", body: JSON.stringify({ parts }) }),

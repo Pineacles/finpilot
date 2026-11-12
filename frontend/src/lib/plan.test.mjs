@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  budgetBar, budgetState, categoryBars, goalMonthly, goalPercent, monthLong, monthShort, movedAmounts, recentMonths, stackMonths, suggest,
+  budgetBar, budgetState, categoryBars, goalMonthly, goalPercent, monthLong, monthShort, recentMonths, stackMonths, suggest,
 } from "./plan.ts";
 
 test("budget state: on track, close from 85 percent, over above 100", () => {
@@ -22,9 +22,9 @@ test("budget bar: over fills the track and hatches the part above the amount", (
 });
 
 const budgets = [
-  { id: "g", name: "Groceries", amount: 600, spent: 412.6, remaining: 187.4, period: "monthly" },
-  { id: "e", name: "Eating out", amount: 300, spent: 286, remaining: 14, period: "monthly" },
-  { id: "t", name: "Transport", amount: 150, spent: 128.4, remaining: 21.6, period: "monthly" },
+  { id: "g", name: "Groceries", amount: 600, spent: 412.6, remaining: 187.4, period: "monthly", category_id: "c1" },
+  { id: "e", name: "Eating out", amount: 300, spent: 286, remaining: 14, period: "monthly", category_id: "c2" },
+  { id: "t", name: "Transport", amount: 150, spent: 128.4, remaining: 21.6, period: "monthly", category_id: "c3" },
 ];
 
 test("suggestion: the hottest budget, a donor with room, a move in tens within its room", () => {
@@ -44,6 +44,16 @@ test("suggestion: none when everything is on track, no donor when nobody has roo
 
 test("suggestion ignores non monthly budgets", () => {
   assert.equal(suggest([{ ...budgets[1], period: "yearly" }], 12, 30), null);
+});
+
+test("suggestion uses category budgets only: the overall budget is neither hot nor a donor", () => {
+  const overall = { id: "all", name: "Everything", amount: 3000, spent: 3400, remaining: 0, period: "monthly", category_id: null };
+  assert.equal(suggest([overall], 12, 30), null);
+  const s = suggest([overall, ...budgets], 12, 30);
+  assert.equal(s.name, "Eating out");
+  assert.equal(s.donor.name, "Groceries");
+  const roomy = { ...overall, amount: 9000, spent: 100, remaining: 8900 };
+  assert.equal(suggest([budgets[1], roomy], 12, 30).donor, null);
 });
 
 test("goal progress and monthly pace", () => {
@@ -96,10 +106,6 @@ test("month names", () => {
 test("the months to toggle between end on the current one", () => {
   assert.deepEqual(recentMonths("2026-11-12", 3), ["2026-09", "2026-10", "2026-11"]);
   assert.deepEqual(recentMonths("2026-01-31", 2), ["2025-12", "2026-01"]);
-});
-
-test("a suggested move changes both budgets by the same amount", () => {
-  assert.deepEqual(movedAmounts({ amount: 300 }, { amount: 600 }, 50), { hot: 350, donor: 550 });
 });
 
 test("the suggestion names the budgets it would change", () => {

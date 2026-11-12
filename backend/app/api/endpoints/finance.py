@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.models.user import User
 from app.schemas.finance import (
     BudgetCreate,
+    BudgetMove,
     BudgetResponse,
     BudgetUpdate,
     CashFlowMonth,
@@ -52,6 +53,20 @@ async def create_budget(
     db: AsyncSession = Depends(get_db),
 ):
     return await budget_service.create_budget(db, user.id, body)
+
+
+@router.post("/budgets/move", response_model=list[BudgetResponse])
+async def move_budget(
+    body: BudgetMove,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Move part of one budget to another in one transaction. Answers with both budgets, the one
+    that gave first."""
+    try:
+        return await budget_service.move_budget(db, user.id, body)
+    except BudgetNotFoundError:
+        raise HTTPException(status_code=404, detail="Budget not found")
 
 
 @router.patch("/budgets/{budget_id}", response_model=BudgetResponse)

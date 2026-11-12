@@ -134,7 +134,9 @@ async def test_month_summary_safe_to_spend(db, auth_client, today):
     await _txn(db, uid, bank.id, dt.date(2026, 11, 7), "-500", kind="settlement")  # card bill: not spending
     await _txn(db, uid, bank.id, dt.date(2026, 11, 8), "-300", kind="transfer")  # own account: not spending
     await _txn(db, uid, bank.id, dt.date(2026, 11, 9), "3000")  # income: not spending
-    await _txn(db, uid, bank.id, dt.date(2026, 10, 30), "-999")  # last month
+    await _txn(
+        db, uid, bank.id, dt.date(2026, 10, 30), "-999"
+    )  # last month, but inside the pay period that began Fri Oct 23
     await _txn(db, uid, bank.id, dt.date(2026, 11, 10), "-7", status="void")  # expired: counts nowhere
     db.add_all(
         [
@@ -188,7 +190,8 @@ async def test_month_summary_safe_to_spend(db, auth_client, today):
     ]
     assert d(due["total"]) == 130
     assert d(body["monthly_plan"]) == 2000
-    assert d(body["safe_to_spend"]) == 2000 - 130 - 130 and body["needs_setup"] == []
+    assert body["period_start"] == "2026-10-23" and d(body["spent_period"]["total"]) == 130 + 999
+    assert d(body["safe_to_spend"]) == 2000 - (130 + 999) - 130 and body["needs_setup"] == []
 
     [bill] = body["cards"]  # owed: purchases minus payments, reusing the card logic
     assert bill["account_id"] == card.id and d(bill["owed"]) == 30 and d(bill["owed_pending"]) == 40

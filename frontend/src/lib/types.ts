@@ -282,6 +282,10 @@ export interface MonthSummary {
   cards: { account_id: string; name: string; currency: string; owed: number; owed_pending: number; owed_confirmed: number; owed_estimated: number }[];
   monthly_plan: number | null;
   payday: number | null;
+  /** The payday on or before today: the pay period's first day; null without a payday. */
+  period_start: string | null;
+  /** Spent from period_start to today: the figure safe_to_spend is built on. */
+  spent_period: { total: number; pending: number; booked: number } | null;
   next_payday: string | null;
   days_to_payday: number | null;
   still_due: { total: number; items: MonthDueItem[] } | null;

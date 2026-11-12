@@ -19,7 +19,7 @@ from app.services.accounts import api_account_type
 from app.services.user_time import user_today
 
 
-def counts_in_flow() -> ColumnElement[bool]:
+def counts_in_flow(*, lines: bool = False) -> ColumnElement[bool]:
     """WHERE condition for rows that are income or spending.
 
     Only `regular` rows count: transfers between own accounts, card bill settlements and
@@ -29,13 +29,19 @@ def counts_in_flow() -> ColumnElement[bool]:
     `transfer` (a payment to a friend, for example) is excluded as before; rows without a category
     are included.
 
+    `lines=True` applies the transfer-category rule to the line category (a split part, or the parent
+    when it is not split) and needs the outer join on `TransactionSplit` (`SPLIT_JOIN`); every total
+    that sums `line_*` amounts uses it so totals and the category view agree. Without it the rule
+    looks at the parent's category only.
+
     Shared with the agent summary so both surfaces agree on what counts.
     """
     transfer_categories = select(Category.id).where(Category.type == CategoryType.TRANSFER.value)
+    category = line_category_id() if lines else Transaction.category_id
     return and_(
         Transaction.kind == TransactionKind.REGULAR.value,
         Transaction.status != TransactionStatus.VOID.value,
-        or_(Transaction.category_id.is_(None), Transaction.category_id.not_in(transfer_categories)),
+        or_(category.is_(None), category.not_in(transfer_categories)),
     )
 
 
@@ -78,6 +84,11 @@ def line_amount() -> ColumnElement[Decimal]:
     return func.coalesce(TransactionSplit.amount, Transaction.amount)
 
 
+def line_income() -> ColumnElement[Decimal]:
+    """`income_amount` of one line (an allocation, or the whole transaction when it is not split)."""
+    return case((and_(line_amount() > 0, not_(is_refund())), line_amount()), else_=0)
+
+
 def line_spend() -> ColumnElement[Decimal]:
     """`spend_amount` of one line (an allocation, or the whole transaction when it is not split)."""
     return case((is_spending_row(), -line_amount()), else_=0)
@@ -91,7 +102,7 @@ async def spent_between(
     left out. `pending_only` returns just the part that is still pending."""
     conditions = [
         Transaction.user_id == user_id,
-        counts_in_flow(),
+        counts_in_flow(lines=True),
         is_spending_row(),
         Transaction.date >= start,
         Transaction.date <= end,
@@ -99,7 +110,12 @@ async def spent_between(
     if pending_only:
         conditions.append(Transaction.status == TransactionStatus.PENDING.value)
     total = (
-        await db.execute(select(func.coalesce(func.sum(spend_amount()), 0)).where(and_(*conditions)))
+        await db.execute(
+            select(func.coalesce(func.sum(line_spend()), 0))
+            .select_from(Transaction)
+            .outerjoin(TransactionSplit, SPLIT_JOIN)
+            .where(and_(*conditions))
+        )
     ).scalar()
     return to_decimal(total)
 
@@ -127,17 +143,20 @@ async def monthly_stats(
         # Exclude transfers from income/expense totals
         conditions = [
             Transaction.user_id == user_id,
-            counts_in_flow(),
+            counts_in_flow(lines=True),
             Transaction.date >= start,
             Transaction.date <= end,
         ]
 
         result = await db.execute(
             select(
-                func.coalesce(func.sum(income_amount()), 0).label("income"),
-                func.coalesce(func.sum(spend_amount()), 0).label("expenses"),
-                func.count(Transaction.id).label("txn_count"),
-            ).where(and_(*conditions))
+                func.coalesce(func.sum(line_income()), 0).label("income"),
+                func.coalesce(func.sum(line_spend()), 0).label("expenses"),
+                func.count(func.distinct(Transaction.id)).label("txn_count"),
+            )
+            .select_from(Transaction)
+            .outerjoin(TransactionSplit, SPLIT_JOIN)
+            .where(and_(*conditions))
         )
         row = result.one()
         return {
@@ -183,7 +202,7 @@ async def monthly_stats(
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 is_spending_row(),
@@ -207,20 +226,22 @@ async def monthly_stats(
     merchant_result = await db.execute(
         select(
             Transaction.merchant,
-            func.coalesce(func.sum(spend_amount()), 0).label("total"),
-            func.count(Transaction.id).label("count"),
+            func.coalesce(func.sum(line_spend()), 0).label("total"),
+            func.count(func.distinct(Transaction.id)).label("count"),
         )
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 is_spending_row(),
             )
         )
         .group_by(Transaction.merchant)
-        .order_by(func.sum(spend_amount()).desc())
+        .order_by(func.sum(line_spend()).desc())
         .limit(10)
     )
     top_merchants = [
@@ -232,12 +253,14 @@ async def monthly_stats(
     daily_result = await db.execute(
         select(
             Transaction.date,
-            func.coalesce(func.sum(spend_amount()), 0).label("total"),
+            func.coalesce(func.sum(line_spend()), 0).label("total"),
         )
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 is_spending_row(),
@@ -270,7 +293,7 @@ async def monthly_stats(
             .where(
                 and_(
                     Transaction.user_id == user_id,
-                    counts_in_flow(),
+                    counts_in_flow(lines=True),
                     Transaction.date >= month_start,
                     Transaction.date <= month_end,
                     is_spending_row(),
@@ -304,14 +327,16 @@ async def monthly_stats(
         select(
             Account.name,
             Account.kind,
-            func.coalesce(func.sum(spend_amount()), 0).label("total"),
-            func.count(Transaction.id).label("count"),
+            func.coalesce(func.sum(line_spend()), 0).label("total"),
+            func.count(func.distinct(Transaction.id)).label("count"),
         )
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
         .join(Account, Transaction.account_id == Account.id)
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 Transaction.date >= month_start,
                 Transaction.date <= month_end,
                 is_spending_row(),
@@ -357,17 +382,20 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
     async def _year_totals(start: date, end: date):
         conditions = [
             Transaction.user_id == user_id,
-            counts_in_flow(),
+            counts_in_flow(lines=True),
             Transaction.date >= start,
             Transaction.date <= end,
         ]
 
         result = await db.execute(
             select(
-                func.coalesce(func.sum(income_amount()), 0).label("income"),
-                func.coalesce(func.sum(spend_amount()), 0).label("expenses"),
-                func.count(Transaction.id).label("txn_count"),
-            ).where(and_(*conditions))
+                func.coalesce(func.sum(line_income()), 0).label("income"),
+                func.coalesce(func.sum(line_spend()), 0).label("expenses"),
+                func.count(func.distinct(Transaction.id)).label("txn_count"),
+            )
+            .select_from(Transaction)
+            .outerjoin(TransactionSplit, SPLIT_JOIN)
+            .where(and_(*conditions))
         )
         row = result.one()
         return {
@@ -408,13 +436,15 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
     monthly_result = await db.execute(
         select(
             extract("month", Transaction.date).label("month"),
-            func.coalesce(func.sum(income_amount()), 0).label("income"),
-            func.coalesce(func.sum(spend_amount()), 0).label("expenses"),
+            func.coalesce(func.sum(line_income()), 0).label("income"),
+            func.coalesce(func.sum(line_spend()), 0).label("expenses"),
         )
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 Transaction.date >= year_start,
                 Transaction.date <= year_end,
             )
@@ -447,7 +477,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 Transaction.date >= year_start,
                 Transaction.date <= year_end,
                 is_spending_row(),
@@ -483,7 +513,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             .where(
                 and_(
                     Transaction.user_id == user_id,
-                    counts_in_flow(),
+                    counts_in_flow(lines=True),
                     Transaction.date >= year_start,
                     Transaction.date <= year_end,
                     is_spending_row(),
@@ -511,20 +541,22 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
     merchant_result = await db.execute(
         select(
             Transaction.merchant,
-            func.coalesce(func.sum(spend_amount()), 0).label("total"),
-            func.count(Transaction.id).label("count"),
+            func.coalesce(func.sum(line_spend()), 0).label("total"),
+            func.count(func.distinct(Transaction.id)).label("count"),
         )
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
         .where(
             and_(
                 Transaction.user_id == user_id,
-                counts_in_flow(),
+                counts_in_flow(lines=True),
                 Transaction.date >= year_start,
                 Transaction.date <= year_end,
                 is_spending_row(),
             )
         )
         .group_by(Transaction.merchant)
-        .order_by(func.sum(spend_amount()).desc())
+        .order_by(func.sum(line_spend()).desc())
         .limit(10)
     )
     top_merchants = [
@@ -553,10 +585,12 @@ async def cashflow(db: AsyncSession, user_id: str, months: int) -> list[CashFlow
         select(
             extract("year", Transaction.date).label("year"),
             extract("month", Transaction.date).label("month"),
-            func.sum(income_amount()).label("income"),
-            func.sum(spend_amount()).label("expenses"),
+            func.sum(line_income()).label("income"),
+            func.sum(line_spend()).label("expenses"),
         )
-        .where(and_(Transaction.user_id == user_id, counts_in_flow(), Transaction.date >= start))
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
+        .where(and_(Transaction.user_id == user_id, counts_in_flow(lines=True), Transaction.date >= start))
         .group_by("year", "month")
         .order_by("year", "month")
     )

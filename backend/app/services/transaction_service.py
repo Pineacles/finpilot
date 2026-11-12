@@ -283,6 +283,7 @@ async def update_transaction(
     should_bulk_merchant = merchant_changed and body.apply_merchant_to_all
     should_bulk_category = category_changed and body.apply_category_to_all
 
+    skipped_split = 0
     if should_bulk_merchant or should_bulk_category:
         conditions = [
             Transaction.user_id == user_id,
@@ -295,12 +296,17 @@ async def update_transaction(
                 Transaction.notes.ilike(f"%{escape_like(body.description_filter)}%", escape=LIKE_ESCAPE)
             )
 
-        others = await db.execute(select(Transaction).where(and_(*conditions)))
-        for other in others.scalars().all():
+        others = (await db.execute(select(Transaction).where(and_(*conditions)))).scalars().all()
+        split_ids = (
+            set(await split_counts(db, user_id, [o.id for o in others])) if should_bulk_category else set()
+        )
+        for other in others:
             if should_bulk_merchant and body.merchant:
                 other.merchant = body.merchant
             if should_bulk_category:
-                await db.execute(delete(TransactionSplit).where(TransactionSplit.transaction_id == other.id))
+                if other.id in split_ids:  # a split is its own decision: keep its parts
+                    skipped_split += 1
+                    continue
                 other.category_id = body.category_id
                 other.category_source = source
                 other.category_confidence = None
@@ -321,7 +327,7 @@ async def update_transaction(
 
     await db.commit()
     await db.refresh(txn)
-    return TransactionResponse.model_validate(txn)
+    return TransactionResponse.model_validate(txn).model_copy(update={"bulk_skipped_split": skipped_split})
 
 
 def _soft_delete(txn: Transaction) -> None:

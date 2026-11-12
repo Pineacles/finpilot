@@ -19,7 +19,7 @@ import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { api, screensApi } from "@/lib/api";
 import { amount } from "@/lib/format";
-import { budgetBar, budgetState, monthLong, monthShort, monthlyEquivalent, movedAmounts, recentMonths, suggest } from "@/lib/plan";
+import { budgetBar, budgetState, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { toneSlot } from "@/lib/tone";
 import type { Budget } from "@/lib/types";
@@ -161,10 +161,8 @@ export function BudgetsCard() {
   const [removing, setRemoving] = useState<Budget | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const move = useMutation({
-    mutationFn: async (t: { hotId: string; donorId: string; hot: number; donor: number }) => {
-      await screensApi.updateBudget(t.donorId, { amount: t.donor });
-      await screensApi.updateBudget(t.hotId, { amount: t.hot });
-    },
+    mutationFn: (t: { hotId: string; donorId: string; amount: number }) =>
+      screensApi.moveBudget({ from_id: t.donorId, to_id: t.hotId, amount: t.amount }),
     onSettled: () => qc.invalidateQueries({ queryKey: ["budgets"] }),
   });
   const del = useMutation({
@@ -269,9 +267,7 @@ export function BudgetsCard() {
                     size="sm"
                     disabled={move.isPending}
                     onClick={() => {
-                      const hot = list.find((b) => b.id === tip.id);
-                      const donor = list.find((b) => b.id === tip.donor?.id);
-                      if (hot && donor) move.mutate({ hotId: hot.id, donorId: donor.id, ...movedAmounts(hot, donor, tip.move) });
+                      if (tip.donor) move.mutate({ hotId: tip.id, donorId: tip.donor.id, amount: tip.move });
                     }}
                   >
                     {move.isPending ? "Moving…" : `Move CHF ${amount(tip.move)} to ${tip.name}`}
