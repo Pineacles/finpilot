@@ -8,7 +8,7 @@ parse/validate the request, call into this module, shape the response.
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import ColumnElement, and_, desc, func, select
+from sqlalchemy import ColumnElement, and_, delete, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -19,12 +19,13 @@ from app.ingest import reconcile, settle
 from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
-from app.models.ledger import Transaction
+from app.models.ledger import Transaction, TransactionSplit
 from app.schemas.finance import CategoryUpdate, TransactionCreate, TransactionResponse, TransactionUpdate
 from app.services import colors
 from app.services.merchant_patterns import set_patterns
 from app.services.ownership import NotOwnedError, check_owned, get_owned, get_owned_many
 from app.services.stats import counts_in_flow, income_amount, is_spending_row
+from app.services.transaction_splits import split_counts
 
 
 class TransactionNotFoundError(NotFound):
@@ -144,7 +145,9 @@ async def list_transactions(
     )
     result = await db.execute(query)
 
-    return [_response(txn, cat, parent_cat) for txn, cat, parent_cat in result.all()]
+    return await _with_split_counts(
+        db, user_id, [_response(txn, cat, parent_cat) for txn, cat, parent_cat in result.all()]
+    )
 
 
 async def count_transactions(db: AsyncSession, user_id: str, flt: TransactionFilter) -> int:
@@ -196,6 +199,15 @@ def _response(txn: Transaction, cat: Category | None, parent: Category | None) -
     return r
 
 
+async def _with_split_counts(
+    db: AsyncSession, user_id: str, rows: list[TransactionResponse]
+) -> list[TransactionResponse]:
+    counts = await split_counts(db, user_id, [r.id for r in rows])
+    for r in rows:
+        r.split_count = counts.get(r.id, 0)
+    return rows
+
+
 async def get_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> TransactionResponse:
     """One transaction as the lists show it; `TransactionNotFoundError` for an unknown or foreign id."""
     ParentCat = aliased(Category)
@@ -209,7 +221,7 @@ async def get_transaction(db: AsyncSession, user_id: str, transaction_id: str) -
     ).first()
     if row is None:
         raise TransactionNotFoundError(transaction_id)
-    return _response(*row)
+    return (await _with_split_counts(db, user_id, [_response(*row)]))[0]
 
 
 async def get_transactions(db: AsyncSession, user_id: str, ids: list[str]) -> list[TransactionResponse]:
@@ -225,7 +237,7 @@ async def get_transactions(db: AsyncSession, user_id: str, ids: list[str]) -> li
             .where(Transaction.id.in_(ids), Transaction.user_id == user_id)
         )
     ).all()
-    return [_response(*row) for row in rows]
+    return await _with_split_counts(db, user_id, [_response(*row) for row in rows])
 
 
 async def update_transaction(
@@ -261,6 +273,8 @@ async def update_transaction(
     if body.category_id is not None:
         txn.category_source = source
         txn.category_confidence = None
+        # a category set on the transaction itself ends its split: the category is now the whole truth
+        await db.execute(delete(TransactionSplit).where(TransactionSplit.transaction_id == transaction_id))
 
     merchant_changed = body.merchant and body.merchant != old_merchant
     category_changed = body.category_id and body.category_id != old_category_id
@@ -286,6 +300,7 @@ async def update_transaction(
             if should_bulk_merchant and body.merchant:
                 other.merchant = body.merchant
             if should_bulk_category:
+                await db.execute(delete(TransactionSplit).where(TransactionSplit.transaction_id == other.id))
                 other.category_id = body.category_id
                 other.category_source = source
                 other.category_confidence = None

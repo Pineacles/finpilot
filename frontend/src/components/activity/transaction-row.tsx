@@ -129,7 +129,7 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
                 <>
                   {tone ? <ToneDot tone={tone} /> : <span className="size-2 shrink-0 rounded-full border border-dashed border-muted-foreground" aria-hidden="true" />}
                   <span className="truncate">
-                    {t.category_name ?? "No category"}
+                    {t.split_count ? `Split in ${t.split_count}` : (t.category_name ?? "No category")}
                     {meta.length ? `, ${meta.join(", ")}` : ""}
                   </span>
                 </>

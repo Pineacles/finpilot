@@ -71,6 +71,7 @@ class TransactionResponse(BaseModel):
     status: str = "booked"  # pending | booked | void
     kind: str = "regular"  # regular | transfer | settlement | adjustment
     needs_review: bool = False
+    split_count: int = 0  # allocations of a split transaction; 0 = not split
 
     model_config = {"from_attributes": True}
 
@@ -84,6 +85,29 @@ class TransactionUpdate(BaseModel):
     description_filter: str | None = None  # Only apply to transactions whose notes contain this
 
 
+# --- Split transactions ---
+class SplitPartIn(BaseModel):
+    category_id: str
+    amount: MoneyIn = Field(
+        gt=0, description="the part, as a positive amount; the sign follows the transaction"
+    )
+    note: str | None = Field(default=None, max_length=200)
+
+
+class SplitsIn(BaseModel):
+    """The whole split: the parts must add up to the transaction's amount to the cent."""
+
+    parts: list[SplitPartIn] = Field(min_length=2, max_length=20)
+
+
+class SplitOut(BaseModel):
+    id: str
+    category_id: str
+    category_name: str | None = None
+    amount: MoneyOut  # positive, a part of the transaction's absolute amount
+    note: str | None = None
+
+
 # --- Budgets ---
 class BudgetCreate(BaseModel):
     name: str
@@ -91,6 +115,16 @@ class BudgetCreate(BaseModel):
     amount: MoneyIn
     period: Literal["weekly", "monthly", "yearly"] = "monthly"
     start_date: date
+    end_date: date | None = None
+
+
+class BudgetUpdate(BaseModel):
+    """Fields left out stay as they are; `category_id: null` makes the budget an overall one."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    category_id: str | None = None
+    amount: MoneyIn | None = Field(default=None, ge=0)
+    period: Literal["weekly", "monthly", "yearly"] | None = None
     end_date: date | None = None
 
 

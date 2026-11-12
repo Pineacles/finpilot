@@ -20,7 +20,7 @@ class PricePoint(BaseModel):
 class PriceSeries(BaseModel):
     range: RangeKey
     interval: str
-    source: str  # market (the price feed) | trades (your own trade prices and the last stored quote) | none
+    source: str  # closes (stored daily closes) | market (the price feed, 1D) | trades (your own trade prices and the last stored quote) | none
     sparse: bool  # fewer points than a chart needs: 1D and 1W often are
     note: str | None = None  # says why the series is sparse or where it comes from
     points: list[PricePoint]

@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,6 +9,7 @@ from app.models.user import User
 from app.schemas.finance import (
     BudgetCreate,
     BudgetResponse,
+    BudgetUpdate,
     CashFlowMonth,
     MilestoneCreate,
     MilestoneResponse,
@@ -32,10 +35,14 @@ router = APIRouter(prefix="/api/dashboard", tags=["finance"])
 
 @router.get("/budgets", response_model=list[BudgetResponse])
 async def list_budgets(
+    month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await budget_service.list_budgets(db, user.id)
+    """Budgets with their spending. `month=YYYY-MM` measures that month (a past month ends where it
+    ended); without it the running period."""
+    first = date.fromisoformat(f"{month}-01") if month else None
+    return await budget_service.list_budgets(db, user.id, first)
 
 
 @router.post("/budgets", response_model=BudgetResponse)
@@ -45,6 +52,20 @@ async def create_budget(
     db: AsyncSession = Depends(get_db),
 ):
     return await budget_service.create_budget(db, user.id, body)
+
+
+@router.patch("/budgets/{budget_id}", response_model=BudgetResponse)
+async def update_budget(
+    budget_id: str,
+    body: BudgetUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change a budget (name, amount, category, period, end date); what is left out stays."""
+    try:
+        return await budget_service.update_budget(db, user.id, budget_id, body)
+    except BudgetNotFoundError:
+        raise HTTPException(status_code=404, detail="Budget not found")
 
 
 @router.delete("/budgets/{budget_id}")

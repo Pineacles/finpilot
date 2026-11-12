@@ -38,12 +38,14 @@ export interface BudgetLike {
 }
 
 export interface Suggestion {
+  /** The budget that runs hot. */
+  id: string;
   name: string;
   /** Used share of the amount, 0 to more than 1. */
   used: number;
   daysLeft: number;
   /** A budget with room to give, and how much to move (a multiple of 10, within its room). */
-  donor: { name: string; remaining: number } | null;
+  donor: { id: string; name: string; remaining: number } | null;
   move: number;
 }
 
@@ -67,10 +69,11 @@ export function suggest(budgets: ReadonlyArray<BudgetLike>, day: number, daysInM
     move = Math.min(wanted, Math.floor(donor.remaining / 2 / 10) * 10);
   }
   return {
+    id: hot.id,
     name: hot.name,
     used: hot.spent / hot.amount,
     daysLeft,
-    donor: donor && move >= 10 ? { name: donor.name, remaining: donor.remaining } : null,
+    donor: donor && move >= 10 ? { id: donor.id, name: donor.name, remaining: donor.remaining } : null,
     move: donor && move >= 10 ? move : 0,
   };
 }
@@ -202,4 +205,20 @@ export function monthlyEquivalent(amountValue: number, frequency: string): numbe
     case "yearly": return amountValue / 12;
     default: return amountValue;
   }
+}
+
+/** The last `count` months as YYYY-MM, oldest first, ending on the month of `today` (YYYY-MM-DD). */
+export function recentMonths(today: string, count: number): string[] {
+  const [y, m] = today.split("-").map(Number);
+  const out: string[] = [];
+  for (let k = count - 1; k >= 0; k--) {
+    const d = new Date(Date.UTC(y, m - 1 - k, 1));
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+/** The new amounts after moving `move` from the donor budget to the one running hot. */
+export function movedAmounts(hot: { amount: number }, donor: { amount: number }, move: number): { hot: number; donor: number } {
+  return { hot: Math.round((hot.amount + move) * 100) / 100, donor: Math.round((donor.amount - move) * 100) / 100 };
 }

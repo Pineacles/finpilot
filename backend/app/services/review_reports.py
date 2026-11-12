@@ -36,7 +36,7 @@ from app.core.money import ZERO, quantize_to
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.enums import BatchStatus, NotificationStatus
-from app.models.ledger import CardStatement, ImportBatch, Notification, Transaction
+from app.models.ledger import CardStatement, ImportBatch, Notification, Transaction, TransactionSplit
 from app.models.planning import Budget
 from app.schemas.monthly_review import (
     BillCheckLine,
@@ -60,7 +60,15 @@ from app.schemas.monthly_review import (
 from app.services import accounts as account_service
 from app.services import recurring_detection
 from app.services.settings import get_setting
-from app.services.stats import counts_in_flow, income_amount, is_spending_row, spend_amount
+from app.services.stats import (
+    SPLIT_JOIN,
+    counts_in_flow,
+    income_amount,
+    is_spending_row,
+    line_category_id,
+    line_spend,
+    spend_amount,
+)
 from app.services.user_time import get_base_currency, user_today
 
 DEFAULT_REMINDER_DAY = 5
@@ -179,13 +187,15 @@ async def _spend_by_category(
 ) -> dict[str | None, _Spend]:
     rows = await db.execute(
         select(
-            Transaction.category_id,
-            func.coalesce(func.sum(spend_amount()), 0),
-            func.coalesce(func.sum(case((Transaction.amount_estimated, spend_amount()), else_=0)), 0),
-            func.count(Transaction.id),
+            line_category_id(),
+            func.coalesce(func.sum(line_spend()), 0),
+            func.coalesce(func.sum(case((Transaction.amount_estimated, line_spend()), else_=0)), 0),
+            func.count(),
         )
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
         .where(*_flow(user_id, start, end), is_spending_row())
-        .group_by(Transaction.category_id)
+        .group_by(line_category_id())
     )
     return {cat: _Spend(Decimal(total), Decimal(est), int(n)) for cat, total, est, n in rows.all()}
 
@@ -299,9 +309,16 @@ async def _budgets(db: AsyncSession, user_id: str, start: dt.date, end: dt.date)
     for b in budgets:
         where = [*_flow(user_id, start, end), is_spending_row()]
         if b.category_id:
-            where.append(Transaction.category_id == b.category_id)
+            where.append(line_category_id() == b.category_id)
         spent = Decimal(
-            (await db.execute(select(func.coalesce(func.sum(spend_amount()), 0)).where(*where))).scalar_one()
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(line_spend()), 0))
+                    .select_from(Transaction)
+                    .outerjoin(TransactionSplit, SPLIT_JOIN)
+                    .where(*where)
+                )
+            ).scalar_one()
         )
         pct = quantize_to(spent / b.amount * 100, "0.01") if b.amount else ZERO
         status = "exceeded" if spent > b.amount else "near_limit" if pct >= NEAR_LIMIT_PCT else "ok"

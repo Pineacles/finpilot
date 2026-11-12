@@ -26,9 +26,9 @@ from app.core.money import ZERO, to_decimal
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.enums import TransactionStatus
-from app.models.ledger import Transaction
+from app.models.ledger import Transaction, TransactionSplit
 from app.models.portfolio import PortfolioSnapshot
-from app.services.stats import counts_in_flow, is_spending_row, spend_amount
+from app.services.stats import SPLIT_JOIN, counts_in_flow, is_spending_row, line_category_id, line_spend
 from app.services.user_time import get_base_currency, user_today
 
 MAX_MONTHS = 60
@@ -66,7 +66,7 @@ async def spending_by_month(
     else:
         shown, name, hue = cat.id, cat.name, cat.color_index
     pending_part = func.coalesce(
-        func.sum(case((Transaction.status == TransactionStatus.PENDING.value, spend_amount()), else_=0)), 0
+        func.sum(case((Transaction.status == TransactionStatus.PENDING.value, line_spend()), else_=0)), 0
     )
     rows = await db.execute(
         select(
@@ -75,10 +75,12 @@ async def spending_by_month(
             shown.label("category_id"),
             name.label("name"),
             hue.label("color_index"),
-            func.coalesce(func.sum(spend_amount()), 0).label("total"),
+            func.coalesce(func.sum(line_spend()), 0).label("total"),
             pending_part.label("pending"),
         )
-        .outerjoin(cat, Transaction.category_id == cat.id)
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
+        .outerjoin(cat, line_category_id() == cat.id)
         .outerjoin(parent, cat.parent_id == parent.id)
         .where(
             and_(

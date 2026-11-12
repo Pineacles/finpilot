@@ -10,7 +10,8 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from app.models.portfolio import Quote, StockPosition, StockTransaction
+from app.models.portfolio import DailyClose, Quote, StockPosition, StockTransaction
+from app.services.market import daily_closes
 from app.services.portfolio import ledger
 from tests.ingest.helpers import make_account
 
@@ -60,8 +61,14 @@ async def _world(db, user_id):
     return acct, rows
 
 
+@pytest.fixture(autouse=True)
+def _fresh_backfill_memory():
+    daily_closes._failed.clear()
+
+
 @contextmanager
-def market(history=None):
+def market(history=None, backfill=None):
+    """`history` is what the live feed returns; `backfill` what the first-use backfill finds."""
     live = {
         "AAA": {"price": Decimal(150), "change": Decimal(3), "change_pct": Decimal("2.0")},
         "BBB": {"price": Decimal(50), "change": Decimal(0), "change_pct": Decimal(0)},
@@ -80,6 +87,7 @@ def market(history=None):
         patch("app.services.portfolio.valuation.get_fx_rate", return_value=1.0),
         patch("app.services.portfolio.valuation.get_history", return_value=[]),
         patch("app.services.portfolio.holding.get_history", side_effect=fake_history),
+        patch("app.services.market.daily_closes.get_history", return_value=backfill or []),
     ):
         yield calls
 
@@ -269,3 +277,66 @@ async def test_trade_routes_are_per_user_and_guarded(db, auth_client, client, us
     # a request from another origin is refused by the CSRF check even with the session cookie
     forged = await auth_client.delete(url, headers={"Origin": "https://evil.example"})
     assert forged.status_code == 403
+
+
+# ── stored daily closes ───────────────────────────────────────────
+
+
+async def test_daily_ranges_read_stored_closes_without_a_live_call(db, auth_client):
+    await _world(db, auth_client.user.id)
+    today = dt.datetime.now(dt.UTC).date()
+    await daily_closes.store_closes(
+        db, "AAA", "CHF", [(today - dt.timedelta(days=n), Decimal(140 + n)) for n in range(1, 13)], "feed"
+    )
+    await db.commit()
+    for key in ("1W", "1M", "1Y", "ALL"):
+        with market([{"date": "2026-03-12", "close": Decimal(1)}]) as calls:
+            body = (
+                await auth_client.get("/api/dashboard/portfolio/holdings/AAA", params={"range": key})
+            ).json()
+        assert calls == [], key  # the feed is never asked
+        series = body["series"]
+        assert series["source"] == "closes" and series["interval"] == "1d"
+        assert series["points"][-1] == {
+            "date": today.isoformat(),
+            "close": 150.0,
+        }  # the live price closes the line
+    week = (await auth_client.get("/api/dashboard/portfolio/holdings/AAA", params={"range": "1W"})).json()
+    assert len(week["series"]["points"]) >= 7 and week["series"]["sparse"] is False
+
+
+async def test_first_use_backfills_from_the_feed_once(db, auth_client):
+    await _world(db, auth_client.user.id)
+    old = [{"date": f"2026-03-{day:02d}", "close": Decimal(100 + day)} for day in range(1, 21)]
+    with market([], backfill=old):
+        body = (
+            await auth_client.get("/api/dashboard/portfolio/holdings/AAA", params={"range": "ALL"})
+        ).json()
+    assert body["series"]["source"] == "closes" and len(body["series"]["points"]) >= 20
+    assert await daily_closes.stored_count(db, "AAA") == 20
+    rows = (await db.execute(select(DailyClose).where(DailyClose.symbol == "AAA"))).scalars().all()
+    assert {r.source for r in rows} == {"feed"} and {r.currency for r in rows} == {"CHF"}
+
+
+async def test_the_days_last_quote_is_its_close_and_a_backfill_keeps_it(db):
+    day = dt.datetime(2026, 5, 4, 8, tzinfo=dt.UTC)
+
+    def quote(price, hour):
+        return {"AAA": {"price": Decimal(price), "currency": "USD", "as_of": day.replace(hour=hour)}}
+
+    await daily_closes.record_quote_closes(db, quote("100", 8))
+    await daily_closes.record_quote_closes(db, quote("103.5", 20))  # later the same day: the close moves
+    await daily_closes.record_quote_closes(
+        db, {"AAA": {**quote("90", 21)["AAA"], "quote_fetch_failed": True}}
+    )
+    await daily_closes.store_closes(
+        db,
+        "AAA",
+        "USD",
+        [(day.date(), Decimal("1")), (day.date() - dt.timedelta(days=1), Decimal("99"))],
+        "feed",
+    )
+    await db.commit()
+    rows = {r.close_date: r for r in (await db.execute(select(DailyClose))).scalars().all()}
+    assert rows[day.date()].close == Decimal("103.5") and rows[day.date()].source == "quote"
+    assert rows[day.date() - dt.timedelta(days=1)].source == "feed"

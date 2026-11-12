@@ -1,5 +1,21 @@
 """Portfolio valuation: live prices, base-currency conversion, staleness, warnings.
 
+Currency rules (one place, every portfolio figure follows them):
+- Prices, average cost and quantities stay in the instrument currency (`currency`, `last_price`,
+  `avg_cost_price`). Every figure called `market_value`, `unrealized_pnl`, `total_*`, `cost_basis`
+  and `today_change` is in the user's base currency.
+- Conversion uses ONE rate per currency per request: the spot rate of the Yahoo pair `XXXYYY=X`
+  (`market.currency.get_fx_rate`, cached five minutes, the reverse pair inverted when only that one
+  is listed). When it is unavailable the last rate this process knew is used with a warning; a
+  currency never known is left out of the totals with a warning, never treated as 1.0.
+- The cost basis is converted at that same current rate, not at the rate of each purchase day: a
+  holding's profit is its profit in its own currency, translated at today's rate. Cash deposited in
+  the base currency is not touched, so "total return" against net deposits (which does contain the
+  exchange effect) is a different, also consistent, number. `value-timeline` and the snapshots
+  value each day at that day's rate and use the trade's recorded cash effect.
+- `total_value` is the holdings only; the cash balance is reported beside it (`cash_balance`) and
+  snapshots, the timeline and the page headline are holdings plus cash.
+
 Reading the portfolio never writes a snapshot; `snapshots.write_snapshot` does
 that, called by a job. Quotes are refreshed into the `quotes` table as a side
 effect of pricing, which is market data, not user data.
@@ -17,10 +33,11 @@ from app.core.clock import utcnow
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockPosition, StockTransaction, SymbolClassification
 from app.services import colors
+from app.services.market import daily_closes
 from app.services.market.currency import get_cached_fx_rate, get_fx_rate
 from app.services.market.prices import get_history, get_quotes_batch
 from app.services.market.quote_store import last_price_major, load_quotes
-from app.services.user_time import get_base_currency
+from app.services.user_time import get_base_currency, user_today
 
 # A position is flagged `price_stale` when its live quote fetch failed *this
 # request* AND the last successfully-fetched price is older than this.
@@ -204,12 +221,16 @@ async def build_holdings_payload(
             "trades": r.trade_count,
         }
 
-    # 7-day sparkline data for each stock
+    # Last-week sparkline: the stored daily closes first, the live feed only when the table has none.
     sparklines: dict[str, list[Decimal]] = {}
+    week_ago = (await user_today(db, user_id)) - timedelta(days=7)
     for p in stock_positions:
-        hist = await get_history(p.symbol, range="5d", interval="1d")
-        if hist:
-            sparklines[p.symbol] = [to_decimal(h["close"]) for h in hist]
+        week = [c for _, c in await daily_closes.closes_since(db, p.symbol, week_ago)]
+        if len(week) < 2:
+            hist = await get_history(p.symbol, range="5d", interval="1d")
+            week = [to_decimal(h["close"]) for h in hist]
+        if week:
+            sparklines[p.symbol] = week
 
     now = utcnow()
     pos_list = []

@@ -94,7 +94,7 @@ function PortfolioScreen() {
     return {
       value,
       day: dayTotals(positions, livePrices),
-      total: totalReturn(value, data.net_deposits ?? 0, data.total_cost ?? 0),
+      total: totalReturn(value, data.net_deposits ?? 0, data.total_cost ?? 0, data.cash_balance ?? 0),
     };
   }, [data, positions, livePrices]);
 

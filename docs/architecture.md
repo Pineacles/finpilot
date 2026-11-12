@@ -44,8 +44,30 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
     bills already store (`services/reconcile_status.py`).
   - `GET /api/dashboard/portfolio/holdings/{symbol}?range=1D|1W|1M|1Y|ALL`: one holding with units,
     value, average cost, cost basis, P/L, today's change, weight, dividends, the price series and
-    its trades and dividends as chart markers (`services/portfolio/holding.py`). The series comes
-    from the price feed; when that has nothing it falls back to trade prices and says so.
+    its trades and dividends as chart markers (`services/portfolio/holding.py`). 1W, 1M, 1Y and ALL
+    read the stored `daily_closes` (backfilled from the price feed on first use, kept current by the
+    quotes job), so they are dense without a live call; 1D is intraday and comes from the feed. When
+    neither has data it falls back to trade prices and says so.
+  - Currency rules of every portfolio figure (`services/portfolio/valuation.py`): prices, average cost
+    and quantities stay in the instrument currency; `market_value`, `unrealized_pnl`, `total_*`,
+    `cost_basis`, `today_change` are in the base currency, converted with one rate per currency per
+    request, the spot Yahoo pair `XXXYYY=X` (`market.currency.get_fx_rate`, five-minute cache, the
+    reverse pair inverted, a stale cached rate with a warning, never 1.0). The cost basis uses that
+    same current rate, not each purchase day's rate, so a holding's profit is its own-currency profit
+    translated today; "total return" against net deposits contains the exchange effect. The page
+    headline, snapshots and the end of `value-timeline` are holdings plus cash. The timeline values
+    each day at that day's rate and close and moves cash only by a trade's recorded `cash_amount`;
+    its `cost` is net deposits plus the cost of trades booked without a cash effect.
+  - `PUT` and `DELETE /api/dashboard/transactions/{id}/splits`: split a transaction into 2 to 20
+    allocations (`category_id`, positive `amount`, `note`) that must add up to its amount (422
+    otherwise; regular transactions only). Allocations are stored with the transaction's sign in
+    `transaction_splits`. Spending by category, budgets, the spending trend and the monthly review
+    count allocations instead of the transaction's own category (`stats.line_*`); totals and balances
+    never change. The transaction detail returns `splits`, lists return `split_count`. Setting a
+    category on the transaction itself ends its split.
+  - `GET /api/dashboard/budgets?month=YYYY-MM` measures budgets over that month (the running period
+    without it) and `PATCH /api/dashboard/budgets/{id}` changes name, amount, category (null = all),
+    period or end date.
   - `PATCH` and `DELETE /api/dashboard/portfolio/trades/{id}`: edit or delete a trade; positions and
     cash are rebuilt from the trade log, an edit that would oversell is refused with 409.
   - `GET /api/dashboard/stats/spending-by-month?months=N&level=category|parent` and
@@ -75,7 +97,7 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
 
 ## Data model
 
-Every table except `quotes` is scoped to a user, and deleting the `users` row removes everything
+Every table except `quotes` and `daily_closes` is scoped to a user, and deleting the `users` row removes everything
 the user owns. Ids are native Postgres `uuid`; money columns are `NUMERIC`. The full column,
 constraint and index list is in `docs/revival-plan.md`, section A.
 
@@ -90,6 +112,8 @@ constraint and index list is in `docs/revival-plan.md`, section A.
 | `budgets`, `savings_goals`, `milestones`, `recurring_expenses` | Planning data |
 | `stock_positions`, `stock_transactions`, `portfolio_snapshots` | Holdings, trades, value history. The trade log is the source of truth: `services/portfolio/ledger.py` rebuilds a position (weighted-average cost) and the account's CASH position (sum of `cash_amount`) from it. Imported rows carry `source`, `external_ref` (the broker's id plus the kind, else a content hash) and `import_batch_id` |
 | `quotes` | Latest market price per symbol (market data, not user-owned) |
+| `daily_closes` | One close per symbol and day, with currency and source (`quote`, `feed`, `demo`); market data, not user-owned. The quotes job stores each fresh quote as the day's close; a symbol is backfilled once from the price feed on first use |
+| `transaction_splits` | Allocations (category, signed amount, note) of a split transaction; they add up to its amount |
 | `symbol_classifications` | Asset type per symbol (auto, user or agent override) |
 | `holding_colors` | Data hue (0 to 5) per user and symbol; survives a full sell |
 | `watchlist_items` | Tracked tickers |

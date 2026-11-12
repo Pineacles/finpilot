@@ -11,7 +11,7 @@ from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.enums import CategoryType, TransactionKind, TransactionStatus
-from app.models.ledger import Transaction
+from app.models.ledger import Transaction, TransactionSplit
 from app.models.planning import Budget, RecurringExpense
 from app.models.portfolio import PortfolioSnapshot
 from app.schemas.finance import CashFlowMonth
@@ -61,6 +61,26 @@ def spend_amount() -> ColumnElement[Decimal]:
 def income_amount() -> ColumnElement[Decimal]:
     """The row's contribution to income: money in that is not a refund."""
     return case((and_(Transaction.amount > 0, not_(is_refund())), Transaction.amount), else_=0)
+
+
+# A split transaction counts through its allocations: one line per allocation, each with its own
+# category and part of the amount (same sign as the transaction), instead of the transaction's own
+# category. Queries that group or filter by category join `TransactionSplit` on the transaction
+# (`SPLIT_JOIN`, an outer join: an unsplit transaction is one line) and use the `line_*` columns.
+SPLIT_JOIN = TransactionSplit.transaction_id == Transaction.id
+
+
+def line_category_id() -> ColumnElement[str]:
+    return func.coalesce(TransactionSplit.category_id, Transaction.category_id)
+
+
+def line_amount() -> ColumnElement[Decimal]:
+    return func.coalesce(TransactionSplit.amount, Transaction.amount)
+
+
+def line_spend() -> ColumnElement[Decimal]:
+    """`spend_amount` of one line (an allocation, or the whole transaction when it is not split)."""
+    return case((is_spending_row(), -line_amount()), else_=0)
 
 
 async def spent_between(
@@ -154,10 +174,12 @@ async def monthly_stats(
             Category.id,
             Category.name,
             Category.color,
-            func.coalesce(func.sum(spend_amount()), 0).label("total"),
-            func.count(Transaction.id).label("count"),
+            func.coalesce(func.sum(line_spend()), 0).label("total"),
+            func.count().label("count"),
         )
-        .outerjoin(Category, Transaction.category_id == Category.id)
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
+        .outerjoin(Category, line_category_id() == Category.id)
         .where(
             and_(
                 Transaction.user_id == user_id,
@@ -168,7 +190,7 @@ async def monthly_stats(
             )
         )
         .group_by(Category.id, Category.name, Category.color)
-        .order_by(func.sum(spend_amount()).desc())
+        .order_by(func.sum(line_spend()).desc())
     )
     categories = [
         {
@@ -241,17 +263,22 @@ async def monthly_stats(
     )
     budget_vs_actual = []
     for budget, cat in budget_result.all():
-        spent_q = select(func.coalesce(func.sum(spend_amount()), 0)).where(
-            and_(
-                Transaction.user_id == user_id,
-                counts_in_flow(),
-                Transaction.date >= month_start,
-                Transaction.date <= month_end,
-                is_spending_row(),
+        spent_q = (
+            select(func.coalesce(func.sum(line_spend()), 0))
+            .select_from(Transaction)
+            .outerjoin(TransactionSplit, SPLIT_JOIN)
+            .where(
+                and_(
+                    Transaction.user_id == user_id,
+                    counts_in_flow(),
+                    Transaction.date >= month_start,
+                    Transaction.date <= month_end,
+                    is_spending_row(),
+                )
             )
         )
         if budget.category_id:
-            spent_q = spent_q.where(Transaction.category_id == budget.category_id)
+            spent_q = spent_q.where(line_category_id() == budget.category_id)
         spent = to_decimal((await db.execute(spent_q)).scalar())
         budget_vs_actual.append(
             {
@@ -411,10 +438,12 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             Category.id,
             Category.name,
             Category.color,
-            func.coalesce(func.sum(spend_amount()), 0).label("total"),
-            func.count(Transaction.id).label("count"),
+            func.coalesce(func.sum(line_spend()), 0).label("total"),
+            func.count().label("count"),
         )
-        .outerjoin(Category, Transaction.category_id == Category.id)
+        .select_from(Transaction)
+        .outerjoin(TransactionSplit, SPLIT_JOIN)
+        .outerjoin(Category, line_category_id() == Category.id)
         .where(
             and_(
                 Transaction.user_id == user_id,
@@ -425,7 +454,7 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             )
         )
         .group_by(Category.id, Category.name, Category.color)
-        .order_by(func.sum(spend_amount()).desc())
+        .order_by(func.sum(line_spend()).desc())
     )
     categories = [
         {
@@ -446,9 +475,11 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
             select(
                 extract("month", Transaction.date).label("month"),
                 Category.name,
-                func.coalesce(func.sum(spend_amount()), 0).label("total"),
+                func.coalesce(func.sum(line_spend()), 0).label("total"),
             )
-            .outerjoin(Category, Transaction.category_id == Category.id)
+            .select_from(Transaction)
+            .outerjoin(TransactionSplit, SPLIT_JOIN)
+            .outerjoin(Category, line_category_id() == Category.id)
             .where(
                 and_(
                     Transaction.user_id == user_id,

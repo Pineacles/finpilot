@@ -25,7 +25,7 @@ from app.schemas.agent import (
     ProvenanceBatch,
     ProvenanceNotification,
 )
-from app.services import transaction_service
+from app.services import transaction_service, transaction_splits
 from app.services.ownership import get_owned
 
 MAX_NOTIFICATIONS = 20
@@ -153,7 +153,11 @@ async def get_detail(db: AsyncSession, user_id: str, transaction_id: str) -> Age
     """The transaction as the lists show it plus its provenance; 404 for an unknown or foreign id."""
     base = await transaction_service.get_transaction(db, user_id, transaction_id)
     row = await get_owned(db, Transaction, user_id, transaction_id)
-    return AgentTransactionDetail(**base.model_dump(), provenance=await provenance_of(db, row))
+    return AgentTransactionDetail(
+        **base.model_dump(),
+        provenance=await provenance_of(db, row),
+        splits=await transaction_splits.list_splits(db, user_id, transaction_id),
+    )
 
 
 async def lookup(db: AsyncSession, user_id: str, ids: Sequence[str]) -> LookupResult:

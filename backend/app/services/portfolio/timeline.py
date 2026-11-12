@@ -1,4 +1,11 @@
-"""Day-by-day portfolio value rebuilt from the trade log and historical prices."""
+"""Day-by-day portfolio value rebuilt from the trade log and historical prices.
+
+Value is holdings plus cash, the same quantity the portfolio page shows as its total (see
+`valuation`). Cash moves only by what each trade recorded as its cash effect (`cash_amount`, in the
+base currency at the rate of the booking): a trade booked without touching cash (no `cash_amount`)
+neither spends nor earns cash. The money put in (`cost`) is the net cash deposits plus the base-currency
+cost of such trades, so `pnl = value - cost` is what the portfolio earned, never the purchase price
+itself. Holdings are valued at that day's rate and that day's stored or fetched close."""
 
 from collections import defaultdict
 from decimal import Decimal
@@ -9,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockTransaction
+from app.services.market import daily_closes
 from app.services.market.currency import get_cached_fx_rate, get_fx_rate, normalize_currency
 from app.services.market.fx_history import DatedSeries, get_fx_history
 from app.services.market.prices import get_history
@@ -92,9 +100,14 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
     symbols = {t.symbol for t in all_trades if t.symbol != "CASH"}
     price_history: dict[str, DatedSeries] = {}
     for sym in symbols:
-        hist = await get_history(sym, range=yf_range, interval="1d")
-        if hist:
-            price_history[sym] = DatedSeries({h["date"]: to_decimal(h["close"]) for h in hist})
+        # Stored closes first, the live feed on top (it wins on a shared day): a symbol the feed does
+        # not know (private, delisted, demo) still has its stored series.
+        merged = {d.isoformat(): c for d, c in await daily_closes.closes_since(db, sym, first_date)}
+        merged.update(
+            {h["date"]: to_decimal(h["close"]) for h in await get_history(sym, range=yf_range, interval="1d")}
+        )
+        if merged:
+            price_history[sym] = DatedSeries(merged)
 
     symbol_currency = {t.symbol: t.currency for t in all_trades if t.symbol != "CASH"}
     # Subunit codes (GBp) are normalized to their major currency inside `_Fx`: a pence trade
@@ -110,6 +123,9 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
     holdings: dict[str, Decimal] = {}
     cash = ZERO
     net_deposits = ZERO
+    # Base-currency cost of buys (minus proceeds of sells) booked without a cash effect: money that came
+    # from outside the portfolio without a deposit row.
+    outside_funding = ZERO
     # Most recent trade price per symbol: the valuation fallback for symbols with no price history.
     last_trade_price: dict[str, Decimal] = {}
 
@@ -124,11 +140,17 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
             elif t.type in _CASH_TYPES:
                 cash += t.cash_amount or ZERO
             elif t.type == "buy":
-                cash -= fx.to_base(t.quantity * t.price + t.fees, t.currency, d)
+                if t.cash_amount is not None:
+                    cash += t.cash_amount
+                else:
+                    outside_funding += fx.to_base(t.quantity * t.price + t.fees, t.currency, d)
                 holdings[t.symbol] = holdings.get(t.symbol, ZERO) + t.quantity
                 last_trade_price[t.symbol] = t.price
             elif t.type == "sell":
-                cash += fx.to_base(t.quantity * t.price - t.fees, t.currency, d)
+                if t.cash_amount is not None:
+                    cash += t.cash_amount
+                else:
+                    outside_funding -= fx.to_base(t.quantity * t.price - t.fees, t.currency, d)
                 holdings[t.symbol] = max(ZERO, holdings.get(t.symbol, ZERO) - t.quantity)
                 last_trade_price[t.symbol] = t.price
 
@@ -143,6 +165,7 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
                 price = last_trade_price.get(sym, ZERO)
             total_value += fx.to_base(qty * price, symbol_currency.get(sym, "USD"), d)
 
+        invested = net_deposits + outside_funding
         day_trades = [
             {"symbol": t.symbol, "type": t.type, "quantity": t.quantity, "price": t.price}
             for t in by_day.get(d, ())
@@ -151,8 +174,8 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
             {
                 "date": d,
                 "value": quantize_to(total_value, "0.01"),
-                "cost": quantize_to(net_deposits, "0.01"),
-                "pnl": quantize_to(total_value - net_deposits, "0.01"),
+                "cost": quantize_to(invested, "0.01"),
+                "pnl": quantize_to(total_value - invested, "0.01"),
                 "trades": day_trades or None,
                 "fx_fallback": fx.fallback,
             }

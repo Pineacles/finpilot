@@ -1,7 +1,7 @@
 """Quote refresh for every held and watched symbol (plan C.5).
 
 `get_quotes_batch` fetches concurrently through the shared Yahoo client (bounded to 4 requests
-in flight) and upserts the successful quotes into `quotes`; a failed fetch never touches the
+in flight) and upserts the successful quotes into `quotes` and the daily close table (`daily_closes`: the day's last quote is its close); a failed fetch never touches the
 stored row, so staleness stays honest.
 """
 
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.jobs.registry import Every, Job, JobContext, JobResult, register
 from app.models.portfolio import StockPosition, SymbolClassification
 from app.models.watchlist import WatchlistItem
+from app.services.market import daily_closes
 from app.services.market.prices import get_quotes_batch
 
 CASH_SYMBOL = "CASH"
@@ -40,6 +41,7 @@ async def run(db: AsyncSession, ctx: JobContext) -> JobResult:
     if not symbols:
         return JobResult(items=0)
     quotes = await get_quotes_batch(symbols, cache_ttl=0, db=db)
+    await daily_closes.record_quote_closes(db, quotes)
     await db.commit()
     fresh = sum(1 for q in quotes.values() if not q.get("quote_fetch_failed"))
     missing = len(symbols) - fresh

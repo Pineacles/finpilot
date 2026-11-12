@@ -12,7 +12,7 @@ import {
   AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, lastPointDot, useReducedMotion,
 } from "@/components/fp/chart";
 import { amount, amountInt, dayMonth, pct, signed } from "@/lib/format";
-import { inRange, niceScale, type ValueRange } from "@/lib/portfolio";
+import { closeLine, inRange, niceScale, type ValueRange } from "@/lib/portfolio";
 import { monthShort } from "@/lib/plan";
 import type { ValueTimelinePoint } from "@/lib/types";
 
@@ -43,11 +43,8 @@ export function PortfolioValueCard({ value, currency, timeline, day, total, toda
   const reduced = useReducedMotion();
 
   const rows = useMemo(() => {
-    const base = timeline.map((p) => ({ date: p.date, value: p.value }));
-    // the live value closes the line on today
-    const last = base[base.length - 1];
-    if (last && last.date < today && value > 0) base.push({ date: today, value });
-    return inRange(base, range, today);
+    // the live value closes the line on today, so the line ends on the figure above it
+    return inRange(closeLine(timeline, value, today), range, today);
   }, [timeline, value, range, today]);
 
   const scale = useMemo(() => niceScale(rows.map((r) => r.value)), [rows]);

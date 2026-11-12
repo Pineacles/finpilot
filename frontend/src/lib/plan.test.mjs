@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  budgetBar, budgetState, categoryBars, goalMonthly, goalPercent, monthLong, monthShort, stackMonths, suggest,
+  budgetBar, budgetState, categoryBars, goalMonthly, goalPercent, monthLong, monthShort, movedAmounts, recentMonths, stackMonths, suggest,
 } from "./plan.ts";
 
 test("budget state: on track, close from 85 percent, over above 100", () => {
@@ -91,4 +91,18 @@ test("category bars sort by amount and compare with the previous month", () => {
 test("month names", () => {
   assert.equal(monthShort("2026-11"), "Nov");
   assert.equal(monthLong("2026-03"), "March");
+});
+
+test("the months to toggle between end on the current one", () => {
+  assert.deepEqual(recentMonths("2026-11-12", 3), ["2026-09", "2026-10", "2026-11"]);
+  assert.deepEqual(recentMonths("2026-01-31", 2), ["2025-12", "2026-01"]);
+});
+
+test("a suggested move changes both budgets by the same amount", () => {
+  assert.deepEqual(movedAmounts({ amount: 300 }, { amount: 600 }, 50), { hot: 350, donor: 550 });
+});
+
+test("the suggestion names the budgets it would change", () => {
+  const s = suggest(budgets, 12, 30);
+  assert.ok(s.id && s.donor.id && s.id !== s.donor.id);
 });

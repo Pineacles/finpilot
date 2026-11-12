@@ -294,21 +294,21 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
 
         <dl className="grid grid-cols-3 divide-x divide-border rounded-2xl border border-border">
           <div className="flex flex-col gap-1 p-3">
-            <dt className="type-caption text-muted-foreground">Position value</dt>
+            <dt className="type-caption text-muted-foreground">Value ({detail.base_currency})</dt>
             <dd className="flex flex-col">
               <span className="text-[15px] font-[640] tabular-nums">{detail.fx_unavailable ? "No rate" : amount(detail.value)}</span>
               <span className="type-caption text-muted-foreground tabular-nums">{detail.units} units</span>
             </dd>
           </div>
           <div className="flex flex-col gap-1 p-3">
-            <dt className="type-caption text-muted-foreground">Cost</dt>
+            <dt className="type-caption text-muted-foreground">Cost ({detail.base_currency})</dt>
             <dd className="flex flex-col">
               <span className="text-[15px] font-[640] tabular-nums">{amount(detail.cost_basis)}</span>
-              <span className="type-caption text-muted-foreground tabular-nums">{avg != null ? `avg ${amount(avg)}` : "no average"}</span>
+              <span className="type-caption text-muted-foreground tabular-nums">{avg != null ? `avg ${amount(avg)} ${unit}` : "no average"}</span>
             </dd>
           </div>
           <div className="flex flex-col gap-1 p-3">
-            <dt className="type-caption text-muted-foreground">Profit and loss</dt>
+            <dt className="type-caption text-muted-foreground">Profit and loss ({detail.base_currency})</dt>
             <dd className="flex flex-col">
               <span className={`text-[15px] font-[640] tabular-nums ${detail.pnl > 0 ? "text-gain" : detail.pnl < 0 ? "text-loss" : ""}`}>
                 {detail.fx_unavailable ? "–" : signed(detail.pnl)}

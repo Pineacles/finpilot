@@ -32,6 +32,16 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("symbol", name=op.f("pk_quotes")),
     )
     op.create_table(
+        "daily_closes",
+        sa.Column("symbol", sa.String(length=32), nullable=False),
+        sa.Column("close_date", sa.Date(), nullable=False),
+        sa.Column("close", sa.Numeric(precision=18, scale=6), nullable=False),
+        sa.Column("currency", sa.CHAR(length=3), nullable=False),
+        sa.Column("source", sa.String(length=8), nullable=False),
+        sa.CheckConstraint("source IN ('quote', 'feed', 'demo')", name=op.f("ck_daily_closes_source")),
+        sa.PrimaryKeyConstraint("symbol", "close_date", name=op.f("pk_daily_closes")),
+    )
+    op.create_table(
         "users",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("email", sa.String(length=255), nullable=False),
@@ -1094,8 +1104,41 @@ def upgrade() -> None:
         unique=False,
     )
 
+    op.create_table(
+        "transaction_splits",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("transaction_id", sa.Uuid(), nullable=False),
+        sa.Column("category_id", sa.Uuid(), nullable=False),
+        sa.Column("amount", sa.Numeric(precision=14, scale=2), nullable=False),
+        sa.Column("note", sa.String(length=200), nullable=True),
+        sa.Column("position", sa.SmallInteger(), server_default=sa.text("0"), nullable=False),
+        sa.CheckConstraint("amount <> 0", name=op.f("ck_transaction_splits_amount_nonzero")),
+        sa.ForeignKeyConstraint(
+            ["transaction_id", "user_id"],
+            ["transactions.id", "transactions.user_id"],
+            name=op.f("fk_transaction_splits_transaction_id_user_id_transactions"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["category_id", "user_id"],
+            ["categories.id", "categories.user_id"],
+            name=op.f("fk_transaction_splits_category_id_user_id_categories"),
+            ondelete="NO ACTION",
+        ),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["users.id"], name=op.f("fk_transaction_splits_user_id_users"), ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_transaction_splits")),
+    )
+    op.create_index("ix_splits_category_id", "transaction_splits", ["category_id"], unique=False)
+    op.create_index("ix_splits_transaction_id", "transaction_splits", ["transaction_id"], unique=False)
+
 
 def downgrade() -> None:
+    op.drop_index("ix_splits_transaction_id", table_name="transaction_splits")
+    op.drop_index("ix_splits_category_id", table_name="transaction_splits")
+    op.drop_table("transaction_splits")
     op.drop_index("ix_login_failures_last_failed_at", table_name="login_failures")
     op.drop_table("login_failures")
     op.drop_constraint(
@@ -1212,3 +1255,4 @@ def downgrade() -> None:
     op.drop_index("uq_users_email", table_name="users")
     op.drop_table("users")
     op.drop_table("quotes")
+    op.drop_table("daily_closes")

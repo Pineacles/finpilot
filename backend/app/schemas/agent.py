@@ -10,7 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.money import MoneyIn, MoneyOut
-from app.schemas.finance import BudgetResponse, MilestoneResponse, TransactionResponse
+from app.schemas.finance import BudgetResponse, MilestoneResponse, SplitOut, TransactionResponse
 from app.schemas.import_profile import CsvPreviewResponse
 from app.schemas.imports import BatchSummary, ReviewItem
 from app.schemas.monthly_review import Comparison, Filter, Reminder
@@ -343,9 +343,10 @@ class Provenance(BaseModel):
 
 
 class AgentTransactionDetail(TransactionResponse):
-    """A transaction as the lists show it plus where it came from."""
+    """A transaction as the lists show it plus where it came from and how it is split."""
 
     provenance: Provenance
+    splits: list[SplitOut] = Field(default_factory=list)  # empty = not split
 
 
 class TransactionLookup(BaseModel):

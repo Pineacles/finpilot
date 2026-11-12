@@ -13,11 +13,13 @@ from app.schemas.finance import (
     CategoryCreate,
     CategoryResponse,
     CategoryUpdate,
+    SplitOut,
+    SplitsIn,
     TransactionCreate,
     TransactionResponse,
     TransactionUpdate,
 )
-from app.services import transaction_service
+from app.services import transaction_service, transaction_splits
 from app.services.agent import provenance
 from app.services.transaction_service import TransactionFilter, TransactionNotFoundError
 
@@ -103,6 +105,30 @@ async def delete_transaction(
 
 class BulkDeleteRequest(BaseModel):
     transaction_ids: list[Annotated[str, Field(max_length=64)]] = Field(max_length=1000)
+
+
+@router.put("/transactions/{transaction_id}/splits", response_model=list[SplitOut])
+async def put_splits(
+    transaction_id: str,
+    body: SplitsIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Split a transaction into two or more allocations (category, amount, note), replacing any earlier
+    split. The amounts are positive parts that must add up to the transaction's amount to the cent (422
+    otherwise); statistics and budgets then count the parts instead of the transaction's own category."""
+    return await transaction_splits.set_splits(db, user.id, transaction_id, body.parts)
+
+
+@router.delete("/transactions/{transaction_id}/splits")
+async def delete_splits(
+    transaction_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Undo a split: the transaction counts in its own category again."""
+    await transaction_splits.clear_splits(db, user.id, transaction_id)
+    return {"status": "deleted", "id": transaction_id}
 
 
 @router.post("/transactions/bulk-delete")

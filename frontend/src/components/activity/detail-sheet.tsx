@@ -17,7 +17,7 @@ import { ErrorState } from "@/components/fp/states";
 import { CategoryPicker } from "@/components/activity/category-picker";
 import { SplitBody } from "@/components/activity/split-body";
 import { rowState, initial, isTransfer } from "@/lib/activity";
-import { fullDate } from "@/lib/format";
+import { amount, fullDate } from "@/lib/format";
 import { categoryRuleNote, provenanceSteps, type StepIcon } from "@/lib/provenance";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
@@ -179,10 +179,24 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
         <Textarea id="tx-note" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={1000} rows={3} placeholder="Add a note, for example who you shared it with…" className="min-h-20 bg-card text-base" />
       </div>
 
+      {!transfer && (d.splits?.length ?? 0) > 0 && (
+        <section aria-labelledby="split-h" className="flex flex-col gap-1.5">
+          <h3 id="split-h" className="text-[13px] font-[650]">Split into {d.splits?.length} parts</h3>
+          <ul className="flex flex-col divide-y divide-border/60 rounded-lg border border-border bg-card">
+            {d.splits?.map((s) => (
+              <li key={s.id} className="flex items-baseline gap-2 px-3 py-2 text-[13.5px]">
+                <span className="min-w-0 flex-1 truncate">{s.category_name ?? "No category"}{s.note ? <span className="text-muted-foreground">, {s.note}</span> : null}</span>
+                <span className="font-semibold tabular-nums">{amount(s.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {!transfer && (
         <Button variant="outline" onClick={onSplit} className="w-full">
           <Split aria-hidden="true" />
-          Split
+          {(d.splits?.length ?? 0) > 0 ? "Edit split" : "Split"}
         </Button>
       )}
 

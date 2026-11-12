@@ -30,10 +30,12 @@ def _deposit(day: int, amount="10000"):
     )  # fmt: skip
 
 
-def _buy(day: int):
+def _buy(day: int, cash_amount: str | None = "-900"):
+    """10 x 100 USD booked at 0.90: 900 CHF leave the cash (None = booked without touching cash)."""
     return dict(
         symbol="ACME", type="buy", quantity=10, price=100, currency="USD",
         executed_at=datetime(2026, 4, day, tzinfo=UTC),
+        cash_amount=Decimal(cash_amount) if cash_amount is not None else None,
     )  # fmt: skip
 
 
@@ -82,7 +84,7 @@ async def test_missing_date_uses_nearest_earlier_rate_and_is_marked(db, user_id)
 
 
 async def test_no_history_falls_back_to_the_current_rate_and_is_marked(db, user_id):
-    await _seed(db, user_id, [_deposit(1), _buy(1)])
+    await _seed(db, user_id, [_deposit(1), _buy(1, "-800")])
     pts = await _run(db, user_id, closes={"2026-04-01": "100"}, fx_history={}, current_rate="0.80")
     assert pts["2026-04-01"]["value"] == Decimal("10000.00")  # 10000 - 800 + 800
     assert pts["2026-04-01"]["fx_fallback"] is True
