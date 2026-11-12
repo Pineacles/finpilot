@@ -16,7 +16,9 @@ from app.schemas.auth import (
     LoginRequest,
     LogoutAllRequest,
     MeResponse,
+    PasswordChangeRequest,
     PasswordRequest,
+    RecoveryCodesRequest,
     SessionOut,
     StatusResponse,
     TotpDisableRequest,
@@ -25,12 +27,14 @@ from app.schemas.auth import (
     TotpRequest,
     TotpSetupResponse,
 )
+from app.services import audit
 from app.services.actor import Actor
 from app.services.auth import agent_keys, sessions, totp_setup
 from app.services.auth import login as login_svc
+from app.services.auth.admin import AdminError, check_password_strength
 from app.services.auth.login import PasswordOutcome
 from app.services.auth.sessions import SessionContext
-from app.services.auth.users import end_all_sessions
+from app.services.auth.users import end_all_sessions, set_new_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -227,3 +231,58 @@ async def totp_disable(
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
     await totp_setup.disable(db, user, ctx.session)
     await db.commit()
+
+
+@router.post("/password", status_code=204)
+@limiter.limit(LOGIN_LIMIT)
+async def change_password(
+    request: Request,
+    body: PasswordChangeRequest,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Change the password of the signed-in account.
+
+    Needs the current password (and a TOTP code when the account has TOTP), checked on the same
+    locked, counted path as login: wrong answers count toward the lockout and a locked account
+    refuses everything. The new password follows the same policy as `create-user` and
+    `reset-password`. On success every OTHER session ends; this one stays signed in. Agent keys are
+    not touched (sign out everywhere can revoke them)."""
+    now = clock.utcnow()
+    if not await login_svc.check_reauth(
+        db, ctx.user, body.current_password, body.code, now, get_client_ip(request)
+    ):
+        await db.commit()  # keep the failure count, lock and audit row
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
+    try:
+        check_password_strength(body.new_password, ctx.user.email)
+    except AdminError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if body.new_password == body.current_password:
+        raise HTTPException(status_code=422, detail="The new password must differ from the current one")
+    await set_new_password(db, ctx.user, ctx.session, body.new_password)
+    await audit.record(db, action="auth.password_changed", actor_kind=ActorKind.USER, user_id=ctx.user.id)
+    await db.commit()
+
+
+@router.post("/recovery-codes", response_model=TotpEnableResponse)
+@limiter.limit(LOGIN_LIMIT)
+async def regenerate_recovery_codes(
+    request: Request,
+    body: RecoveryCodesRequest,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
+) -> TotpEnableResponse:
+    """Replace all recovery codes with ten new ones; the old ones stop working at once and the
+    new ones are in this answer only. Needs the password and a TOTP code (409 when TOTP is off)."""
+    if ctx.user.totp_enabled_at is None:
+        raise HTTPException(status_code=409, detail="TOTP is not enabled")
+    if not await login_svc.check_reauth(
+        db, ctx.user, body.password, body.code, clock.utcnow(), get_client_ip(request), require_totp=True
+    ):
+        await db.commit()
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
+    codes = await totp_setup.new_recovery_codes(db, ctx.user)
+    await audit.record(db, action="auth.recovery_codes_new", actor_kind=ActorKind.USER, user_id=ctx.user.id)
+    await db.commit()
+    return TotpEnableResponse(recovery_codes=codes)

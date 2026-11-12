@@ -76,6 +76,21 @@ class TotpDisableRequest(BaseModel):
     code: str = Field(max_length=16)
 
 
+class PasswordChangeRequest(BaseModel):
+    """Change the password: the current one, a TOTP code when the account has TOTP, and the new one."""
+
+    current_password: str = Field(max_length=4096)
+    code: str | None = Field(default=None, max_length=16)
+    new_password: str = Field(max_length=4096)
+
+
+class RecoveryCodesRequest(BaseModel):
+    """Regenerate the recovery codes: both factors are required."""
+
+    password: str = Field(max_length=4096)
+    code: str = Field(max_length=16)
+
+
 class AgentKeyCreate(BaseModel):
     # Creating a key re-checks the password (and a TOTP code when the account has TOTP).
     password: str = Field(max_length=4096)

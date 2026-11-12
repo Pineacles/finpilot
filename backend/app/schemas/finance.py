@@ -212,3 +212,21 @@ class CashFlowMonth(BaseModel):
     income: MoneyOut
     expenses: MoneyOut
     net: MoneyOut
+
+
+# --- Transfers between own accounts ---
+class TransferCreate(BaseModel):
+    from_account_id: str = Field(max_length=64)
+    to_account_id: str = Field(max_length=64)
+    amount: MoneyIn = Field(gt=0)  # positive: the amount that leaves the first account
+    date: date
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class TransferResponse(BaseModel):
+    """The pair of legs: `id` is the id of the outgoing leg and the handle for deleting."""
+
+    id: str
+    created: bool  # false when an Idempotency-Key repeat returned the existing transfer
+    out_leg: TransactionResponse
+    in_leg: TransactionResponse

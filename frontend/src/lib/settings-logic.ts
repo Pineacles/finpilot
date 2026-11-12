@@ -116,3 +116,37 @@ export function deviceName(ua: string | null | undefined): string {
 export function otherSessions<T extends { current: boolean }>(sessions: T[]): T[] {
   return sessions.filter((s) => !s.current);
 }
+
+// ---- Password change and recovery codes ----
+
+export const MISMATCH = "The two entries do not match.";
+export const PASSWORD_MIN = 12;
+export const PASSWORD_MAX = 1024;
+export const PASSWORD_MIN_DISTINCT = 5;
+
+/** The new-password rules of the API (length, distinct characters, not the e-mail) plus the form's
+ *  own checks (differs from the current one, both entries match). Null when the form can be sent. */
+export function passwordProblem(input: { email: string; current: string; next: string; confirm: string }): string | null {
+  const { email, current, next, confirm } = input;
+  if (next.length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters.`;
+  if (next.length > PASSWORD_MAX) return `Use at most ${PASSWORD_MAX} characters.`;
+  if (new Set(next).size < PASSWORD_MIN_DISTINCT) return `Use at least ${PASSWORD_MIN_DISTINCT} different characters.`;
+  const mail = email.trim().toLowerCase();
+  if (mail && (next.toLowerCase() === mail || next.toLowerCase() === mail.split("@")[0])) return "The password must not be your e-mail address.";
+  if (next === current) return "The new password must differ from the current one.";
+  if (next !== confirm) return MISMATCH;
+  return null;
+}
+
+/** The text of the recovery-codes file: one code per line under a short note. */
+export function recoveryCodesText(codes: string[], when: Date = new Date()): string {
+  const day = when.toISOString().slice(0, 10);
+  return [
+    `Finpilot recovery codes (${day})`,
+    "Each code works once to sign in when you cannot use your authenticator app.",
+    "Keep this file somewhere safe and private.",
+    "",
+    ...codes,
+    "",
+  ].join("\n");
+}

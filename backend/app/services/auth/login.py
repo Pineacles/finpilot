@@ -305,6 +305,27 @@ async def verify_totp_checked(db: AsyncSession, user_id: str, code: str, now: dt
     return True
 
 
+async def check_reauth(
+    db: AsyncSession,
+    user: User,
+    password: str,
+    code: str | None,
+    now: dt.datetime,
+    ip: str,
+    *,
+    require_totp: bool = False,
+) -> bool:
+    """Re-authentication for a sensitive action by a signed-in user: the password, and a TOTP code
+    when the account has TOTP (or `require_totp`, where the action only exists with TOTP). Both
+    steps run on the same locked, counted path as login, so every failure counts toward the lockout
+    and a locked account refuses even correct answers. The caller commits after any outcome."""
+    if not await check_reauth_password(db, user.id, password, now, ip):
+        return False
+    if user.totp_enabled_at is None and not require_totp:
+        return True
+    return code is not None and await verify_totp_checked(db, user.id, code, now, ip)
+
+
 async def _recovery_code_valid(db: AsyncSession, user: User, code: str, now: dt.datetime) -> bool:
     """Single use: the row is claimed with a conditional update."""
     digest = recovery_code_digest(code)

@@ -53,6 +53,20 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
   - `PATCH /api/dashboard/categories/{id}`; `color_index` (0 to 5, the six data hues) on categories
     and on portfolio positions (`PATCH /api/dashboard/portfolio/{position_id}`), assigned to the
     least used index on create (`services/colors.py`).
+  - Account security from the session (`api/endpoints/auth.py`): `POST /api/auth/password` changes the
+    password (current password, a TOTP code when TOTP is on, new password under the create-user
+    policy; every other session ends, this one stays) and `POST /api/auth/recovery-codes` replaces the
+    ten recovery codes (password and TOTP code; the new codes are in that answer only). Both re-check
+    credentials through `services/auth/login.check_reauth`, the path agent-key creation uses too, so
+    wrong answers count toward the per-account and per-IP lockout and a locked account refuses even
+    correct answers. Both write audit rows (`auth.password_changed`, `auth.recovery_codes_new`).
+  - Move money (`api/endpoints/transfers.py`, `services/transfers.py`): `POST /api/transfers` creates
+    two linked `kind = 'transfer'` rows between two of the user's bank or cash accounts in the same
+    currency, and `DELETE /api/transfers/{id}` (the outgoing leg's id) removes both. Transfers never
+    count as spending or income because only `regular` rows do. `Idempotency-Key` is honoured: its
+    sha256 is stored in the legs' `external_ref`, so a repeat returns the existing pair (200), the same
+    key with another request is a 409, and an undo frees the key. Audit rows `transfer.create` and
+    `transfer.delete`.
 - `mail/`: the IMAP mail reader (`imap_client`, `dkim`, `mime`, `config`, `reader`), see `docs/mail-reader.md`.
 - `ingest/`: the statement pipeline and the live notification ingest (see below).
 - `connectors/`: pure statement parsers (no database, network or clock) behind one contract in
@@ -196,7 +210,9 @@ the merchant rules and classifier.
 ## Frontend
 
 Routes: `/` (widget dashboard), `/portfolio`, `/transactions`, `/stats`, `/budgets`, `/goals`,
-`/categories`, `/merchants`, `/settings`, `/login`, and
+`/categories`, `/merchants`, `/settings`, `/move` (move money between own accounts), `/import`,
+`/share` and `/share-target` (the PWA share target: the service worker parks a shared statement in
+Cache Storage and `/import?shared=1` picks it up), `/login`, and
 `/p/[token]` for the public portfolio view. Server state goes through TanStack Query hooks in
 `src/hooks/queries.ts`.
 
