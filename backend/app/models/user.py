@@ -46,6 +46,8 @@ class User(Base):
     failed_login_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    # Failures across all client IPs inside the current window (account-wide ceiling).
+    failed_window_start: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     locked_until: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     public_share_token: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
@@ -99,3 +101,18 @@ class RecoveryCode(Base):
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )
+
+
+class LoginFailure(Base):
+    """Failed-login counter for one (account, client IP) pair; the IP is stored as a keyed hash."""
+
+    __tablename__ = "login_failures"
+    __table_args__ = (Index("ix_login_failures_last_failed_at", "last_failed_at"),)
+
+    user_id: Mapped[str] = mapped_column(
+        UUID, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, nullable=False
+    )
+    ip_hash: Mapped[str] = mapped_column(CHAR(64), primary_key=True, nullable=False)
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    last_failed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    locked_until: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

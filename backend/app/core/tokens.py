@@ -1,6 +1,7 @@
 """Random tokens and their stored digests: session tokens, agent keys, recovery codes."""
 
 import hashlib
+import hmac
 import secrets
 import uuid
 
@@ -16,6 +17,13 @@ def sha256_hex(value: str) -> str:
     """Digest stored in the database. The inputs are 80 to 256 bit random values,
     so a plain SHA-256 is enough and allows an indexed lookup."""
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def keyed_ip_digest(ip: str, key: str) -> str:
+    """HMAC-SHA256 of a client address, so the database never holds a raw IP but equal
+    addresses still map to the same row. `key` is a server secret (rotating it only
+    forgets the counters)."""
+    return hmac.new(key.encode(), b"finpilot-login-ip\0" + ip.encode(), hashlib.sha256).hexdigest()
 
 
 def new_session_token() -> str:

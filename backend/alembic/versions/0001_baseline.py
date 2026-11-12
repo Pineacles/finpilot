@@ -44,6 +44,7 @@ def upgrade() -> None:
         sa.Column("totp_enabled_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("totp_last_step", sa.BigInteger(), nullable=True),
         sa.Column("failed_login_count", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column("failed_window_start", sa.DateTime(timezone=True), nullable=True),
         sa.Column("locked_until", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("public_share_token", sa.String(length=64), nullable=True),
@@ -261,6 +262,19 @@ def upgrade() -> None:
     op.create_index("ix_sessions_expires_at", "sessions", ["expires_at"], unique=False)
     op.create_index("ix_sessions_user_id", "sessions", ["user_id"], unique=False)
     op.create_index("uq_sessions_token_hash", "sessions", ["token_hash"], unique=True)
+    op.create_table(
+        "login_failures",
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("ip_hash", sa.CHAR(length=64), nullable=False),
+        sa.Column("failed_count", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column("last_failed_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("locked_until", sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["users.id"], name=op.f("fk_login_failures_user_id_users"), ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("user_id", "ip_hash", name=op.f("pk_login_failures")),
+    )
+    op.create_index("ix_login_failures_last_failed_at", "login_failures", ["last_failed_at"], unique=False)
     op.create_table(
         "symbol_classifications",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -1042,6 +1056,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index("ix_login_failures_last_failed_at", table_name="login_failures")
+    op.drop_table("login_failures")
     op.drop_constraint(
         "fk_transactions_card_statement_id_user_id_card_statements", "transactions", type_="foreignkey"
     )

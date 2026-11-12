@@ -1,4 +1,4 @@
-"""Delete sessions that are past their idle or absolute expiry (hourly)."""
+"""Delete sessions that are past their idle or absolute expiry, and stale login-failure counters (hourly)."""
 
 from sqlalchemy import delete, or_
 from sqlalchemy.engine import CursorResult
@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.jobs.registry import Every, Job, JobContext, JobResult, register
 from app.models.user import UserSession
+from app.services.auth.login import prune_failures
 
 
 async def run(db: AsyncSession, ctx: JobContext) -> JobResult:
@@ -14,6 +15,7 @@ async def run(db: AsyncSession, ctx: JobContext) -> JobResult:
             or_(UserSession.expires_at < ctx.now, UserSession.idle_expires_at < ctx.now)
         )
     )
+    await prune_failures(db, ctx.now)
     await db.commit()
     assert isinstance(result, CursorResult)
     return JobResult(items=result.rowcount)

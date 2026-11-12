@@ -28,6 +28,7 @@ from app.api.endpoints import (
     watchlist,
 )
 from app.api.endpoints.agent import router as agent_router
+from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.headers import SecurityHeadersMiddleware
@@ -72,6 +73,8 @@ def create_app(environment: str | None = None) -> FastAPI:
 
     app.state.limiter = limiter
     register_error_handlers(app)
+    # Added first = inner: the 413 it answers still gets the security headers.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(health.router)

@@ -6,9 +6,9 @@ from sqlalchemy import select
 
 from app.core import passwords
 from app.models.audit import AuditLog
-from app.models.user import User, UserSession
+from app.models.user import UserSession
 from app.services.auth import login as login_svc
-from tests.auth.conftest import ORIGIN, post_login, session_cookie
+from tests.auth.conftest import ORIGIN, pair_state, post_login, session_cookie
 
 GENERIC = {"detail": "Invalid credentials"}
 
@@ -106,13 +106,9 @@ async def test_lockout_after_five_failures(client, user, db, clock):
     owner = await user()
     for _ in range(4):
         await post_login(client, owner.email, "definitely-wrong-password")
-    refreshed = await db.get(User, owner.id)
-    assert refreshed.failed_login_count == 4
-    assert refreshed.locked_until is None
+    assert await pair_state(db, owner.id) == (4, None)
     await post_login(client, owner.email, "definitely-wrong-password")
-    await db.refresh(owner)
-    assert owner.failed_login_count == 5
-    assert owner.locked_until == clock.now + dt.timedelta(minutes=15)
+    assert await pair_state(db, owner.id) == (5, clock.now + dt.timedelta(minutes=15))
     actions = (await db.execute(select(AuditLog.action).where(AuditLog.user_id == owner.id))).scalars().all()
     assert actions.count("auth.login_failed") == 5
     assert "auth.lockout" in actions
@@ -148,9 +144,7 @@ async def test_lock_expires_and_unlocks(client, user, db, clock):
     clock.advance(minutes=2)
     ok = await post_login(client, owner.email, owner.raw_password)
     assert ok.status_code == 200
-    await db.refresh(owner)
-    assert owner.failed_login_count == 0
-    assert owner.locked_until is None
+    assert await pair_state(db, owner.id) == (0, None)
 
 
 async def test_repeated_lock_stays_fifteen_minutes(client, user, db, clock):
@@ -159,9 +153,7 @@ async def test_repeated_lock_stays_fifteen_minutes(client, user, db, clock):
         await post_login(client, owner.email, "definitely-wrong-password")
     clock.advance(minutes=16)
     await post_login(client, owner.email, "definitely-wrong-password")
-    await db.refresh(owner)
-    assert owner.failed_login_count == 6
-    assert owner.locked_until == clock.now + dt.timedelta(minutes=15)
+    assert await pair_state(db, owner.id) == (6, clock.now + dt.timedelta(minutes=15))
 
 
 async def test_success_resets_counter(client, user, db):
@@ -170,7 +162,7 @@ async def test_success_resets_counter(client, user, db):
         await post_login(client, owner.email, "definitely-wrong-password")
     assert (await post_login(client, owner.email, owner.raw_password)).status_code == 200
     await db.refresh(owner)
-    assert owner.failed_login_count == 0
+    assert await pair_state(db, owner.id) == (0, None)
     assert owner.last_login_at is not None
     actions = (await db.execute(select(AuditLog.action).where(AuditLog.user_id == owner.id))).scalars().all()
     assert "auth.login" in actions

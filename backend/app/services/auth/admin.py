@@ -17,14 +17,21 @@ from app.core.money import default_currency
 from app.core.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, hash_password_async
 from app.models.agent_key import AgentKey
 from app.models.enums import ActorKind
-from app.models.user import RecoveryCode, User
+from app.models.user import LoginFailure, RecoveryCode, User
 from app.services import audit, defaults
 from app.services.auth import login, totp_setup
-from app.services.auth.users import end_all_sessions, get_user_by_email, normalize_email, set_password
+from app.services.auth.users import (
+    clear_failures,
+    end_all_sessions,
+    get_user_by_email,
+    normalize_email,
+    set_password,
+)
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_DISTINCT_CHARS = 5
 DISPLAY_NAME_MAX = 100
+CLI_CLIENT = "cli"  # stands in for a client address when the operator acts
 
 
 class AdminError(ValueError):
@@ -125,9 +132,14 @@ async def delete_user(db: AsyncSession, user: User) -> str:
 
 async def unlock_user(db: AsyncSession, user: User) -> bool:
     """Clear failed_login_count and locked_until. True when there was something to clear."""
-    was_locked = user.failed_login_count > 0 or user.locked_until is not None
+    has_pairs = (
+        await db.execute(select(LoginFailure.user_id).where(LoginFailure.user_id == user.id).limit(1))
+    ).first() is not None
+    was_locked = user.failed_login_count > 0 or user.locked_until is not None or has_pairs
     user.failed_login_count = 0
+    user.failed_window_start = None
     user.locked_until = None
+    await clear_failures(db, user.id)
     await db.flush()
     await _record(db, user, "user.unlock", after={"was_locked": was_locked})
     return was_locked
@@ -154,7 +166,7 @@ async def finish_totp(db: AsyncSession, user: User, code: str, now: dt.datetime)
     All sessions end, as the second factor changes."""
     if user.totp_enabled_at is not None or not user.totp_secret_enc:
         raise AdminError("start TOTP setup first")
-    if not await login.verify_totp_checked(db, user.id, code, now):
+    if not await login.verify_totp_checked(db, user.id, code, now, CLI_CLIENT):
         raise AdminError("the code does not match")
     user.totp_enabled_at = now
     codes = await totp_setup.new_recovery_codes(db, user)

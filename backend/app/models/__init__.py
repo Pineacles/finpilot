@@ -14,7 +14,7 @@ from app.models.portfolio import (
     SymbolClassification,
 )
 from app.models.settings import UserSetting
-from app.models.user import RecoveryCode, User, UserSession
+from app.models.user import LoginFailure, RecoveryCode, User, UserSession
 from app.models.watchlist import WatchlistItem
 
 __all__ = [
@@ -30,6 +30,7 @@ __all__ = [
     "ImportBatch",
     "ImportProfile",
     "JobRun",
+    "LoginFailure",
     "MailCursor",
     "Merchant",
     "Milestone",
