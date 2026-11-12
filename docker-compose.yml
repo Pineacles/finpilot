@@ -44,7 +44,8 @@ services:
     networks: [backend]
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./db/init:/docker-entrypoint-initdb.d:ro
+      # :z relabels the directory for SELinux hosts (Fedora, openSUSE); harmless elsewhere.
+      - ./db/init:/docker-entrypoint-initdb.d:ro,z
     tmpfs:
       - /tmp
       - /run/postgresql
