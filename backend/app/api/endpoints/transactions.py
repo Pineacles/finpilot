@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
+from app.schemas.agent import AgentTransactionDetail
 from app.schemas.finance import (
     CategoryCreate,
     CategoryResponse,
@@ -17,6 +18,7 @@ from app.schemas.finance import (
     TransactionUpdate,
 )
 from app.services import transaction_service
+from app.services.agent import provenance
 from app.services.transaction_service import TransactionFilter, TransactionNotFoundError
 
 router = APIRouter(prefix="/api/dashboard", tags=["transactions"])
@@ -51,6 +53,17 @@ async def list_transactions(
         estimated=estimated,
     )
     return await transaction_service.list_transactions(db, user.id, flt=flt, limit=limit, offset=offset)
+
+
+@router.get("/transactions/{transaction_id}", response_model=AgentTransactionDetail)
+async def get_transaction(
+    transaction_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """One transaction with its provenance (where it came from), for the detail sheet and the review
+    queue. Includes deleted ones; 404 for an unknown id or another user's."""
+    return await provenance.get_detail(db, user.id, transaction_id)
 
 
 @router.post("/transactions", response_model=TransactionResponse)
