@@ -1,57 +1,65 @@
 "use client";
 
-import { motion } from "motion/react";
-import { useOverviewQuery } from "@/hooks/queries";
+import Link from "next/link";
+import { ChevronRight, Inbox } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingBlock } from "@/components/fp/states";
 import { EditLayoutBar } from "@/components/dashboard/edit-layout-bar";
 import { useDashboardLayout } from "@/components/dashboard/use-dashboard-layout";
 import { WIDGET_BY_ID } from "@/components/dashboard/widget-registry";
+import { SPAN_CLASS } from "@/lib/dashboard";
+import { longDay } from "@/lib/format";
+import { useReviewCount } from "@/hooks/use-review-count";
 
-function Skeleton({ className }: { className?: string }) {
-  return <div className={`animate-pulse rounded-2xl bg-muted ${className ?? ""}`} />;
+/** Phone only: one line that leads to Review, right after the month tile. */
+function ReviewBanner() {
+  const count = useReviewCount();
+  if (count === 0) return null;
+  return (
+    <Link
+      href="/review"
+      className="surface flex min-h-14 items-center gap-3 rounded-[18px] px-4 py-3 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden"
+    >
+      <Inbox className="size-5 text-muted-foreground" aria-hidden="true" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-[14px] font-semibold">{count} {count === 1 ? "item" : "items"} to review</span>
+        <span className="type-meta text-muted-foreground">Usually takes about a minute</span>
+      </span>
+      <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
+    </Link>
+  );
 }
 
 export default function OverviewPage() {
-  const { data, isLoading } = useOverviewQuery();
-  const { layout, loading: layoutLoading } = useDashboardLayout();
-
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-
-  const visibleWidgets = layout.filter((item) => item.visible && WIDGET_BY_ID[item.id]);
-
-  if (isLoading || layoutLoading) {
-    return (
-      <div className="space-y-8">
-        <Skeleton className="h-10 w-56" />
-        <div className="grid gap-[18px] grid-cols-2">
-          {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-56" />)}
-        </div>
-      </div>
-    );
-  }
+  const { layout, loading } = useDashboardLayout();
+  const visible = layout.filter((item) => item.visible && WIDGET_BY_ID[item.id]);
 
   return (
-    <div className="space-y-6">
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-        <h2 className="text-[28px] font-bold" style={{ letterSpacing: "-0.6px" }}>
-          Good {greeting}{data?.display_name ? `, ${data.display_name}` : ""}
-        </h2>
-        <p className="text-muted-foreground mt-1 text-[14px]">Here&apos;s how your finances are looking today.</p>
-      </motion.div>
+    <div className="flex flex-col gap-4 md:gap-5">
+      <EditLayoutBar lead={<p className="type-meta text-muted-foreground" suppressHydrationWarning>{longDay(new Date())}</p>} />
 
-      <EditLayoutBar />
-
-      <div className="grid gap-[18px] grid-cols-1 md:grid-cols-2">
-        {visibleWidgets.map(({ id }) => {
-          const Widget = WIDGET_BY_ID[id].component;
-          const span = WIDGET_BY_ID[id].span;
-          return (
-            <div key={id} className={span === "full" ? "md:col-span-2" : undefined}>
-              <Widget />
-            </div>
-          );
-        })}
-      </div>
+      {loading ? (
+        <LoadingBlock className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
+          <Skeleton className="h-64 rounded-[20px] md:col-span-8" />
+          <Skeleton className="h-64 rounded-[20px] md:col-span-4" />
+          <Skeleton className="h-56 rounded-[20px] md:col-span-4" />
+          <Skeleton className="h-56 rounded-[20px] md:col-span-4" />
+        </LoadingBlock>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
+          {visible.map((item) => {
+            const Widget = WIDGET_BY_ID[item.id].component;
+            return (
+              <div key={item.id} className="contents">
+                <div className={`min-w-0 ${SPAN_CLASS[item.span ?? WIDGET_BY_ID[item.id].defaultSpan]}`}>
+                  <Widget />
+                </div>
+                {item.id === "month-summary" && <ReviewBanner />}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

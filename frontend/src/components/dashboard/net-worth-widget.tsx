@@ -1,37 +1,134 @@
 "use client";
 
-import { Wallet, Loader2 } from "lucide-react";
-import { GlassCard } from "@/components/glass-card";
-import { AnimatedNumber } from "@/components/animated-number";
-import { formatCurrency } from "@/lib/format";
+import { useMemo } from "react";
+import { Area, AreaChart, XAxis, YAxis } from "recharts";
+import { Wallet } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { CardHeading, ToneDot } from "@/components/fp/card-heading";
+import { ChangePill } from "@/components/fp/change-pill";
+import { AreaGradient, ChartFrame, MoneyTooltip, chartTheme, lastPointDot, useReducedMotion } from "@/components/fp/chart";
+import { ErrorState } from "@/components/fp/states";
+import { Money } from "@/components/fp/money";
+import { monthChange, splitShares } from "@/lib/dashboard";
+import { accountTone, toneVar, type ToneSlot } from "@/lib/tone";
+import { amount, amountInt, dayMonth, pct, zurichDay } from "@/lib/format";
 import { useOverviewQuery } from "@/hooks/queries";
+import { useNetWorthQuery } from "@/hooks/use-screen-data";
 
-/** Big "at a glance" net worth number: bank + credit card + portfolio. */
+const monthShort = new Intl.DateTimeFormat("en-CH", { month: "short", timeZone: "Europe/Zurich" });
+
+const PARTS: { key: "bank" | "depot" | "card"; label: string; tone: ToneSlot }[] = [
+  { key: "bank", label: "Bank", tone: accountTone("bank") },
+  { key: "depot", label: "Depot", tone: accountTone("depot") },
+  { key: "card", label: "Card owed", tone: accountTone("credit_card") },
+];
+
+/** The loud figure of the screen: net worth, this month's change, a 6-month line and the split bar. */
 export function NetWorthWidget() {
-  const { data, isLoading } = useOverviewQuery();
+  const overview = useOverviewQuery();
+  const series = useNetWorthQuery(183);
+  const points = series.data?.points;
+  const today = zurichDay(new Date());
+
+  const view = useMemo(() => {
+    if (!points?.length) return null;
+    const rows = points.map((p) => ({ date: p.date, value: p.net_worth }));
+    const ticks: string[] = [];
+    let last = "";
+    for (const r of rows) {
+      const m = r.date.slice(0, 7);
+      if (m !== last) { ticks.push(r.date); last = m; }
+    }
+    const end = points[points.length - 1];
+    return { rows, ticks: ticks.slice(-6), end };
+  }, [points]);
+
+  const netWorth = overview.data?.net_worth;
+  const change = useMemo(
+    () => (points && netWorth !== undefined ? monthChange(points.map((p) => ({ date: p.date, net_worth: p.net_worth })), netWorth, today) : null),
+    [points, netWorth, today],
+  );
+  const reduced = useReducedMotion();
+
+  const shares = view
+    ? splitShares([
+        { key: "bank", value: view.end.bank + view.end.cash },
+        { key: "depot", value: view.end.portfolio },
+        { key: "card", value: view.end.card },
+      ])
+    : [];
+  const values: Record<string, number> = view ? { bank: view.end.bank + view.end.cash, depot: view.end.portfolio, card: view.end.card } : {};
 
   return (
-    <GlassCard className="relative overflow-hidden">
-      <div
-        className="pointer-events-none absolute -top-10 -right-10 h-[140px] w-[140px] rounded-full opacity-35 blur-[40px]"
-        style={{ background: "linear-gradient(135deg, #16a34a, #22c55e)" }}
-      />
-      <div className="relative z-10">
-        <div className="flex items-start justify-between mb-5">
-          <div className="h-[44px] w-[44px] rounded-[14px] bg-emerald-100 dark:bg-emerald-500/15 flex items-center justify-center">
-            <Wallet className="h-6 w-6 text-emerald-600 dark:text-emerald-400" strokeWidth={1.8} />
-          </div>
+    <Card className="h-full">
+      <CardHeading icon={Wallet} title="Net worth" />
+      <CardContent className="grid gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
+        <div className="flex min-w-0 flex-col gap-3">
+          {overview.isError ? (
+            <ErrorState title="Net worth could not be loaded" onRetry={() => overview.refetch()} />
+          ) : overview.data ? (
+            <>
+              <Money value={overview.data.net_worth} size="hero" />
+              <div className="flex flex-wrap items-center gap-2">
+                {change && <ChangePill amount={change.change} suffix={change.fraction !== null ? `(${pct(change.fraction)}) this month` : "this month"} />}
+              </div>
+            </>
+          ) : (
+            <div role="status" aria-busy="true">
+              <span className="sr-only">Loading…</span>
+              <Skeleton className="h-[54px] w-64 max-w-full" />
+              <Skeleton className="mt-3 h-6 w-40" />
+            </div>
+          )}
+
+          {shares.length > 0 && (
+            <div className="mt-auto flex flex-col gap-2.5 pt-2">
+              <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full" role="img" aria-label={`Split: ${PARTS.filter((p) => values[p.key]).map((p) => `${p.label} ${amount(values[p.key])}`).join(", ")}`}>
+                {shares.map((s) => (
+                  <span key={s.key} style={{ flexGrow: s.fraction, background: toneVar(PARTS.find((p) => p.key === s.key)!.tone) }} />
+                ))}
+              </div>
+              <ul className="flex flex-col gap-1">
+                {PARTS.filter((p) => values[p.key]).map((p) => (
+                  <li key={p.key} className="flex items-center gap-2 type-meta">
+                    <ToneDot tone={p.tone} />
+                    <span className="text-muted-foreground">{p.label}</span>
+                    <span className="font-semibold tabular-nums text-foreground">{amount(values[p.key])}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
-        <p className="text-[12px] font-medium text-muted-foreground mb-1">Net Worth</p>
-        {isLoading || !data ? (
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-        ) : (
-          <p className="font-mono tabular-nums text-[28px] font-bold" style={{ letterSpacing: "-0.8px" }}>
-            <AnimatedNumber value={data.net_worth} format={formatCurrency} />
-          </p>
-        )}
-        <p className="text-[13px] text-muted-foreground mt-2">Bank + credit cards + portfolio</p>
-      </div>
-    </GlassCard>
+
+        <div className="min-w-0">
+          {series.isError ? (
+            <ErrorState title="The history could not be loaded" message="The figure on the left is up to date." onRetry={() => series.refetch()} />
+          ) : view ? (
+            <ChartFrame
+              config={{ value: { label: "Net worth", color: "var(--primary)" } }}
+              label={`Net worth over the last six months, from ${amountInt(view.rows[0].value)} to ${amountInt(view.end.net_worth)} Swiss francs`}
+              columns={[
+                { key: "date", label: "Date", format: (v) => dayMonth(String(v)) },
+                { key: "value", label: "Net worth", numeric: true, format: (v) => amount(Number(v)) },
+              ]}
+              rows={view.rows}
+              chartClassName="aspect-auto h-[150px] md:h-[190px]"
+            >
+              <AreaChart data={view.rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+                <AreaGradient id="nw-fill" color="var(--primary)" />
+                <XAxis dataKey="date" ticks={view.ticks} tickFormatter={(d: string) => monthShort.format(new Date(`${d}T12:00:00Z`))} {...chartTheme.xAxis} />
+                <YAxis hide domain={["dataMin", "dataMax"]} />
+                <MoneyTooltip data={view.rows} dataKey="value" xKey="date" formatLabel={(d) => dayMonth(String(d))} />
+                <Area dataKey="value" stroke="var(--primary)" fill="url(#nw-fill)" {...chartTheme.line} dot={lastPointDot(view.rows.length - 1, "var(--primary)")} activeDot={chartTheme.activeDot} isAnimationActive={!reduced} />
+              </AreaChart>
+            </ChartFrame>
+          ) : (
+            <Skeleton className="h-[150px] w-full md:h-[190px]" />
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

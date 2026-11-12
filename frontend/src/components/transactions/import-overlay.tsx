@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { api, ImportResult } from "@/lib/api";
 import { cn } from "@/lib/format";
+import { Button } from "@/components/ui/button";
 import { useQueryFlag } from "@/hooks/use-query-flag";
 import { CsvMapperModal } from "@/components/csv-mapper-modal";
 import {
@@ -87,16 +88,10 @@ export function ImportOverlay({ onImported }: ImportOverlayProps) {
 
   return (
     <>
-      <button
-        onClick={() => setShowImportPage(true)}
-        className={cn(
-          "flex items-center gap-2 rounded-xl border border-border px-4 h-11 text-[15px] font-medium",
-          "hover:bg-accent active:scale-[0.98] cursor-pointer transition-all",
-        )}
-      >
-        <Upload className="h-4 w-4" />
-        Import
-      </button>
+      <Button variant="outline" onClick={() => setShowImportPage(true)} aria-label="Import statement">
+        <Upload aria-hidden="true" />
+        <span className="max-md:sr-only">Import statement</span>
+      </Button>
 
       {/* ---- Import Page Overlay ------------------------------------ */}
       <AnimatePresence>

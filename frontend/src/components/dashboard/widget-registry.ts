@@ -1,5 +1,7 @@
 import type { ComponentType } from "react";
+import type { LayoutEntry, WidgetSpan } from "@/lib/dashboard";
 import { NetWorthWidget } from "./net-worth-widget";
+import { MonthTile } from "./month-tile";
 import { AccountsWidget } from "./accounts-widget";
 import { PortfolioSnapshotWidget } from "./portfolio-snapshot-widget";
 import { RecentTransactionsWidget } from "./recent-transactions-widget";
@@ -8,39 +10,40 @@ import { UpcomingPaymentsWidget } from "./upcoming-payments-widget";
 
 export type WidgetId =
   | "net-worth"
+  | "month-summary"
   | "accounts"
-  | "portfolio-snapshot"
-  | "recent-transactions"
   | "budget-health"
-  | "upcoming-payments";
+  | "upcoming-payments"
+  | "portfolio-snapshot"
+  | "recent-transactions";
 
 export interface WidgetDef {
   id: WidgetId;
   label: string;
   component: ComponentType;
-  /** grid column span in the 2-column dashboard grid */
-  span: "full" | "half";
+  /** Columns of the 12-column desktop grid in the default layout. */
+  defaultSpan: WidgetSpan;
 }
 
-/** Every widget the dashboard can show, in default order. Adding a new
- * widget is just adding an entry here + a component in this directory. */
+/** Every widget the dashboard can show, in default order (the mockup's layout). Adding a widget is
+ *  an entry here plus a component in this directory. */
 export const WIDGET_REGISTRY: WidgetDef[] = [
-  { id: "net-worth", label: "Net worth summary", component: NetWorthWidget, span: "half" },
-  { id: "portfolio-snapshot", label: "Portfolio snapshot", component: PortfolioSnapshotWidget, span: "half" },
-  { id: "accounts", label: "Accounts", component: AccountsWidget, span: "half" },
-  { id: "upcoming-payments", label: "Upcoming payments", component: UpcomingPaymentsWidget, span: "half" },
-  { id: "recent-transactions", label: "Recent transactions", component: RecentTransactionsWidget, span: "half" },
-  { id: "budget-health", label: "Budget health", component: BudgetHealthWidget, span: "half" },
+  { id: "net-worth", label: "Net worth", component: NetWorthWidget, defaultSpan: 8 },
+  { id: "month-summary", label: "Month so far", component: MonthTile, defaultSpan: 4 },
+  { id: "accounts", label: "Accounts", component: AccountsWidget, defaultSpan: 4 },
+  { id: "budget-health", label: "Budgets", component: BudgetHealthWidget, defaultSpan: 4 },
+  { id: "upcoming-payments", label: "Upcoming payments", component: UpcomingPaymentsWidget, defaultSpan: 4 },
+  { id: "portfolio-snapshot", label: "Portfolio", component: PortfolioSnapshotWidget, defaultSpan: 6 },
+  { id: "recent-transactions", label: "Recent activity", component: RecentTransactionsWidget, defaultSpan: 6 },
 ];
 
 export const WIDGET_BY_ID: Record<WidgetId, WidgetDef> = Object.fromEntries(
   WIDGET_REGISTRY.map((w) => [w.id, w]),
 ) as Record<WidgetId, WidgetDef>;
 
-export interface LayoutItem {
+export interface LayoutItem extends LayoutEntry {
   id: WidgetId;
-  visible: boolean;
 }
 
-/** Default layout = current arrangement, everything visible. */
-export const DEFAULT_LAYOUT: LayoutItem[] = WIDGET_REGISTRY.map((w) => ({ id: w.id, visible: true }));
+/** Default layout: everything visible, default widths. */
+export const DEFAULT_LAYOUT: LayoutItem[] = WIDGET_REGISTRY.map((w) => ({ id: w.id, visible: true, span: w.defaultSpan }));

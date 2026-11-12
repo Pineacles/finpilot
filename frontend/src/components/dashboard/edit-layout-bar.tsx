@@ -1,96 +1,85 @@
 "use client";
 
 import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, LayoutGrid, RotateCcw, X } from "lucide-react";
-import { GlassCard } from "@/components/glass-card";
-import { cn } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { SegmentedControl } from "@/components/fp/segmented-control";
+import { SPANS, type WidgetSpan } from "@/lib/dashboard";
+import { cn } from "@/lib/utils";
 import { useDashboardLayout } from "./use-dashboard-layout";
 import { WIDGET_BY_ID } from "./widget-registry";
 
-/** "Edit layout" toggle + the panel it opens: show/hide each widget and
- * reorder with up/down buttons (no drag-and-drop dependency). Persists via
- * useDashboardLayout: every other consumer of that hook (the dashboard
- * grid itself) re-renders automatically through the shared query cache. */
-export function EditLayoutBar() {
+const SPAN_LABEL: Record<WidgetSpan, string> = { 4: "Third", 6: "Half", 8: "Two thirds", 12: "Full" };
+
+/** "Edit layout" toggle and the panel it opens: show or hide each widget, Move up, Move down and
+ *  Size (a third, half, two thirds or full width on desktop). Saved through useDashboardLayout,
+ *  so the grid re-renders from the shared settings query. */
+export function EditLayoutBar({ lead }: { lead?: React.ReactNode }) {
   const [editing, setEditing] = useState(false);
-  const { layout, saving, toggleVisible, moveUp, moveDown, resetToDefault } = useDashboardLayout();
+  const { layout, saving, toggleVisible, moveUp, moveDown, setSpan, resetToDefault } = useDashboardLayout();
 
   return (
-    <div>
-      <div className="flex items-center justify-end">
-        <button
-          onClick={() => setEditing((v) => !v)}
-          className={cn(
-            "flex items-center gap-2 rounded-xl border border-border px-4 h-10 text-[14px] font-medium",
-            "hover:bg-accent active:scale-[0.98] cursor-pointer transition-all",
-            editing && "bg-accent",
-          )}
-        >
-          {editing ? <X className="h-4 w-4" /> : <LayoutGrid className="h-4 w-4" />}
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">{lead}</div>
+        <Button variant="outline" onClick={() => setEditing((v) => !v)} aria-expanded={editing} aria-controls="layout-editor">
+          {editing ? <X aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
           {editing ? "Done" : "Edit layout"}
-        </button>
+        </Button>
       </div>
 
-      <AnimatePresence>
-        {editing && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden"
-          >
-            <GlassCard className="mt-3 space-y-1">
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-[13px] text-muted-foreground">Show, hide, and reorder dashboard widgets.</p>
-                <button
-                  onClick={() => resetToDefault()}
-                  disabled={saving}
-                  className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Reset to default
-                </button>
-              </div>
+      {editing && (
+        <Card id="layout-editor">
+          <CardContent className="flex flex-col gap-1">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <p className="type-meta text-muted-foreground">Show, hide, reorder and resize the widgets. Sizes apply on larger screens.</p>
+              <Button variant="ghost" size="sm" onClick={() => void resetToDefault()} disabled={saving}>
+                <RotateCcw aria-hidden="true" />
+                Reset
+              </Button>
+            </div>
+            <ul className="flex flex-col">
               {layout.map((item, i) => {
                 const widget = WIDGET_BY_ID[item.id];
-                if (!widget) return null;
                 return (
-                  <div key={item.id} className="flex items-center justify-between py-2 px-1 rounded-lg hover:bg-accent/50">
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => toggleVisible(item.id)}
+                  <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border py-2 last:border-0">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => void toggleVisible(item.id)}
                         disabled={saving}
-                        className="rounded-lg p-1.5 hover:bg-accent cursor-pointer transition-all disabled:opacity-50"
-                        title={item.visible ? "Hide" : "Show"}
+                        aria-label={`${item.visible ? "Hide" : "Show"} ${widget.label}`}
+                        aria-pressed={item.visible}
                       >
-                        {item.visible ? <Eye className="h-4 w-4 text-foreground" /> : <EyeOff className="h-4 w-4 text-muted-foreground" />}
-                      </button>
-                      <span className={cn("text-[14px]", !item.visible && "text-muted-foreground")}>{widget.label}</span>
+                        {item.visible ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+                      </Button>
+                      <span className={cn("truncate text-[14px] font-[580]", !item.visible && "text-muted-foreground")}>{widget.label}</span>
                     </div>
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        onClick={() => moveUp(item.id)}
-                        disabled={saving || i === 0}
-                        className="rounded-lg p-1.5 hover:bg-accent cursor-pointer transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => moveDown(item.id)}
-                        disabled={saving || i === layout.length - 1}
-                        className="rounded-lg p-1.5 hover:bg-accent cursor-pointer transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
+                    <div className="flex items-center gap-1">
+                      <SegmentedControl
+                        aria-label={`Width of ${widget.label}`}
+                        size="sm"
+                        value={String(item.span) as `${WidgetSpan}`}
+                        onValueChange={(v) => void setSpan(item.id, Number(v) as WidgetSpan)}
+                        options={SPANS.map((s) => ({ value: String(s) as `${WidgetSpan}`, label: SPAN_LABEL[s] }))}
+                        className="max-md:hidden"
+                      />
+                      <Button variant="ghost" size="icon" onClick={() => void moveUp(item.id)} disabled={saving || i === 0} aria-label={`Move ${widget.label} up`}>
+                        <ArrowUp aria-hidden="true" />
+                      </Button>
+                      <Button variant="ghost" size="icon" onClick={() => void moveDown(item.id)} disabled={saving || i === layout.length - 1} aria-label={`Move ${widget.label} down`}>
+                        <ArrowDown aria-hidden="true" />
+                      </Button>
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </GlassCard>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </ul>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

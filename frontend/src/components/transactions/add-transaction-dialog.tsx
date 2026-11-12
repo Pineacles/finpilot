@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import { Category } from "@/lib/api";
 import { groupCategories } from "@/lib/categories";
 import { useCreateTransaction } from "@/hooks/queries";
-import { Plus } from "lucide-react";
 import { useQueryFlag } from "@/hooks/use-query-flag";
 
 interface AccountOption {
@@ -34,7 +33,7 @@ const emptyForm = (accounts: AccountOption[]) => ({
   notes: "",
 });
 
-/** "Add transaction" button + dialog: the manual counterpart to CSV import.
+/** The "Add by hand" dialog: the manual counterpart to CSV import. Opens through ?add=1 (the shell's Add sheet).
  * Lets the user (or their agent, via the same underlying endpoint) record a
  * transaction that never came through a bank file. */
 export function AddTransactionDialog({ accounts, categories, onCreated }: AddTransactionDialogProps) {
@@ -80,14 +79,6 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
-      <button
-        onClick={() => setOpen(true)}
-        className="flex items-center gap-2 rounded-xl bg-primary text-primary-foreground px-4 h-11 text-[15px] font-medium hover:brightness-110 active:scale-[0.98] cursor-pointer transition-all"
-      >
-        <Plus className="h-4 w-4" />
-        Add transaction
-      </button>
-
       <DialogContent className="rounded-3xl sm:max-w-md">
         <DialogHeader><DialogTitle>Add Transaction</DialogTitle></DialogHeader>
         <div className="space-y-4">

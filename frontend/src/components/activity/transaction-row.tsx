@@ -1,0 +1,179 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { MoreHorizontal, Repeat, Split, Tag, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Money } from "@/components/fp/money";
+import { StatusBadge } from "@/components/fp/status-badge";
+import { ToneDot } from "@/components/fp/card-heading";
+import { initial, isTransfer, rowState } from "@/lib/activity";
+import { listDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { ToneSlot } from "@/lib/tone";
+import type { ActivityItem } from "@/lib/types";
+
+// One transaction row (DESIGN.md sections 7, 8 and 11). The row is a button; Enter opens the detail.
+// Desktop: Category, Split and More appear on hover and focus. Phone: swipe left reveals the same
+// two actions (touch and pen only, never a mouse). Both are also in the detail sheet.
+
+const SWIPE_WIDTH = 160;
+
+export interface TransactionRowProps {
+  t: ActivityItem;
+  accountName?: string;
+  tone: ToneSlot | null;
+  onOpen: (id: string) => void;
+  onCategory: (id: string) => void;
+  onSplit: (id: string) => void;
+  onDelete: (id: string) => void;
+}
+
+export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSplit, onDelete }: TransactionRowProps) {
+  const state = rowState(t);
+  const [offset, setOffset] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ x: number; y: number; start: number; axis: "x" | "y" | null } | null>(null);
+  const suppressClick = useRef(false);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse") return;
+    drag.current = { x: e.clientX, y: e.clientY, start: offset, axis: null };
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) d.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    if (d.axis !== "x") return;
+    setDragging(true);
+    suppressClick.current = true;
+    setOffset(Math.max(-SWIPE_WIDTH, Math.min(0, d.start + dx)));
+  };
+  const endDrag = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.axis === "x") {
+      setDragging(false);
+      // Releasing past 40% of the action width commits.
+      setOffset((o) => (o < -SWIPE_WIDTH * 0.4 ? -SWIPE_WIDTH : 0));
+      setTimeout(() => { suppressClick.current = false; }, 0);
+    }
+  };
+  const open = offset < 0;
+  const close = () => setOffset(0);
+
+  const meta: string[] = [];
+  if (accountName) meta.push(accountName);
+  if (state === "pending") meta.push(listDate(t.date));
+
+  return (
+    <li className="group/row relative overflow-hidden first:rounded-t-[inherit] last:rounded-b-[inherit]">
+      {/* swipe actions, behind the row; hidden until the row moves */}
+      <div
+        className={cn("absolute inset-y-0 right-0 flex md:hidden", !open && !dragging && "invisible")}
+        style={{ width: SWIPE_WIDTH }}
+        aria-hidden={!open}
+      >
+        <button
+          type="button"
+          tabIndex={open ? 0 : -1}
+          onClick={() => { close(); onCategory(t.id); }}
+          className="flex flex-1 flex-col items-center justify-center gap-1 bg-primary text-[12px] font-semibold text-primary-foreground"
+        >
+          <Tag className="size-4" aria-hidden="true" />
+          Category
+        </button>
+        <button
+          type="button"
+          tabIndex={open ? 0 : -1}
+          onClick={() => { close(); onSplit(t.id); }}
+          className="flex flex-1 flex-col items-center justify-center gap-1 bg-foreground text-[12px] font-semibold text-background"
+        >
+          <Split className="size-4" aria-hidden="true" />
+          Split
+        </button>
+      </div>
+
+      <div
+        className={cn("relative", !dragging && "transition-transform duration-200 ease-out motion-reduce:transition-none")}
+        style={{ transform: offset ? `translateX(${offset}px)` : undefined, touchAction: "pan-y" }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+      >
+        <button
+          type="button"
+          data-tx={t.id}
+          onClick={() => { if (suppressClick.current) return; if (open) { close(); return; } onOpen(t.id); }}
+          className="flex min-h-[52px] w-full items-center gap-3 rounded-[inherit] px-1 py-2 text-left outline-none transition-colors duration-120 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:px-2"
+        >
+          <span
+            className={cn(
+              "tone-chip size-9 shrink-0 text-[13px] font-semibold text-foreground",
+              state === "pending" && "border-[1.5px] border-dashed border-pending/60 bg-transparent shadow-none",
+            )}
+            aria-hidden="true"
+          >
+            {state === "transfer" ? <Repeat className="size-4 text-muted-foreground" /> : initial(t.merchant)}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[14px] font-[580] leading-tight text-foreground" translate="no">{t.merchant}</span>
+            <span className="flex min-w-0 items-center gap-1.5 type-meta text-muted-foreground">
+              {isTransfer(t) ? (
+                <span className="truncate">Transfer, not spending{accountName ? `, ${accountName}` : ""}</span>
+              ) : (
+                <>
+                  {tone ? <ToneDot tone={tone} /> : <span className="size-2 shrink-0 rounded-full border border-dashed border-muted-foreground" aria-hidden="true" />}
+                  <span className="truncate">
+                    {t.category_name ?? "No category"}
+                    {meta.length ? `, ${meta.join(", ")}` : ""}
+                  </span>
+                </>
+              )}
+            </span>
+          </span>
+          <span className="flex shrink-0 flex-col items-end gap-1">
+            <span className="flex items-baseline gap-1">
+              {t.amount_estimated && <span className="type-meta text-muted-foreground" title="Estimate until the statement arrives">≈</span>}
+              <Money value={t.amount} size="row" state={state} />
+            </span>
+            {state === "pending" && <StatusBadge status="pending" className="h-5" />}
+            {state === "transfer" && <StatusBadge status="transfer" className="h-5" />}
+          </span>
+        </button>
+
+        {/* desktop actions, visible on hover and focus */}
+        <div className="absolute top-1/2 right-[120px] hidden -translate-y-1/2 items-center gap-1 opacity-0 transition-opacity duration-120 group-focus-within/row:opacity-100 group-hover/row:opacity-100 md:flex">
+          {state !== "transfer" && (
+            <Button variant="outline" size="sm" onClick={() => onCategory(t.id)}>
+              <Tag aria-hidden="true" />
+              Category
+            </Button>
+          )}
+          {state !== "transfer" && (
+            <Button variant="outline" size="sm" onClick={() => onSplit(t.id)}>
+              <Split aria-hidden="true" />
+              Split
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" size="icon-sm" aria-label={`More actions for ${t.merchant}`} />}>
+              <MoreHorizontal aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => onOpen(t.id)}>Open details</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onDelete(t.id)}>
+                <Trash2 aria-hidden="true" />
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+    </li>
+  );
+}

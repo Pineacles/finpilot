@@ -1,0 +1,229 @@
+"use client";
+
+import { useState } from "react";
+import { AlertCircle, CircleAlert, Clock, FileText, Link2, Mail, PenLine, Repeat, Split, Tag, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
+import { Money } from "@/components/fp/money";
+import { StatusBadge } from "@/components/fp/status-badge";
+import { ErrorState } from "@/components/fp/states";
+import { CategoryPicker } from "@/components/activity/category-picker";
+import { SplitBody } from "@/components/activity/split-body";
+import { rowState, initial, isTransfer } from "@/lib/activity";
+import { fullDate } from "@/lib/format";
+import { categoryRuleNote, provenanceSteps, type StepIcon } from "@/lib/provenance";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
+import { useSaveTransaction, useTransactionDetail } from "@/hooks/use-screen-data";
+import { cn } from "@/lib/utils";
+import type { ToneCategory, TransactionDetail } from "@/lib/types";
+
+const STEP_ICON: Record<StepIcon, React.ComponentType<{ className?: string }>> = {
+  mail: Mail, clock: Clock, file: FileText, pen: PenLine, tag: Tag, repeat: Repeat, link: Link2, alert: CircleAlert,
+};
+
+export interface DetailSheetProps {
+  id: string | null;
+  view: "detail" | "split";
+  focusCategory: boolean;
+  accounts: ReadonlyMap<string, string>;
+  categories: readonly ToneCategory[];
+  onClose: () => void;
+  onView: (view: "detail" | "split") => void;
+}
+
+/** Transaction detail: a bottom sheet on the phone, a side sheet on desktop. Back closes it (the
+ *  open row lives in the URL as ?tx=). */
+export function DetailSheet(p: DetailSheetProps) {
+  const isMobile = useIsMobile();
+  const open = p.id !== null;
+  const onOpenChange = (o: boolean) => { if (!o) p.onClose(); };
+  const body = p.id ? <DetailContent key={p.id} {...p} id={p.id} /> : null;
+  if (isMobile) {
+    return (
+      <Drawer open={open} onOpenChange={onOpenChange} showSwipeHandle>
+        <DrawerContent>
+          <DrawerHeader className="sr-only">
+            <DrawerTitle>Transaction</DrawerTitle>
+            <DrawerDescription>Category, note and where it came from.</DrawerDescription>
+          </DrawerHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(16px+env(safe-area-inset-bottom))]">{body}</div>
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="w-full gap-0 sm:max-w-[440px]">
+        <SheetHeader className="sr-only">
+          <SheetTitle>Transaction</SheetTitle>
+          <SheetDescription>Category, note and where it came from.</SheetDescription>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-6 pb-6">{body}</div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function DetailContent({ id, view, focusCategory, accounts, categories, onClose, onView }: DetailSheetProps & { id: string }) {
+  const q = useTransactionDetail(id);
+  if (q.isError) {
+    return <ErrorState title="This transaction could not be loaded" message="It may have been deleted. Close this and try again." onRetry={() => q.refetch()} />;
+  }
+  if (!q.data) {
+    return (
+      <div role="status" aria-busy="true" className="flex flex-col gap-4 pt-2">
+        <span className="sr-only">Loading…</span>
+        <Skeleton className="h-10 w-2/3" />
+        <Skeleton className="h-12 w-1/2" />
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-24 w-full" />
+      </div>
+    );
+  }
+  const d = q.data;
+  return view === "split" ? (
+    <SplitBody d={d} categories={categories} onBack={() => onView("detail")} />
+  ) : (
+    <DetailBody d={d} accountName={accounts.get(d.account_id)} categories={categories} focusCategory={focusCategory} onClose={onClose} onSplit={() => onView("split")} />
+  );
+}
+
+function DetailBody({ d, accountName, categories, focusCategory, onClose, onSplit }: {
+  d: TransactionDetail; accountName?: string; categories: readonly ToneCategory[]; focusCategory: boolean; onClose: () => void; onSplit: () => void;
+}) {
+  const state = rowState(d);
+  const transfer = isTransfer(d);
+  const save = useSaveTransaction();
+  const remove = useDeleteWithUndo();
+  const [categoryId, setCategoryId] = useState<string | null>(d.category_id);
+  const [notes, setNotes] = useState(d.notes ?? "");
+  const [applyAll, setApplyAll] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const categoryChanged = categoryId !== d.category_id && categoryId !== null;
+  const notesChanged = notes !== (d.notes ?? "");
+  const dirty = categoryChanged || notesChanged;
+  const currentName = categoryId ? categories.find((c) => c.id === categoryId)?.name ?? d.category_name : null;
+  const rule = categoryChanged ? null : categoryRuleNote(d.provenance.category_source, d.merchant, d.category_name);
+  const steps = provenanceSteps(d);
+
+  const onSave = async () => {
+    setError(null);
+    try {
+      await save.mutateAsync({
+        id: d.id,
+        ...(categoryChanged ? { category_id: categoryId as string, apply_category_to_all: applyAll } : {}),
+        ...(notesChanged ? { notes } : {}),
+      });
+      toast.add({ title: "Changes saved", type: "success", timeout: 4000 });
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The change could not be saved.");
+    }
+  };
+
+  const onDelete = async () => {
+    setError(null);
+    const failed = await remove.run(d.id, d.merchant);
+    if (failed) setError(failed);
+    else onClose();
+  };
+
+  return (
+    <div className="flex flex-col gap-5 pt-2">
+      <header className="flex items-center gap-3 pr-10">
+        <span
+          className={cn("tone-chip size-11 shrink-0 text-[15px] font-semibold text-foreground", state === "pending" && "border-[1.5px] border-dashed border-pending/60 bg-transparent shadow-none")}
+          aria-hidden="true"
+        >
+          {transfer ? <Repeat className="size-5 text-muted-foreground" /> : initial(d.merchant)}
+        </span>
+        <div className="min-w-0">
+          <h2 className="truncate text-[17px] font-[650] leading-tight" translate="no">{d.merchant}</h2>
+          <p className="type-meta text-muted-foreground">{[accountName, fullDate(d.date)].filter(Boolean).join(", ")}</p>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Money value={d.amount} size="lg" currency={false} state={state} />
+        {state === "pending" && <StatusBadge status="pending" />}
+        {transfer && state !== "pending" && <StatusBadge status="transfer" />}
+      </div>
+
+      {!transfer && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="tx-category">Category</Label>
+          <CategoryPicker id="tx-category" categories={categories} value={categoryId} onChange={setCategoryId} defaultOpen={focusCategory} />
+          {rule && <p className="type-meta text-muted-foreground">{rule}</p>}
+          {categoryChanged && (
+            <div className="flex items-center gap-2 pt-1">
+              <Checkbox id="apply-all" checked={applyAll} onCheckedChange={(v) => setApplyAll(v === true)} />
+              <Label htmlFor="apply-all" className="type-meta font-medium">
+                Also use {currentName} for my other <span translate="no">{d.merchant}</span> transactions
+              </Label>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="tx-note">Note</Label>
+        <Textarea id="tx-note" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={1000} rows={3} placeholder="Add a note, for example who you shared it with…" className="min-h-20 bg-card text-base" />
+      </div>
+
+      {!transfer && (
+        <Button variant="outline" onClick={onSplit} className="w-full">
+          <Split aria-hidden="true" />
+          Split
+        </Button>
+      )}
+
+      <section aria-labelledby="provenance-h" className="flex flex-col gap-2.5">
+        <h3 id="provenance-h" className="text-[13px] font-[650]">Where this came from</h3>
+        <ul className="flex flex-col gap-3">
+          {steps.map((s, i) => {
+            const Icon = STEP_ICON[s.icon];
+            return (
+              <li key={i} className="flex gap-3">
+                <span className="tone-chip mt-0.5 size-8 shrink-0 rounded-[9px]" aria-hidden="true"><Icon className="size-4" /></span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-[13px] font-semibold">{s.title}</span>
+                  <span className="type-meta text-muted-foreground">{s.text}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {error && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          {error}
+        </div>
+      )}
+
+      <footer className="sticky -bottom-6 flex items-center justify-between gap-2 bg-gradient-to-t from-[var(--glass-strong)] from-70% to-transparent pt-3 pb-1 max-md:-bottom-4">
+        <Button variant="destructive" onClick={onDelete} disabled={remove.pending}>
+          <Trash2 aria-hidden="true" />
+          Delete
+        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={onSave} disabled={!dirty || save.isPending}>
+            {save.isPending && <Spinner aria-hidden="true" />}
+            {save.isPending ? "Saving…" : "Save changes"}
+          </Button>
+        </div>
+      </footer>
+    </div>
+  );
+}

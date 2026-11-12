@@ -1,0 +1,90 @@
+"use client";
+
+import Link from "next/link";
+import { CalendarDays } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { CardHeading } from "@/components/fp/card-heading";
+import { ErrorState } from "@/components/fp/states";
+import { Money } from "@/components/fp/money";
+import { paceBar } from "@/lib/dashboard";
+import { amount, dayMonth } from "@/lib/format";
+import { useMonthSummaryQuery } from "@/hooks/use-screen-data";
+
+const monthName = new Intl.DateTimeFormat("en-CH", { month: "long", timeZone: "UTC" });
+
+function Figure({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-col">
+        <span className="type-meta text-foreground">{label}</span>
+        {hint && <span className="type-caption text-muted-foreground">{hint}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** "November so far": spent including pending, the card bill owed and what is safe to spend until payday. */
+export function MonthTile() {
+  const q = useMonthSummaryQuery();
+  const s = q.data;
+  const owed = s ? s.cards.reduce((sum, c) => sum + c.owed, 0) : 0;
+  const month = s ? monthName.format(new Date(`${s.month}-15T12:00:00Z`)) : "";
+  const pace = s ? paceBar(s.spent.total, s.still_due?.total ?? 0, s.monthly_plan) : { spent: 0, due: 0 };
+  const setup = s?.needs_setup ?? [];
+
+  return (
+    <Card className="h-full border-primary/25 bg-[linear-gradient(140deg,color-mix(in_srgb,var(--primary)_14%,var(--card)),var(--card))]">
+      <CardHeading
+        icon={CalendarDays}
+        title={s ? `${month} so far` : "This month so far"}
+        action={s?.days_to_payday != null ? <span className="type-meta text-muted-foreground">{s.days_to_payday === 0 ? "Payday today" : `${s.days_to_payday} ${s.days_to_payday === 1 ? "day" : "days"} to payday`}</span> : undefined}
+      />
+      <CardContent className="flex flex-col gap-4">
+        {q.isError ? (
+          <ErrorState title="The month could not be loaded" onRetry={() => q.refetch()} />
+        ) : !s ? (
+          <div role="status" aria-busy="true" className="flex flex-col gap-4">
+            <span className="sr-only">Loading…</span>
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-11 w-full" />
+          </div>
+        ) : (
+          <>
+            <Figure label={`Spent in ${month}`} hint={s.spent.pending > 0 ? `${amount(s.spent.pending)} of it pending` : "Nothing pending"}>
+              <Money value={s.spent.total} size="md" />
+            </Figure>
+            <Figure label="Card bill owed" hint="Paid from your bank, a transfer">
+              <Money value={owed} size="md" />
+            </Figure>
+            {setup.length === 0 && s.safe_to_spend !== null ? (
+              <Figure label="Safe to spend" hint={s.next_payday ? `Until payday ${dayMonth(s.next_payday)}` : undefined}>
+                <Money value={s.safe_to_spend} size="md" tone={s.safe_to_spend < 0 ? "loss" : "foreground"} className={s.safe_to_spend >= 0 ? "text-primary" : undefined} />
+              </Figure>
+            ) : (
+              <div className="rounded-xl bg-card/70 p-3 type-meta text-muted-foreground">
+                Set your payday{setup.includes("monthly_spending_plan") ? " and monthly spending plan" : ""} to see what is safe to spend.{" "}
+                <Link href="/settings#planning" className="font-semibold text-primary underline underline-offset-2">Open planning settings</Link>
+              </div>
+            )}
+            {s.monthly_plan ? (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex h-2.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`Spent ${Math.round(pace.spent * 100)}% of the plan, still due ${Math.round(pace.due * 100)}%`}>
+                  <span className="bg-primary" style={{ width: `${pace.spent * 100}%` }} />
+                  <span className="hatched" style={{ width: `${pace.due * 100}%`, ["--hatch" as string]: "var(--primary)" }} />
+                </div>
+                <div className="flex justify-between gap-2 type-caption text-muted-foreground">
+                  <span className="flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-primary" aria-hidden="true" />Spent</span>
+                  {s.still_due && <span className="flex items-center gap-1.5"><span className="hatched size-2 rounded-[2px]" aria-hidden="true" />Still due <span className="tabular-nums">{amount(s.still_due.total)}</span></span>}
+                  <span>Plan <span className="tabular-nums">{amount(s.monthly_plan)}</span></span>
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
