@@ -108,6 +108,16 @@ export const settingsApi = {
   sessions: () => apiRequest<SessionInfo[]>("/api/auth/sessions"),
   revokeSession: (id: string) => apiRequest<void>(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   accounts: () => apiRequest<AccountLite[]>("/api/dashboard/accounts"),
+  // Re-authentication: a wrong password or code answers 401 and must not bounce to /login.
+  changePassword: (currentPassword: string, newPassword: string, code?: string) =>
+    apiRequest<void>("/api/auth/password", {
+      method: "POST", noAuthRedirect: true,
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword, ...(code ? { code } : {}) }),
+    }),
+  newRecoveryCodes: (password: string, code: string) =>
+    apiRequest<{ recovery_codes: string[] }>("/api/auth/recovery-codes", {
+      method: "POST", noAuthRedirect: true, body: JSON.stringify({ password, code }),
+    }),
   setCardSettlementAccount: (cardId: string, accountId: string | null) =>
     apiRequest<unknown>(`/api/cards/${encodeURIComponent(cardId)}/settlement`, {
       method: "PUT", body: JSON.stringify({ settlement_account_id: accountId }),

@@ -25,6 +25,7 @@ from app.api.endpoints import (
     stats,
     sync,
     transactions,
+    transfers,
     user_settings,
     watchlist,
 )
@@ -87,6 +88,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(portfolio_import.router)
     app.include_router(sync.router)
     app.include_router(transactions.router)
+    app.include_router(transfers.router)
     app.include_router(finance.router)
     app.include_router(agent_router)
     app.include_router(user_settings.router)

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarClock, Brain, Key, Landmark, Lock, Mail, Palette, ShieldCheck, type LucideIcon } from "lucide-react";
+import { CalendarClock, Brain, Key, KeyRound, Landmark, Lock, Mail, Palette, ShieldCheck, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const SETTINGS_SECTIONS: ReadonlyArray<{ id: string; label: string; icon: LucideIcon }> = [
@@ -11,6 +11,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{ id: string; label: string; icon:
   { id: "categorization", label: "Categorization", icon: Brain },
   { id: "agent-keys", label: "Agent keys", icon: Key },
   { id: "security", label: "Security", icon: Lock },
+  { id: "password", label: "Password", icon: KeyRound },
   { id: "devices", label: "Devices", icon: ShieldCheck },
   { id: "appearance", label: "Appearance", icon: Palette },
 ];

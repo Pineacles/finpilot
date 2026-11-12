@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  deviceName, fileProblem, otherSessions, payerAccounts, planningErrors, previewTotals, reconciliationWord, reportFailure, reportTotals,
+  deviceName, fileProblem, otherSessions, passwordProblem, payerAccounts, planningErrors, recoveryCodesText, previewTotals, reconciliationWord, reportFailure, reportTotals,
 } from "./settings-logic.ts";
 
 test("payday and plan are validated like the API", () => {
@@ -69,4 +69,23 @@ test("devices get a readable name", () => {
 
 test("other sessions leave the current one out", () => {
   assert.equal(otherSessions([{ current: true }, { current: false }, { current: false }]).length, 2);
+});
+
+test("the new password is checked like the API checks it", () => {
+  const ok = { email: "me@example.com", current: "old-password-1", next: "a-new-passphrase-2", confirm: "a-new-passphrase-2" };
+  assert.equal(passwordProblem(ok), null);
+  assert.match(passwordProblem({ ...ok, next: "short", confirm: "short" }), /at least 12/);
+  assert.match(passwordProblem({ ...ok, next: "a".repeat(1025), confirm: "a".repeat(1025) }), /at most 1024/);
+  assert.match(passwordProblem({ ...ok, next: "aabbaabbaabb", confirm: "aabbaabbaabb" }), /different characters/);
+  assert.match(passwordProblem({ ...ok, next: "ME@example.com", confirm: "ME@example.com" }), /e-mail/);
+  assert.match(passwordProblem({ ...ok, next: ok.current, confirm: ok.current }), /differ/);
+  assert.match(passwordProblem({ ...ok, confirm: "a-new-passphrase-3" }), /do not match/);
+});
+
+test("recovery codes file has a header and one code per line", () => {
+  const text = recoveryCodesText(["AAAA-BBBB", "CCCC-DDDD"], new Date("2026-11-12T10:00:00Z"));
+  const lines = text.split("\n");
+  assert.equal(lines[0], "Finpilot recovery codes (2026-11-12)");
+  assert.ok(lines.includes("AAAA-BBBB") && lines.includes("CCCC-DDDD"));
+  assert.ok(text.endsWith("\n"));
 });

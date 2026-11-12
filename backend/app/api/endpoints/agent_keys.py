@@ -64,12 +64,7 @@ async def create_agent_key(
     an explicit expiry the key expires after 90 days."""
     now = clock.utcnow()
     ip = get_client_ip(request)
-    ok = await login_svc.check_reauth_password(db, ctx.user.id, body.password, now, ip)
-    if ok and ctx.user.totp_enabled_at is not None:
-        ok = body.code is not None and await login_svc.verify_totp_checked(
-            db, ctx.user.id, body.code, now, ip
-        )
-    if not ok:
+    if not await login_svc.check_reauth(db, ctx.user, body.password, body.code, now, ip):
         await db.commit()  # keep the failure count and audit row
         raise HTTPException(status_code=401, detail="Invalid credentials")
     key, row = await agent_keys.create_key(

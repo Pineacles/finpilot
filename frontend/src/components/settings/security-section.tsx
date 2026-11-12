@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
-import { Laptop, Lock, ShieldCheck, Smartphone } from "lucide-react";
+import { Check, Copy, Download, KeyRound, Laptop, Lock, ShieldCheck, Smartphone } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -20,8 +20,9 @@ import { Field, SettingsCard } from "@/components/settings/fields";
 import { api, ApiError, type TotpSetup } from "@/lib/api";
 import { useAuth, ME_KEY } from "@/lib/auth";
 import { listDate, time } from "@/lib/format";
-import { deviceName, otherSessions } from "@/lib/settings-logic";
-import { useRevokeSession, useSessionsQuery } from "@/hooks/use-settings-data";
+import { deviceName, MISMATCH, otherSessions, passwordProblem, recoveryCodesText } from "@/lib/settings-logic";
+import { settingsApi } from "@/lib/settings-api";
+import { settingsKeys, useRevokeSession, useSessionsQuery } from "@/hooks/use-settings-data";
 
 function message(err: unknown, fallback: string): string {
   if (err instanceof ApiError && err.status === 429) return "Too many attempts. Wait a few minutes.";
@@ -41,6 +42,46 @@ function Qr({ uri }: { uri: string }) {
   return src ? <img src={src} alt="QR code for your authenticator app" width={176} height={176} className="rounded-lg bg-white p-1" /> : <Skeleton className="size-44" />;
 }
 
+/** Recovery codes, shown once. Copy and download are the only ways to keep them: the server stores
+ *  hashes and cannot show them again. */
+function RecoveryCodesPanel({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const text = recoveryCodesText(codes);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(codes.join("\n"));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      toast.add({ title: "Could not copy", description: "Select the codes and copy them by hand.", type: "error" });
+    }
+  };
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "finpilot-recovery-codes.txt";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <div role="status" className="flex flex-col gap-2.5 rounded-lg bg-warning/12 px-3.5 py-3">
+      <p className="text-[13px] font-[600] text-warning">Recovery codes. Keep them somewhere safe: each works once, and they are not shown again.</p>
+      <ul className="grid grid-cols-2 gap-1 font-mono text-[13px] select-all">{codes.map((c) => <li key={c}>{c}</li>)}</ul>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" className="h-11 md:h-8" onClick={() => void copy()}>
+          {copied ? <Check data-icon="inline-start" aria-hidden="true" /> : <Copy data-icon="inline-start" aria-hidden="true" />}
+          {copied ? "Copied" : "Copy"}
+        </Button>
+        <Button size="sm" variant="outline" className="h-11 md:h-8" onClick={download}>
+          <Download data-icon="inline-start" aria-hidden="true" />Download .txt
+        </Button>
+        <Button size="sm" className="h-11 md:h-8" onClick={onDone}>I have saved them</Button>
+      </div>
+    </div>
+  );
+}
+
 function TwoStepCard() {
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -49,7 +90,7 @@ function TwoStepCard() {
   const [code, setCode] = useState("");
   const [setup, setSetup] = useState<TotpSetup | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
-  const [mode, setMode] = useState<"idle" | "enable" | "disable">("idle");
+  const [mode, setMode] = useState<"idle" | "enable" | "disable" | "codes">("idle");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -73,6 +114,12 @@ function TwoStepCard() {
     await qc.invalidateQueries({ queryKey: ME_KEY });
   }, "Could not turn off two-step sign-in.");
 
+  const regenerate = () => run(async () => {
+    const r = await settingsApi.newRecoveryCodes(password, code.trim());
+    setCodes(r.recovery_codes);
+    reset();
+  }, "Could not create new recovery codes.");
+
   return (
     <SettingsCard
       id="security"
@@ -81,16 +128,15 @@ function TwoStepCard() {
       description={enabled ? "You enter a 6-digit code from your authenticator app after your password." : "Add a code from an authenticator app to your sign-in."}
       action={<Badge variant={enabled ? "ok" : "secondary"}>{enabled ? "On" : "Off"}</Badge>}
     >
-      {codes && (
-        <div role="status" className="flex flex-col gap-2.5 rounded-lg bg-warning/12 px-3.5 py-3">
-          <p className="text-[13px] font-[600] text-warning">Recovery codes. Keep them somewhere safe: each works once, and they are not shown again.</p>
-          <ul className="grid grid-cols-2 gap-1 font-mono text-[13px] select-all">{codes.map((c) => <li key={c}>{c}</li>)}</ul>
-          <div><Button size="sm" onClick={() => setCodes(null)}>I have saved them</Button></div>
-        </div>
-      )}
+      {codes && <RecoveryCodesPanel codes={codes} onDone={() => setCodes(null)} />}
 
       {!enabled && mode === "idle" && <div><Button onClick={() => setMode("enable")}>Turn on</Button></div>}
-      {enabled && mode === "idle" && <div><Button variant="destructive" onClick={() => setMode("disable")}>Turn off</Button></div>}
+      {enabled && mode === "idle" && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => { setCodes(null); setMode("codes"); }}>New recovery codes</Button>
+          <Button variant="destructive" onClick={() => setMode("disable")}>Turn off</Button>
+        </div>
+      )}
 
       {mode === "enable" && !setup && (
         <form onSubmit={(e) => { e.preventDefault(); void start(); }} className="flex max-w-sm flex-col gap-3">
@@ -113,6 +159,17 @@ function TwoStepCard() {
           </div>
         </form>
       )}
+      {mode === "codes" && (
+        <form onSubmit={(e) => { e.preventDefault(); void regenerate(); }} className="flex max-w-sm flex-col gap-3">
+          <p className="text-[13px]">Your current recovery codes stop working at once. Confirm with your password and a code from the app.</p>
+          <Field label="Your password">{(p) => <Input {...p} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}</Field>
+          <Field label="6-digit code">{(p) => <Input {...p} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />}</Field>
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy || !password || !code.trim()}>Create new codes</Button>
+            <Button type="button" variant="outline" onClick={reset}>Cancel</Button>
+          </div>
+        </form>
+      )}
       {mode === "disable" && (
         <form onSubmit={(e) => { e.preventDefault(); void disable(); }} className="flex max-w-sm flex-col gap-3">
           <Field label="Your password">{(p) => <Input {...p} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}</Field>
@@ -124,7 +181,63 @@ function TwoStepCard() {
         </form>
       )}
       {error && <p role="alert" className="text-[13px] text-loss">{error}</p>}
-      <p className="type-meta text-muted-foreground">To change your password, an operator runs <code className="font-mono">python -m app.cli reset-password</code> on the server.</p>
+    </SettingsCard>
+  );
+}
+
+function PasswordCard() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const totp = !!user?.totp_enabled;
+  const [current, setCurrent] = useState("");
+  const [code, setCode] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const problem = next ? passwordProblem({ email: user?.email ?? "", current, next, confirm }) : null;
+  const mismatch = problem === MISMATCH;
+  const newError = problem && !mismatch ? problem : null;
+  const confirmError = mismatch && (confirm.length > 0 || touched) ? problem : null;
+  const ready = !!current && !!next && !!confirm && !problem && (!totp || !!code.trim());
+
+  const submit = async () => {
+    setTouched(true); setError("");
+    if (!ready) return;
+    setBusy(true);
+    try {
+      await settingsApi.changePassword(current, next, totp ? code.trim() : undefined);
+      setCurrent(""); setCode(""); setNext(""); setConfirm(""); setTouched(false);
+      toast.add({ title: "Password changed", description: "Your other devices were signed out.", type: "success", timeout: 5000 });
+      await qc.invalidateQueries({ queryKey: settingsKeys.sessions() });
+    } catch (err) {
+      setError(message(err, "Could not change the password."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsCard
+      id="password"
+      icon={KeyRound}
+      title="Password"
+      description="Changing it signs out your other devices. This one stays signed in."
+    >
+      <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="flex max-w-sm flex-col gap-3">
+        <Field label="Current password">{(p) => <Input {...p} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />}</Field>
+        {totp && <Field label="6-digit code">{(p) => <Input {...p} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />}</Field>}
+        <Field label="New password" hint="At least 12 characters." error={newError}>
+          {(p) => <Input {...p} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />}
+        </Field>
+        <Field label="New password again" error={confirmError}>
+          {(p) => <Input {...p} type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />}
+        </Field>
+        {error && <p role="alert" className="text-[13px] text-loss">{error}</p>}
+        <div><Button type="submit" disabled={busy || !current || !next || !confirm}>Change password</Button></div>
+      </form>
     </SettingsCard>
   );
 }
@@ -221,6 +334,7 @@ export function SecuritySection() {
   return (
     <>
       <TwoStepCard />
+      <PasswordCard />
       <DevicesCard />
     </>
   );

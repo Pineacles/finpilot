@@ -48,3 +48,9 @@ async def set_password(db: AsyncSession, user: User, new_password: str) -> None:
     user.locked_until = None
     await clear_failures(db, user.id)
     await end_all_sessions(db, user)
+
+
+async def set_new_password(db: AsyncSession, user: User, keep: UserSession, new_password: str) -> None:
+    """New hash for a signed-in user's own change: every other session ends, `keep` stays signed in."""
+    user.password_hash = await hash_password_async(new_password)
+    await end_other_sessions(db, user, keep)

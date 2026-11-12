@@ -1,5 +1,5 @@
-import { PlaceholderScreen } from "@/components/fp/placeholder-screen";
+import { MoveForm } from "@/components/move/move-form";
 
 export default function Page() {
-  return <PlaceholderScreen title="Move money is coming" description="Moving money between your own accounts arrives with the money movement screen." />;
+  return <MoveForm />;
 }
