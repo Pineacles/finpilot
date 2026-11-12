@@ -64,6 +64,7 @@ class AccountOut(BaseModel):
     owed: MoneyOut | None = None  # cards: what is owed (minus the available balance)
     owed_pending: MoneyOut | None = None  # cards: the part of `owed` from pending purchases
     owed_confirmed: MoneyOut | None = None  # cards: `owed` without pending purchases
+    owed_estimated: MoneyOut | None = None  # cards: the part of `owed_pending` whose amount is an estimate
     settlement_account_id: str | None = None  # cards: the bank account that pays the bill
     reconciled_through: str | None = None  # last day proven complete by balanced statements
     settlement_patterns: list[str] | None = None

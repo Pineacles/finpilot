@@ -68,21 +68,23 @@ async def card_owed(db: AsyncSession, user_id: str, account: Account) -> dict[st
     """What is owed on a card: purchases minus payments, exact. `owed_pending` is the part that comes
     from pending purchases (not yet booked by the issuer); `owed_confirmed` is the rest, so
     `owed = owed_confirmed + owed_pending`. A derived payment (a bill the bank paid whose card CSV is
-    not imported yet) already counts as a payment."""
+    not imported yet) already counts as a payment. `owed_estimated` is the part of `owed_pending` whose
+    amount is only an estimate (a foreign-currency notification waiting for its statement line)."""
     owed = -await available_balance(db, user_id, account)
-    pending_purchases = to_decimal(
-        (
-            await db.execute(
-                select(func.coalesce(func.sum(Transaction.amount), 0)).where(
-                    Transaction.user_id == user_id,
-                    Transaction.account_id == account.id,
-                    Transaction.status == "pending",
-                    Transaction.kind == "regular",
-                )
-            )
-        ).scalar()
+    pending = select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+        Transaction.user_id == user_id,
+        Transaction.account_id == account.id,
+        Transaction.status == "pending",
+        Transaction.kind == "regular",
     )
-    return {"owed": owed, "owed_pending": -pending_purchases, "owed_confirmed": owed + pending_purchases}
+    pending_purchases = to_decimal((await db.execute(pending)).scalar())
+    estimated = to_decimal((await db.execute(pending.where(Transaction.amount_estimated))).scalar())
+    return {
+        "owed": owed,
+        "owed_pending": -pending_purchases,
+        "owed_confirmed": owed + pending_purchases,
+        "owed_estimated": -estimated,
+    }
 
 
 async def get_accounts(db: AsyncSession, user_id: str) -> list[Account]:
@@ -175,6 +177,7 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
                 "owed": owed["owed"] if owed else None,
                 "owed_pending": owed["owed_pending"] if owed else None,
                 "owed_confirmed": owed["owed_confirmed"] if owed else None,
+                "owed_estimated": owed["owed_estimated"] if owed else None,
                 "settlement_account_id": acct.settlement_account_id,
                 "reconciled_through": acct.reconciled_through.isoformat()
                 if acct.reconciled_through

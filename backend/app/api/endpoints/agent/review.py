@@ -39,6 +39,15 @@ async def get_review(
     return ReviewPage(**base.model_dump(), counts=counts)
 
 
+@router.get("/review/{item_id}", response_model=AgentReviewItem, summary="One review item")
+async def get_review_item(item_id: str, ctx: Read, db: Db) -> AgentReviewItem:
+    """One open item by its id, as `GET /review` lists it, without paging through the queue. 404 for an
+    unknown id, an item that is resolved, or another user's (the three look the same)."""
+    item = await review.get_item(db, ctx.user_id, item_id)
+    currencies = await account_service.currency_map(db, ctx.user_id)
+    return AgentReviewItem(**item.model_dump(), currency=currencies.get(item.account_id or ""))
+
+
 @router.post("/review/{item_id}/resolve", response_model=ReviewResolved, summary="Resolve a review item")
 async def resolve_item(item_id: str, body: ReviewResolve, ctx: Write, db: Db) -> dict[str, object]:
     """Take one review action on the item with this id: restore a deleted, expired or voided

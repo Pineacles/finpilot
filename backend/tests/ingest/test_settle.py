@@ -645,7 +645,12 @@ async def test_void_rows_are_excluded_from_the_bill_check(db, user_id):
 
 
 EXPECTED_FEB = {
-    "owed": {"owed": D("0.00"), "owed_pending": D("0.00"), "owed_confirmed": D("0.00")},
+    "owed": {
+        "owed": D("0.00"),
+        "owed_pending": D("0.00"),
+        "owed_confirmed": D("0.00"),
+        "owed_estimated": D("0.00"),
+    },
     "statements": [
         (
             date(2026, 3, 5),

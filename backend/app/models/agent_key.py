@@ -62,3 +62,35 @@ class AgentIdempotency(Base):
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )
+
+
+class AgentUndo(Base):
+    """What an agent change needs to be taken back: the before and after of every row it changed.
+
+    The token that names it is returned once and only its sha256 is stored. The record is single use
+    (`used_at`), expires after 24 hours and belongs to a user: another user's token finds nothing.
+    `entries` is a list of `{entity_type, entity_id, before, after}`; `before` is None for a row the
+    change created (a rule), and `after` is what the change left behind, so an undo can tell whether
+    the row was touched since.
+    """
+
+    __tablename__ = "agent_undo"
+    __table_args__ = (
+        Index("uq_agent_undo_token", "token_hash", unique=True),
+        Index("ix_agent_undo_user_created", "user_id", "created_at"),
+        Index("ix_agent_undo_expires", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    agent_key_id: Mapped[str | None] = mapped_column(
+        UUID, ForeignKey("agent_keys.id", ondelete="SET NULL"), nullable=True
+    )
+    token_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    entries: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
+    )
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

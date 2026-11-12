@@ -1,0 +1,192 @@
+"""Server-side undo for agent changes to categories, transaction edits and rules.
+
+A change that supports undo calls `record` with the before and after state of every row it changed
+and returns the token. `undo` (the route `POST /api/agent/undo`) puts the `before` state back row by
+row, but only for rows that still look exactly like the change left them (`after`): a row the user
+(or anything else) changed since is refused and reported, never overwritten. A token works once,
+expires after 24 hours and belongs to one user. Nothing commits here; `run_once` commits the
+restore together with its audit rows.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import secrets
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import clock
+from app.core.errors import Conflict, NotFound
+from app.models.agent_key import AgentUndo
+from app.models.categorization import CategorizationRule
+from app.models.ledger import Transaction
+from app.schemas.agent import UndoResult, UndoRow
+from app.services import audit, rules
+from app.services.actor import Actor
+
+UNDO_HOURS = 24
+TOKEN_PREFIX = "undo_"
+
+TRANSACTION_FIELDS = (
+    "category_id",
+    "category_source",
+    "category_confidence",
+    "merchant",
+    "notes",
+    "notes_source",
+)
+CATEGORY_FIELDS = ("category_id", "category_source", "category_confidence")
+RULE_FIELDS = (
+    "match_field",
+    "match_type",
+    "pattern",
+    "category_id",
+    "account_id",
+    "amount_min",
+    "amount_max",
+    "priority",
+    "enabled",
+    "disabled_reason",
+)
+_MONEY_FIELDS = {"amount_min", "amount_max", "category_confidence"}
+
+TRANSACTION = "transaction"
+RULE = "rule"
+_MODELS: dict[str, tuple[type[Transaction] | type[CategorizationRule], tuple[str, ...]]] = {
+    TRANSACTION: (Transaction, TRANSACTION_FIELDS),
+    RULE: (CategorizationRule, RULE_FIELDS),
+}
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def state_of(entity_type: str, row: object, fields: Sequence[str] | None = None) -> dict[str, Any]:
+    """The JSON-safe state of the fields an undo restores (exact: `category_source` and "no category" included)."""
+    names = fields or _MODELS[entity_type][1]
+    return audit.snapshot(row, names)
+
+
+def entry(
+    entity_type: str, entity_id: str, before: dict[str, Any] | None, after: dict[str, Any]
+) -> dict[str, Any]:
+    return {"entity_type": entity_type, "entity_id": entity_id, "before": before, "after": after}
+
+
+def changed_entry(
+    entity_type: str, entity_id: str, before: Mapping[str, Any], after: Mapping[str, Any]
+) -> dict[str, Any]:
+    """An entry of only the fields the change moved, so a later edit of an unrelated field does not block the undo."""
+    names = [name for name in after if before.get(name) != after[name]]
+    return entry(entity_type, entity_id, {n: before[n] for n in names}, {n: after[n] for n in names})
+
+
+async def record(
+    db: AsyncSession, actor: Actor, action: str, entries: Sequence[dict[str, Any]]
+) -> str | None:
+    """Store the before and after of one change and return its token (None when nothing changed)."""
+    if not entries:
+        return None
+    token = TOKEN_PREFIX + secrets.token_hex(16)
+    now = clock.utcnow()
+    db.add(
+        AgentUndo(
+            user_id=actor.user_id,
+            agent_key_id=actor.agent_key_id,
+            token_hash=_hash(token),
+            action=action,
+            entries=list(entries),
+            created_at=now,
+            expires_at=now + dt.timedelta(hours=UNDO_HOURS),
+        )
+    )
+    await db.flush()
+    return token
+
+
+def _value(name: str, raw: Any) -> Any:
+    return Decimal(raw) if raw is not None and name in _MONEY_FIELDS else raw
+
+
+def _same(current: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
+    return all(current.get(name) == value for name, value in expected.items())
+
+
+async def _row(db: AsyncSession, entity_type: str, user_id: str, entity_id: str) -> Any:
+    model = _MODELS[entity_type][0]
+    return (
+        await db.execute(select(model).where(model.id == entity_id, model.user_id == user_id))
+    ).scalar_one_or_none()
+
+
+def _restore(entity_type: str, row: Any, before: dict[str, Any] | None) -> None:
+    if before is None:  # the change created this row: it is switched off and hidden, not removed
+        if entity_type == RULE:
+            row.enabled = False
+            row.disabled_reason = rules.DELETED_BY_AGENT
+        return
+    for name, value in before.items():
+        setattr(row, name, _value(name, value))
+
+
+async def _undo_entry(db: AsyncSession, actor: Actor, step: Mapping[str, Any]) -> UndoRow:
+    entity_type, entity_id = str(step["entity_type"]), str(step["entity_id"])
+    row = await _row(db, entity_type, actor.user_id, entity_id)
+    if row is None:
+        return UndoRow(entity_type=entity_type, id=entity_id, status="gone")
+    after: dict[str, Any] = dict(step["after"])
+    now = state_of(entity_type, row, tuple(after))
+    if not _same(now, after):
+        changed = sorted(name for name, value in after.items() if now.get(name) != value)
+        return UndoRow(entity_type=entity_type, id=entity_id, status="changed_since", fields=changed)
+    before = step["before"]
+    names = tuple(before) if before is not None else tuple(after)
+    previous = state_of(entity_type, row, names)
+    _restore(entity_type, row, before)
+    await db.flush()
+    restored = state_of(entity_type, row, names)
+    diff_before, diff_after = audit.changed(previous, restored)
+    await audit.record_for_actor(
+        db,
+        actor,
+        f"{entity_type}.undo",
+        entity_type="transaction" if entity_type == TRANSACTION else "categorization_rule",
+        entity_id=entity_id,
+        before=diff_before,
+        after=diff_after,
+    )
+    status = "removed" if before is None else "restored"
+    return UndoRow(entity_type=entity_type, id=entity_id, status=status, fields=sorted(diff_after))
+
+
+async def undo(db: AsyncSession, actor: Actor, token: str) -> UndoResult:
+    """Take one change back. 404 for an unknown token (or another user's), 409 when it was used or expired."""
+    record_row = (
+        await db.execute(
+            select(AgentUndo)
+            .where(AgentUndo.token_hash == _hash(token), AgentUndo.user_id == actor.user_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if record_row is None:
+        raise NotFound("Unknown undo token")
+    if record_row.used_at is not None:
+        raise Conflict("This undo token was already used")
+    now = clock.utcnow()
+    if record_row.expires_at <= now:
+        raise Conflict(f"This undo token expired (undo works for {UNDO_HOURS} hours)")
+    rows = [await _undo_entry(db, actor, step) for step in reversed(record_row.entries)]
+    record_row.used_at = now
+    await db.flush()
+    return UndoResult(
+        action=record_row.action,
+        restored=sum(r.status in ("restored", "removed") for r in rows),
+        refused=sum(r.status in ("changed_since", "gone") for r in rows),
+        rows=rows,
+    )

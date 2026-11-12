@@ -7,8 +7,7 @@ from fastapi import APIRouter, File, Form, UploadFile
 from app.api.endpoints.agent._common import Db, Paging, Read, Write
 from app.core.uploads import read_upload
 from app.ingest.report import ImportReport
-from app.schemas.agent import AgentBatchSummary, Page
-from app.schemas.import_profile import CsvPreviewResponse
+from app.schemas.agent import AgentBatchSummary, Page, StatementPreview
 from app.schemas.imports import BatchDetail
 from app.schemas.sync import MailPollResponse
 from app.services import accounts as account_service
@@ -37,15 +36,31 @@ async def get_import(batch_id: str, ctx: Read, db: Db) -> BatchDetail:
     return await imports.get_batch(db, ctx.user_id, batch_id)
 
 
-@router.post("/imports/preview", response_model=CsvPreviewResponse, summary="Preview an unknown CSV")
-async def preview_csv(
+@router.post("/imports/preview", response_model=StatementPreview, summary="Preview a statement file")
+async def preview_statement(
     ctx: Write,
+    db: Db,
     file: Annotated[UploadFile, File()],
-) -> CsvPreviewResponse:
-    """Delimiter, encoding, header and the first rows of a CSV no connector recognises, to build the
-    `mapping` of `POST /imports`. Writes nothing, but it parses an untrusted file, so it needs a `write` key."""
+    account_id: Annotated[str | None, Form()] = None,
+    connector: Annotated[str | None, Form()] = None,
+    mapping: Annotated[str | None, Form(description="JSON column mapping, generic CSV only")] = None,
+) -> StatementPreview:
+    """What importing the file would do, for every format `POST /imports` accepts (camt.053 XML, the bank
+    and card CSVs, PostFinance CSV and PDF, a mapped CSV): rows that would be added, merged into pending
+    rows, skipped as duplicates or flagged for review, and the balance check. The real pipeline runs
+    inside a transaction that is always rolled back: nothing is stored, no AI step, no job, no audit row.
+    A CSV no connector recognises comes back with `recognized=false` and its `csv_layout` (delimiter,
+    encoding, header, first rows) to build the `mapping`. It parses an untrusted file, so it needs a `write` key."""
     raw = await read_upload(file, max_bytes=limits.MAX_UPLOAD_MB * 1024 * 1024)
-    return CsvPreviewResponse.model_validate(imports.preview_csv(raw))
+    return await imports.preview_file(
+        db,
+        ctx.actor,
+        filename=file.filename or "",
+        data=raw,
+        account_id=account_id or None,
+        connector_code=connector or None,
+        mapping=imports.parse_mapping(mapping),
+    )
 
 
 @router.post("/imports", response_model=ImportReport, summary="Import a statement file")

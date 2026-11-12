@@ -160,6 +160,16 @@ def disable_slow(rule: CategorizationRule) -> None:
     _disabled_ids.add(rule.id)
 
 
+def disabled_mark() -> frozenset[str]:
+    """The rules switched off so far and not yet written, to put back later with `disabled_reset`."""
+    return frozenset(_disabled_ids)
+
+
+def disabled_reset(mark: frozenset[str]) -> None:
+    """Forget the disables decided after `disabled_mark` (a dry run must leave nothing for the next write)."""
+    _disabled_ids.intersection_update(mark)
+
+
 async def persist_disabled(db: AsyncSession) -> int:
     """Write every disable decided so far with its own UPDATE. The attribute change made by
     `disable_slow` lives in the session and is undone when the savepoint it happened in rolls back
