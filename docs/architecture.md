@@ -38,6 +38,13 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
     `services/accounts.card_owed`), fixed items due before payday (recurring expenses), safe to
     spend. Needs the settings `payday` (1 to 31; weekend moves to the Friday before, short months
     clamp) and `monthly_spending_plan`; unset ones come back null and are listed in `needs_setup`.
+    **Pay-period rule:** safe to spend = plan - spent in the pay period - fixed items still due, where
+    the pay period runs from the effective payday on or before today (`period_start`) to the next
+    effective payday, spending covers `period_start` up to today (`spent_period`) and still-due items
+    cover today up to, not including, the next payday. The calendar-month `spent` stays beside it.
+    A recurring item already booked in the period (same merchant or name, amount within the
+    recurring-detection tolerance) is not counted as still due. The next payday is searched over
+    the months around today, so a weekend-moved payday that falls into the current month is found.
     Code: `services/month_summary.py`.
   - `GET /api/dashboard/accounts/reconcile-status`: balanced, unverified, gap or mismatch per bank and
     card account with the statements behind it, read from what `ingest/reconcile.py` and the card
@@ -45,16 +52,27 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
   - `GET /api/dashboard/portfolio/holdings/{symbol}?range=1D|1W|1M|1Y|ALL`: one holding with units,
     value, average cost, cost basis, P/L, today's change, weight, dividends, the price series and
     its trades and dividends as chart markers (`services/portfolio/holding.py`). 1W, 1M, 1Y and ALL
-    read the stored `daily_closes` (backfilled from the price feed on first use, kept current by the
-    quotes job), so they are dense without a live call; 1D is intraday and comes from the feed. When
+    read the stored `daily_closes` (backfilled from the price feed whenever the earliest stored close
+    is later than the range start, at most daily after a success and hourly after a failure; kept
+    current by the quotes job, which dates a close by the quote's market time so weekends and
+    holidays get no row, and the feed overwrites quote rows of past days); a sparse stored series
+    gives way to the feed when the feed has more points. 1D is intraday and comes from the feed. When
     neither has data it falls back to trade prices and says so.
   - Currency rules of every portfolio figure (`services/portfolio/valuation.py`): prices, average cost
     and quantities stay in the instrument currency; `market_value`, `unrealized_pnl`, `total_*`,
     `cost_basis`, `today_change` are in the base currency, converted with one rate per currency per
     request, the spot Yahoo pair `XXXYYY=X` (`market.currency.get_fx_rate`, five-minute cache, the
-    reverse pair inverted, a stale cached rate with a warning, never 1.0). The cost basis uses that
-    same current rate, not each purchase day's rate, so a holding's profit is its own-currency profit
-    translated today; "total return" against net deposits contains the exchange effect. The page
+    reverse pair inverted, a stale cached rate with a warning, never 1.0). **Cost basis rule**
+    (`services/portfolio/cost_basis.py`): the basis is kept in the base currency from the buys, each
+    at its recorded cash effect (`cash_amount`) or, when the trade moved no cash, at the buy day's
+    rate (stored or feed history, nearest earlier day, the current rate when there is none), reduced
+    proportionally on sells (average cost method). A position whose quantity no longer matches its
+    trade log falls back to average cost price at the current rate. P/L = value now - that basis, so
+    holding card, headline and `value-timeline` agree; for a foreign holding it splits into
+    `price_effect` (price change at the rate of the purchase) and `currency_effect` (the rate moving
+    on the value now). `GET /api/dashboard/portfolio` also returns `invested` = net deposits +
+    outside funding (the base-currency cost of buys booked without a cash effect, the same rule as
+    the timeline): the basis of the headline total return, so such a buy is not profit. The page
     headline, snapshots and the end of `value-timeline` are holdings plus cash. The timeline values
     each day at that day's rate and close and moves cash only by a trade's recorded `cash_amount`;
     its `cost` is net deposits plus the cost of trades booked without a cash effect.
