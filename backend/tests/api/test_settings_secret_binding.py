@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from app.core.config import settings
@@ -74,10 +76,8 @@ async def test_connection_test_cannot_exfiltrate_the_stored_password(auth_client
     assert resp.status_code == 200 and resp.json()["ok"] is False  # incomplete settings, no connection
     assert seen == []
     loaded = None
-    try:
+    with contextlib.suppress(mail_config.MailConfigError):
         loaded = await mail_config.load(db, uid)
-    except mail_config.MailConfigError:
-        pass
     assert loaded is None or loaded.imap.password == ""
 
 

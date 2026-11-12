@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -193,7 +193,7 @@ async def delete_recurring(
 
 @router.get("/cashflow", response_model=list[CashFlowMonth])
 async def get_cashflow(
-    months: int = 6,
+    months: int = Query(default=6, ge=1, le=120),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

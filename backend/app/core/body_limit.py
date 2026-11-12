@@ -24,6 +24,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.config import settings
 
 INGEST_PATH = "/api/ingest/notifications"
+# Path and query text are user input too (search terms, ids, symbols): no legitimate request needs more.
+MAX_PATH_CHARS = 512
+MAX_QUERY_BYTES = 4096
 # Multipart framing and the small form fields next to the file.
 MULTIPART_OVERHEAD = 64 * 1024
 
@@ -116,6 +119,12 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        if (
+            len(scope.get("path", "")) > MAX_PATH_CHARS
+            or len(scope.get("query_string", b"")) > MAX_QUERY_BYTES
+        ):
+            await _respond(send, 414, "The request URL is too long")
+            return
         limit = limit_for(scope.get("path", ""))
         content_type = headers.get(b"content-type", b"").decode("latin-1")
         is_multipart = content_type.lower().startswith("multipart/")

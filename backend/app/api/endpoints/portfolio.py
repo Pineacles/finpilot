@@ -8,7 +8,7 @@ calls the service, and shapes HTTP responses/errors.
 import secrets
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,7 +159,7 @@ def _currency_mismatch_detail(e: CurrencyMismatchError) -> dict:
 @router.get("/trades", response_model=list[TradeHistoryItem])
 async def get_trades(
     symbol: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=1000),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -362,7 +362,7 @@ async def get_live_prices(
 
 @router.get("/history", response_model=list[PortfolioHistoryPoint])
 async def get_portfolio_history(
-    days: int = 90,
+    days: int = Query(default=90, ge=1, le=3650),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

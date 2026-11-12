@@ -172,3 +172,15 @@ async def test_full_app_rejects_oversized_anonymous_login_with_security_headers(
     start = next(m for m in rec.sent if m["type"] == "http.response.start")
     assert (b"x-content-type-options", b"nosniff") in start["headers"]
     assert rec.consumed <= settings.MAX_BODY_BYTES + 2 * CHUNK
+
+
+@pytest.mark.asyncio
+async def test_overlong_query_or_path_is_refused_with_414() -> None:
+    sc = scope("/api/dashboard/transactions", {})
+    sc["query_string"] = b"search=" + b"a" * 5000
+    rec = Recorder([])
+    await BodyLimitMiddleware(echo_app)(sc, rec.receive, rec.send)
+    assert rec.status == 414
+    rec = Recorder([])
+    await BodyLimitMiddleware(echo_app)(scope("/api/" + "a" * 600, {}), rec.receive, rec.send)
+    assert rec.status == 414

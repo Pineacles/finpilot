@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.connectors.base import AccountHint, StatementConnector
 from app.core.errors import Invalid, Unprocessable
 from app.core.money import default_currency
+from app.core.sql import LIKE_ESCAPE, escape_like
 from app.models.account import Account
 from app.models.enums import AccountKind
 from app.services.ownership import get_owned
@@ -84,7 +85,9 @@ async def _free_name(db: AsyncSession, user_id: str, base: str) -> str:
     taken = set(
         (
             await db.execute(
-                select(Account.name).where(Account.user_id == user_id, Account.name.like(f"{base}%"))
+                select(Account.name).where(
+                    Account.user_id == user_id, Account.name.like(f"{escape_like(base)}%", escape=LIKE_ESCAPE)
+                )
             )
         )
         .scalars()

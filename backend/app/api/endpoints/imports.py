@@ -46,7 +46,7 @@ async def upload_statement(
 @router.get("", response_model=list[BatchSummary])
 async def list_imports(
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: Actor = Depends(current_actor),
     db: AsyncSession = Depends(get_db),
 ) -> list[BatchSummary]:

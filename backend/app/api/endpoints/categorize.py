@@ -1,7 +1,9 @@
 """Endpoints for recategorizing transactions."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -22,8 +24,8 @@ class ManualCategorize(BaseModel):
 
 
 class AICategorizeRequest(BaseModel):
-    transaction_ids: list[str]
-    custom_prompt: str | None = None
+    transaction_ids: list[Annotated[str, Field(max_length=64)]] = Field(max_length=1000)
+    custom_prompt: str | None = Field(default=None, max_length=2000)
 
 
 @router.post("/categorize/manual", response_model=ManualCategorizeResponse, response_model_exclude_none=True)
@@ -43,8 +45,8 @@ async def manual_categorize(
 
 
 class BulkManualCategorize(BaseModel):
-    transaction_ids: list[str]
-    category_id: str
+    transaction_ids: list[Annotated[str, Field(max_length=64)]] = Field(max_length=1000)
+    category_id: str = Field(max_length=64)
 
 
 @router.post("/categorize/bulk-manual", response_model=BulkCategorizeResponse)

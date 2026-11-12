@@ -1,7 +1,8 @@
 from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -26,8 +27,8 @@ async def list_transactions(
     from_date: date | None = None,
     to_date: date | None = None,
     search: str | None = None,
-    limit: int = Query(default=50, le=5000),
-    offset: int = 0,
+    limit: int = Query(default=50, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -79,7 +80,7 @@ async def delete_transaction(
 
 
 class BulkDeleteRequest(BaseModel):
-    transaction_ids: list[str]
+    transaction_ids: list[Annotated[str, Field(max_length=64)]] = Field(max_length=1000)
 
 
 @router.post("/transactions/bulk-delete")

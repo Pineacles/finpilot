@@ -39,7 +39,7 @@ async def agent_activity(
     since: dt.datetime | None = None,
     entity_type: str | None = None,
     limit: int = Query(default=limits.DEFAULT_PAGE_SIZE, ge=1, le=limits.MAX_PAGE_SIZE),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     ctx: SessionContext = Depends(current_session),
     db: AsyncSession = Depends(get_db),
 ) -> Page[AuditEntry]:
