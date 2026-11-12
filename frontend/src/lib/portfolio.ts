@@ -1,0 +1,204 @@
+// Pure logic for the portfolio screen: sorting by weight, live totals, the value line's range,
+// marker placement on the holding chart and the selected holding. No imports, so node --test
+// runs it.
+
+export interface PositionLike {
+  symbol: string;
+  quantity: number;
+  avg_cost_price: number;
+  last_price: number | null;
+  market_value: number;
+  weight_pct: number;
+}
+
+export type LivePrices = Record<string, { price: number; change: number; change_pct: number }>;
+
+/** Largest weight first; ties by symbol so the order never jumps. */
+export function byWeight<T extends { weight_pct: number; symbol: string }>(positions: ReadonlyArray<T>): T[] {
+  return [...positions].sort((a, b) => b.weight_pct - a.weight_pct || a.symbol.localeCompare(b.symbol));
+}
+
+/** The selected holding: the one named in the URL when it exists, else the heaviest. */
+export function selectHolding<T extends { weight_pct: number; symbol: string }>(
+  positions: ReadonlyArray<T>,
+  requested: string | null,
+): string | null {
+  if (requested && positions.some((p) => p.symbol === requested)) return requested;
+  return byWeight(positions)[0]?.symbol ?? null;
+}
+
+// A position's own implied exchange rate: its CHF value over the native price and quantity.
+function impliedFx(p: PositionLike): number {
+  const ref = p.last_price || p.avg_cost_price || 0;
+  return ref && p.quantity ? p.market_value / (ref * p.quantity) : 1;
+}
+
+/** Day change in base currency summed over positions with live quotes, and as a share of the value
+ *  at the previous close. */
+export function dayTotals(positions: ReadonlyArray<PositionLike>, live: LivePrices): { amount: number; fraction: number } {
+  let change = 0;
+  let atOpen = 0;
+  for (const p of positions) {
+    const q = live[p.symbol];
+    const fx = impliedFx(p);
+    const price = q?.price ?? p.last_price ?? p.avg_cost_price ?? 0;
+    const perUnit = q?.change ?? 0;
+    change += perUnit * p.quantity * fx;
+    atOpen += (price - perUnit) * p.quantity * fx;
+  }
+  return { amount: change, fraction: atOpen > 0 ? change / atOpen : 0 };
+}
+
+/** Total value at live prices plus cash. */
+export function liveTotal(positions: ReadonlyArray<PositionLike>, live: LivePrices, cash: number): number {
+  let value = cash;
+  for (const p of positions) {
+    const q = live[p.symbol];
+    const price = q?.price ?? p.last_price ?? p.avg_cost_price ?? 0;
+    value += price * p.quantity * impliedFx(p);
+  }
+  return value;
+}
+
+/** Total return against recorded deposits when there are any, else against the cost basis. */
+export function totalReturn(
+  value: number,
+  netDeposits: number,
+  totalCost: number,
+): { amount: number; fraction: number; basis: "deposits" | "cost" } {
+  if (netDeposits > 0) {
+    return { amount: value - netDeposits, fraction: (value - netDeposits) / netDeposits, basis: "deposits" };
+  }
+  return { amount: value - totalCost, fraction: totalCost > 0 ? (value - totalCost) / totalCost : 0, basis: "cost" };
+}
+
+export type ValueRange = "1M" | "6M" | "1Y" | "ALL";
+
+/** First day shown for a range, as YYYY-MM-DD, or null for All. `today` is YYYY-MM-DD. */
+export function rangeStart(range: ValueRange, today: string): string | null {
+  if (range === "ALL") return null;
+  const [y, m, d] = today.split("-").map(Number);
+  const back = range === "1M" ? 1 : range === "6M" ? 6 : 12;
+  const dt = new Date(Date.UTC(y, m - 1 - back, 1));
+  const lastDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+  dt.setUTCDate(Math.min(d, lastDay));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function inRange<T extends { date: string }>(points: ReadonlyArray<T>, range: ValueRange, today: string): T[] {
+  const from = rangeStart(range, today);
+  return from ? points.filter((p) => p.date >= from) : [...points];
+}
+
+/** Value axis that does not start at zero: padded min and max on a round step, with the ticks to
+ *  draw (three to five round gridlines). */
+export function niceScale(values: ReadonlyArray<number>): { domain: [number, number]; ticks: number[] } {
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (finite.length === 0) return { domain: [0, 1], ticks: [0, 1] };
+  const lo = Math.min(...finite);
+  const hi = Math.max(...finite);
+  const span = hi - lo || Math.max(Math.abs(hi) * 0.02, 1);
+  const padLo = lo - span * 0.05;
+  const padHi = hi + span * 0.05;
+  const pow = 10 ** Math.floor(Math.log10((padHi - padLo) / 4));
+  let step = pow;
+  for (const f of [1, 2, 2.5, 5, 10, 20, 25, 50, 100]) {
+    step = f * pow;
+    if (Math.ceil(padHi / step) - Math.floor(padLo / step) <= 4) break;
+  }
+  const start = Math.floor(padLo / step);
+  const end = Math.ceil(padHi / step);
+  const ticks: number[] = [];
+  for (let i = start; i <= end; i++) ticks.push(Math.round(i * step * 1e6) / 1e6);
+  return { domain: [ticks[0], ticks[ticks.length - 1]], ticks };
+}
+
+export function niceDomain(values: ReadonlyArray<number>): [number, number] {
+  return niceScale(values).domain;
+}
+
+export interface MarkerTrade {
+  id: string;
+  type: string;
+  executed_at: string;
+  date: string;
+}
+
+export interface Marker<T extends MarkerTrade> {
+  trade: T;
+  /** The `date` key of the chart point the marker sits on. */
+  at: string;
+}
+
+/** Puts each trade on the chart point it belongs to: the same day for daily series, the closest
+ *  time for 1D and 1W. Trades outside the series window get no marker. */
+export function placeMarkers<T extends MarkerTrade>(
+  points: ReadonlyArray<{ date: string }>,
+  trades: ReadonlyArray<T>,
+): Marker<T>[] {
+  if (points.length === 0) return [];
+  const intraday = points[0].date.length > 10;
+  const out: Marker<T>[] = [];
+  for (const t of trades) {
+    if (t.type !== "buy" && t.type !== "sell" && t.type !== "dividend") continue;
+    if (intraday) {
+      const ts = Date.parse(t.executed_at);
+      const first = Date.parse(points[0].date.replace(" ", "T") + ":00Z");
+      const last = Date.parse(points[points.length - 1].date.replace(" ", "T") + ":00Z");
+      if (Number.isNaN(ts) || ts < first || ts > last) continue;
+      let best = points[0].date;
+      let gap = Infinity;
+      for (const p of points) {
+        const d = Math.abs(Date.parse(p.date.replace(" ", "T") + ":00Z") - ts);
+        if (d < gap) {
+          gap = d;
+          best = p.date;
+        }
+      }
+      out.push({ trade: t, at: best });
+    } else {
+      if (t.date < points[0].date || t.date > points[points.length - 1].date) continue;
+      // the last point on or before the trade day
+      let at = points[0].date;
+      for (const p of points) {
+        if (p.date <= t.date) at = p.date;
+        else break;
+      }
+      out.push({ trade: t, at });
+    }
+  }
+  return out;
+}
+
+/** Latest trades first, buys and sells and dividends only. */
+export function latestTrades<T extends { type: string; executed_at: string }>(trades: ReadonlyArray<T>, n: number): T[] {
+  return trades
+    .filter((t) => t.type === "buy" || t.type === "sell" || t.type === "dividend")
+    .sort((a, b) => b.executed_at.localeCompare(a.executed_at))
+    .slice(0, n);
+}
+
+/** Short ticker for a chip: the symbol without its exchange suffix, at most 5 characters. */
+export function tickerShort(symbol: string): string {
+  return symbol.split(".")[0].slice(0, 5).toUpperCase();
+}
+
+export interface AllocationSegment {
+  key: string;
+  label: string;
+  weight: number;
+  /** Data hue slot 0 to 5, or null for the muted Other tone. */
+  tone: number | null;
+}
+
+/** Allocation bar segments: the `keep` heaviest holdings with their own colour, the rest folded into
+ *  Other. Zero weights are left out. */
+export function allocation<T extends { symbol: string; name: string; weight_pct: number; color_index: number | null }>(
+  positions: ReadonlyArray<T>,
+  keep = 6,
+): AllocationSegment[] {
+  const sorted = byWeight(positions).filter((p) => p.weight_pct > 0);
+  const head = sorted.slice(0, keep).map((p) => ({ key: p.symbol, label: p.name || p.symbol, weight: p.weight_pct, tone: p.color_index }));
+  const rest = sorted.slice(keep).reduce((s, p) => s + p.weight_pct, 0);
+  return rest > 0 ? [...head, { key: "other", label: "Other", weight: rest, tone: null }] : head;
+}

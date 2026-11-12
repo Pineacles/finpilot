@@ -1,162 +1,182 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { TrendingUp } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { EmptyState } from "@/components/fp/empty-state";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { Button } from "@/components/ui/button";
-import { RefreshCw, Plus } from "lucide-react";
-import { api } from "@/lib/api";
-import type { PortfolioSummary, Trade, ValueTimelinePoint } from "@/lib/types";
-
-import { PortfolioSummary as PortfolioSummaryCard } from "@/components/portfolio/portfolio-summary";
-import { AllocationDonut } from "@/components/portfolio/allocation-donut";
-import { HoldingsTable } from "@/components/portfolio/holdings-table";
-import { PriceChartCard } from "@/components/portfolio/price-chart-card";
+import { PortfolioValueCard } from "@/components/portfolio/value-card";
+import { HoldingsList } from "@/components/portfolio/holdings-list";
+import { HoldingCard } from "@/components/portfolio/holding-card";
+import { TradeList } from "@/components/portfolio/trade-list";
+import { TradeDialog, type TradeInitial } from "@/components/portfolio/trade-dialog";
+import { PortfolioToolbar } from "@/components/portfolio/portfolio-toolbar";
 import { WatchlistCard } from "@/components/portfolio/watchlist-card";
-import { TradeDialog } from "@/components/portfolio/trade-dialog";
-import { ShareToggle } from "@/components/portfolio/share-toggle";
-import { PortfolioTimelineCard } from "@/components/portfolio/portfolio-timeline-card";
-import { TransactionHistoryTable } from "@/components/portfolio/transaction-history-table";
-import { SymbolChartDialog } from "@/components/portfolio/symbol-chart-dialog";
+import { api, screensApi } from "@/lib/api";
+import type { HoldingRange } from "@/lib/finance-types";
+import { time, zurichDay } from "@/lib/format";
+import { dayTotals, liveTotal, selectHolding, totalReturn, type LivePrices } from "@/lib/portfolio";
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 
-export default function PortfolioPage() {
-  const [p, setP] = useState<PortfolioSummary | null>(null);
-  const [trades, setTrades] = useState<Trade[]>([]);
-  const [timeline, setTimeline] = useState<ValueTimelinePoint[]>([]);
-  const [livePrices, setLivePrices] = useState<Record<string, { price: number; change: number; change_pct: number }>>({});
-  const [flashes, setFlashes] = useState<Record<string, "up" | "down">>({});
-  const prevPricesRef = useRef<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
-  const [showTrade, setShowTrade] = useState(false);
-  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
-  const [tradeChartSymbol, setTradeChartSymbol] = useState<string | null>(null);
+function PortfolioScreen() {
+  const qc = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
 
-  // Auto-update: portfolio (with fresh staleness/warnings) + live prices,
-  // every 30s, only while the tab is visible. `live` drives the LivePill.
+  const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: screensApi.portfolioView });
+  const trades = useQuery({ queryKey: ["trades"], queryFn: () => api.trades() });
+  const timeline = useQuery({ queryKey: ["value-timeline"], queryFn: api.portfolioValueTimeline });
+
+  const [livePrices, setLivePrices] = useState<LivePrices>({});
+  const [flashes, setFlashes] = useState<Record<string, "up" | "down">>({});
+  const [updated, setUpdated] = useState<Date | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [range, setRange] = useState<HoldingRange>("1Y");
+  const [dialog, setDialog] = useState<{ open: boolean; initial?: TradeInitial }>({ open: false });
+  const prev = useRef<Record<string, number>>({});
+  const firstTick = useRef(true);
+
+  // Every 30 s while the tab is visible: fresh quotes, then the portfolio and the open holding.
   const refresh = useCallback(async () => {
+    setRefreshing(true);
     try {
-      const [port, lp] = await Promise.all([api.portfolio(), api.livePrices()]);
-      setP(port);
-      const newFlashes: Record<string, "up" | "down"> = {};
-      Object.entries(lp).forEach(([sym, price]) => {
-        const old = prevPricesRef.current[sym];
-        if (old !== undefined && price.price !== old) newFlashes[sym] = price.price > old ? "up" : "down";
-        prevPricesRef.current[sym] = price.price;
-      });
-      setLivePrices(lp);
-      if (Object.keys(newFlashes).length) {
-        setFlashes(newFlashes);
-        setTimeout(() => setFlashes({}), 1500);
+      const lp = await api.livePrices();
+      const next: Record<string, "up" | "down"> = {};
+      for (const [sym, q] of Object.entries(lp)) {
+        const old = prev.current[sym];
+        if (old !== undefined && q.price !== old) next[sym] = q.price > old ? "up" : "down";
+        prev.current[sym] = q.price;
       }
-      setSelectedSymbol((cur) => cur ?? port.positions[0]?.symbol ?? null);
+      setLivePrices(lp);
+      setUpdated(new Date());
+      if (Object.keys(next).length) {
+        setFlashes(next);
+        setTimeout(() => setFlashes({}), 1300);
+      }
+      if (firstTick.current) firstTick.current = false;
+      else await Promise.all([qc.invalidateQueries({ queryKey: ["portfolio"] }), qc.invalidateQueries({ queryKey: ["holding"] })]);
+    } catch {
+      // keep the last good prices; the pill turns grey through `live` and the time stays
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
-  }, []);
+  }, [qc]);
   const live = useVisibleInterval(refresh, 30000);
 
-  const reloadTradesAndTimeline = useCallback(() => {
-    api.trades().then(setTrades).catch(() => {});
-    api.portfolioValueTimeline().then(setTimeline).catch(() => {});
-  }, []);
-  useEffect(() => { reloadTradesAndTimeline(); }, [reloadTradesAndTimeline]);
+  const data = portfolio.data;
+  const positions = useMemo(() => data?.positions ?? [], [data]);
+  const selected = selectHolding(positions, params.get("h"));
 
-  const onMutated = () => { refresh(); reloadTradesAndTimeline(); };
+  const holding = useQuery({
+    queryKey: ["holding", selected, range],
+    queryFn: () => screensApi.holding(selected as string, range),
+    enabled: !!selected,
+    placeholderData: keepPreviousData,
+  });
 
-  // Day P&L: live change per position summed in CHF, using each position's
-  // own implied FX rate (market_value / native price) rather than re-deriving it.
-  const dayTotals = useMemo(() => {
-    if (!p) return { dayPnl: 0, dayPnlPct: 0 };
-    let dayChangeChf = 0;
-    let stockValueAtOpen = 0;
-    for (const pos of p.positions) {
-      const live = livePrices[pos.symbol];
-      const refPrice = pos.last_price || pos.avg_cost_price || 0;
-      const fx = refPrice && pos.quantity ? pos.market_value / (refPrice * pos.quantity) : 1;
-      const livePrice = live?.price ?? pos.last_price ?? pos.avg_cost_price ?? 0;
-      const changePerShare = live?.change ?? 0;
-      dayChangeChf += changePerShare * pos.quantity * fx;
-      stockValueAtOpen += (livePrice - changePerShare) * pos.quantity * fx;
-    }
-    return { dayPnl: dayChangeChf, dayPnlPct: stockValueAtOpen > 0 ? (dayChangeChf / stockValueAtOpen) * 100 : 0 };
-  }, [p, livePrices]);
+  function select(symbol: string) {
+    const next = new URLSearchParams(params.toString());
+    next.set("h", symbol);
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+  }
 
-  const liveTotalValue = useMemo(() => {
-    if (!p) return 0;
-    let value = p.cash_balance ?? 0;
-    for (const pos of p.positions) {
-      const live = livePrices[pos.symbol];
-      const refPrice = pos.last_price || pos.avg_cost_price || 0;
-      const fx = refPrice && pos.quantity ? pos.market_value / (refPrice * pos.quantity) : 1;
-      const livePrice = live?.price ?? pos.last_price ?? pos.avg_cost_price ?? 0;
-      value += livePrice * pos.quantity * fx;
-    }
-    return value;
-  }, [p, livePrices]);
+  const afterTrade = () =>
+    Promise.all(["portfolio", "trades", "value-timeline", "holding", "overview"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
 
-  // Money-weighted P&L needs recorded deposits; without them the subtraction
-  // degenerates to the raw portfolio value. Fall back to cost-basis P&L in
-  // that case and label the chip honestly.
-  const netDeposits = p?.net_deposits ?? 0;
-  const totalCost = p?.total_cost ?? 0;
-  const allTime =
-    netDeposits > 0
-      ? { pnl: liveTotalValue - netDeposits, pct: ((liveTotalValue - netDeposits) / netDeposits) * 100, label: "all-time P&L" }
-      : { pnl: liveTotalValue - totalCost, pct: totalCost > 0 ? ((liveTotalValue - totalCost) / totalCost) * 100 : 0, label: "unrealized P&L" };
+  const totals = useMemo(() => {
+    if (!data) return null;
+    const value = liveTotal(positions, livePrices, data.cash_balance ?? 0);
+    return {
+      value,
+      day: dayTotals(positions, livePrices),
+      total: totalReturn(value, data.net_deposits ?? 0, data.total_cost ?? 0),
+    };
+  }, [data, positions, livePrices]);
 
-  if (loading && !p) return <div className="space-y-6">{[...Array(4)].map((_, i) => <div key={i} className="h-32 rounded-3xl bg-muted animate-pulse" />)}</div>;
+  if (portfolio.isLoading) {
+    return (
+      <LoadingBlock className="grid gap-4 lg:grid-cols-12">
+        <Skeleton className="h-[380px] rounded-xl lg:col-span-7" />
+        <Skeleton className="h-[640px] rounded-xl lg:col-span-5 lg:row-span-2" />
+        <Skeleton className="h-[300px] rounded-xl lg:col-span-7" />
+      </LoadingBlock>
+    );
+  }
+  if (portfolio.isError || !data || !totals) {
+    return <ErrorState title="The portfolio could not be loaded" message="Nothing is shown until it loads." onRetry={() => portfolio.refetch()} />;
+  }
+
+  const currency = data.base_currency ?? "CHF";
+  const sel = positions.find((p) => p.symbol === selected);
+  const warnings = data.warnings ?? [];
 
   return (
-    <div className="space-y-8">
-      <style>{`
-        @keyframes flash-up { 0% { background-color: rgba(34,197,94,0.25); } 100% { background-color: transparent; } }
-        @keyframes flash-down { 0% { background-color: rgba(239,68,68,0.25); } 100% { background-color: transparent; } }
-        .flash-up { animation: flash-up 1.5s ease-out; }
-        .flash-down { animation: flash-down 1.5s ease-out; }
-      `}</style>
-
-      <PortfolioSummaryCard
-        totalValue={liveTotalValue}
-        totalCost={p?.total_cost ?? 0}
-        cashBalance={p?.cash_balance ?? 0}
-        positionsCount={p?.positions_count ?? 0}
-        dayPnl={dayTotals.dayPnl}
-        dayPnlPct={dayTotals.dayPnlPct}
-        allTimePnl={allTime.pnl}
-        allTimePnlPct={allTime.pct}
-        allTimeLabel={allTime.label}
-        positions={p?.positions ?? []}
-        warnings={p?.warnings ?? []}
+    <div className="flex flex-col gap-4">
+      <PortfolioToolbar
+        updatedAt={updated ? time(updated) : null}
         live={live}
-        actions={
-          <>
-            <ShareToggle />
-            <button onClick={refresh} disabled={loading} className="h-10 w-10 rounded-xl bg-muted flex items-center justify-center hover:bg-muted/80 transition-colors cursor-pointer"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></button>
-            <Button onClick={() => setShowTrade(true)} className="rounded-[14px] h-auto px-5 py-3 text-[14px] font-semibold" style={{ boxShadow: "0 10px 24px -10px rgba(59,130,246,0.4)" }}><Plus className="h-4 w-4 mr-1.5" />New Trade</Button>
-          </>
-        }
+        refreshing={refreshing}
+        onRefresh={() => void refresh()}
+        onAdd={() => setDialog({ open: true })}
       />
-
-      <div className="grid gap-5 grid-cols-1 md:grid-cols-2 lg:grid-cols-5">
-        <AllocationDonut positions={p?.positions ?? []} />
-        <HoldingsTable
-          positions={p?.positions ?? []}
-          livePrices={livePrices}
-          flashes={flashes}
-          selectedSymbol={selectedSymbol}
-          onSelectSymbol={setSelectedSymbol}
-          onChanged={onMutated}
+      {warnings.length > 0 && (
+        <Alert>
+          <AlertTitle>Some prices could not be refreshed</AlertTitle>
+          <AlertDescription>
+            {warnings.join(" ")} The last known prices are shown.
+          </AlertDescription>
+        </Alert>
+      )}
+      {positions.length === 0 && (trades.data?.length ?? 0) === 0 ? (
+        <EmptyState
+          icon={TrendingUp}
+          title="Add your first trade to see your portfolio"
+          description="Your value, holdings and trades appear here."
+          action={<Button onClick={() => setDialog({ open: true })}>Add trade</Button>}
         />
-        <PriceChartCard symbol={selectedSymbol} positions={p?.positions ?? []} livePrices={livePrices} fetchChart={(t, r) => api.priceChart(t, r).then((res) => res.data)} />
-      </div>
-
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <PortfolioValueCard value={totals.value} currency={currency} timeline={timeline.data ?? []} day={totals.day} total={totals.total} today={zurichDay(new Date())} />
+          </div>
+          <div className="lg:col-span-7 lg:row-start-2">
+            <HoldingsList positions={positions} live={livePrices} flashes={flashes} selected={selected} onSelect={select} />
+          </div>
+          <div className="lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1">
+            <HoldingCard
+              detail={holding.data}
+              loading={holding.isLoading}
+              failed={holding.isError}
+              onRetry={() => holding.refetch()}
+              range={range}
+              onRangeChange={setRange}
+              livePrice={selected ? livePrices[selected]?.price : undefined}
+              onTrade={(symbol, side) => setDialog({ open: true, initial: { symbol, type: side, currency: sel?.currency } })}
+            />
+          </div>
+        </div>
+      )}
+      <TradeList trades={trades.data ?? []} symbol={selected} currency={currency} />
       <WatchlistCard />
-
-      <PortfolioTimelineCard timeline={timeline} />
-
-      <TransactionHistoryTable trades={trades} onOpenChart={setTradeChartSymbol} />
-
-      <SymbolChartDialog symbol={tradeChartSymbol} onClose={() => setTradeChartSymbol(null)} fetchChart={(t, r) => api.priceChart(t, r).then((res) => res.data)} />
-      <TradeDialog open={showTrade} onOpenChange={setShowTrade} onSuccess={onMutated} />
+      <TradeDialog
+        open={dialog.open}
+        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
+        onSuccess={() => void afterTrade()}
+        initial={dialog.initial}
+      />
     </div>
+  );
+}
+
+export default function PortfolioPage() {
+  return (
+    <Suspense>
+      <PortfolioScreen />
+    </Suspense>
   );
 }

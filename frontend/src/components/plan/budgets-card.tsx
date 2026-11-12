@@ -1,0 +1,258 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Lightbulb, Pencil, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { CardHeading } from "@/components/fp/card-heading";
+import { EmptyState } from "@/components/fp/empty-state";
+import { Money } from "@/components/fp/money";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { StatusBadge } from "@/components/fp/status-badge";
+import { api, screensApi } from "@/lib/api";
+import { amount } from "@/lib/format";
+import { budgetBar, budgetState, monthLong, monthlyEquivalent, suggest } from "@/lib/plan";
+import { toneSlot } from "@/lib/tone";
+import type { Budget } from "@/lib/types";
+import { PiggyBank } from "lucide-react";
+
+function BudgetBar({ spent, amountValue, state }: { spent: number; amountValue: number; state: ReturnType<typeof budgetState> }) {
+  const bar = budgetBar(spent, amountValue);
+  const fill = state === "close" ? "var(--warning)" : "var(--primary)";
+  return (
+    <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={`${Math.round((spent / (amountValue || 1)) * 100)} percent used`}>
+      <div
+        className="h-full rounded-full"
+        style={{
+          width: `${bar.fill * 100}%`,
+          background:
+            bar.overFrom == null
+              ? fill
+              : `linear-gradient(90deg, ${fill} ${bar.overFrom * 100}%, transparent ${bar.overFrom * 100}%), repeating-linear-gradient(45deg, var(--loss) 0 2.5px, transparent 2.5px 6px)`,
+        }}
+      />
+    </div>
+  );
+}
+
+function PlanEdit({ current, month, open, onOpenChange }: { current: number | null; month: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const qc = useQueryClient();
+  const [value, setValue] = useState(current ? String(current) : "");
+  const save = useMutation({
+    mutationFn: () => api.updateSettings({ monthly_spending_plan: String(Number(value.replace(",", "."))) }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["month-summary"] });
+      onOpenChange(false);
+    },
+  });
+  const bad = !(Number(value.replace(",", ".")) >= 0) || value.trim() === "";
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Edit plan</DialogTitle>
+          <DialogDescription>What you plan to spend each month, without fixed costs. {monthLong(month)} and later months use it.</DialogDescription>
+        </DialogHeader>
+        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (!bad) save.mutate(); }}>
+          <Label htmlFor="plan-amount">Monthly spending plan (CHF)</Label>
+          <Input id="plan-amount" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} aria-invalid={bad && value !== ""} />
+          {save.isError && <p role="alert" className="type-meta text-destructive">Could not save. Try again.</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" disabled={bad || save.isPending}>{save.isPending ? "Saving…" : "Save changes"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function NewBudget({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const qc = useQueryClient();
+  const cats = useQuery({ queryKey: ["categories", "colored"], queryFn: screensApi.coloredCategories });
+  const [form, setForm] = useState({ name: "", amount: "", category_id: "", period: "monthly" });
+  const create = useMutation({
+    mutationFn: () =>
+      api.createBudget({
+        name: form.name.trim(),
+        amount: Number(form.amount.replace(",", ".")),
+        category_id: form.category_id || undefined,
+        period: form.period,
+        start_date: new Date().toISOString().slice(0, 10),
+      }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["budgets"] });
+      setForm({ name: "", amount: "", category_id: "", period: "monthly" });
+      onOpenChange(false);
+    },
+  });
+  const bad = !form.name.trim() || !(Number(form.amount.replace(",", ".")) > 0);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>New budget</DialogTitle>
+          <DialogDescription>A budget follows the spending in one category, or all of it.</DialogDescription>
+        </DialogHeader>
+        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (!bad) create.mutate(); }}>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="b-name">Name</Label>
+            <Input id="b-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Groceries" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="b-amount">Amount (CHF)</Label>
+              <Input id="b-amount" inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="b-period">Period</Label>
+              <select id="b-period" value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} className="h-[46px] rounded-lg border border-input bg-card px-3 text-base md:h-10 md:text-sm">
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="b-cat">Category</Label>
+            <select id="b-cat" value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} className="h-[46px] rounded-lg border border-input bg-card px-3 text-base md:h-10 md:text-sm">
+              <option value="">All categories</option>
+              {(cats.data ?? []).filter((c) => c.type === "expense").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          {create.isError && <p role="alert" className="type-meta text-destructive">{create.error instanceof Error ? create.error.message : "Could not create it."}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" disabled={bad || create.isPending}>{create.isPending ? "Saving…" : "Create budget"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The monthly plan: spending plan, spent and left, one bar per budget with its status, fixed costs and one suggestion. */
+export function BudgetsCard() {
+  const qc = useQueryClient();
+  const budgets = useQuery({ queryKey: ["budgets"], queryFn: api.budgets });
+  const month = useQuery({ queryKey: ["month-summary"], queryFn: screensApi.monthSummary });
+  const cats = useQuery({ queryKey: ["categories", "colored"], queryFn: screensApi.coloredCategories });
+  const recurring = useQuery({ queryKey: ["recurring"], queryFn: api.recurring });
+  const [editPlan, setEditPlan] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<Budget | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const del = useMutation({
+    mutationFn: (id: string) => api.deleteBudget(id),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["budgets"] }); setRemoving(null); },
+  });
+
+  if (budgets.isLoading) {
+    return <LoadingBlock><Skeleton className="h-[420px] rounded-xl" /></LoadingBlock>;
+  }
+  if (budgets.isError || !budgets.data) {
+    return <ErrorState title="Budgets could not be loaded" onRetry={() => budgets.refetch()} />;
+  }
+  const list = budgets.data;
+  const ms = month.data;
+  const asOf = ms?.as_of ?? new Date().toISOString().slice(0, 10);
+  const [y, m, d] = asOf.split("-").map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const tip = dismissed ? null : suggest(list, d, daysInMonth);
+  const fixed = (recurring.data ?? []).filter((r) => r.active);
+  const fixedTotal = fixed.reduce((s, r) => s + monthlyEquivalent(r.amount, String(r.frequency)), 0);
+  const catColor = (id: string | null) => cats.data?.find((c) => c.id === id)?.color_index ?? null;
+  const plan = ms?.monthly_plan ?? null;
+  const spent = ms?.spent.total ?? 0;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card>
+        <CardHeading
+          icon={PiggyBank}
+          title={`Spending plan for ${monthLong(ms?.month ?? asOf.slice(0, 7))}`}
+          action={<Button variant="outline" size="sm" onClick={() => setEditPlan(true)}><Pencil data-icon="inline-start" aria-hidden="true" />Edit plan</Button>}
+        />
+        <CardContent className="flex flex-col gap-5">
+          {plan == null ? (
+            <p className="type-meta text-muted-foreground">Set a monthly plan to see what is left. Use Edit plan.</p>
+          ) : (
+            <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+              <div className="flex flex-col gap-1"><span className="type-meta text-muted-foreground">Plan</span><Money value={plan} size="lg" /></div>
+              <div className="flex flex-col gap-1"><span className="type-meta text-muted-foreground">Spent so far</span><Money value={spent} size="md" /></div>
+              <div className="flex flex-col gap-1"><span className="type-meta text-muted-foreground">Left</span><Money value={plan - spent} size="md" tone={plan - spent < 0 ? "loss" : "foreground"} className={plan - spent >= 0 ? "text-accent-foreground" : undefined} /></div>
+            </div>
+          )}
+          {list.length === 0 ? (
+            <EmptyState icon={PiggyBank} title="Add a budget to follow a category" action={<Button onClick={() => setAdding(true)}>New budget</Button>} />
+          ) : (
+            <ul className="flex flex-col">
+              {list.map((b) => {
+                const state = budgetState(b.spent, b.amount);
+                return (
+                  <li key={b.id} className="flex flex-col gap-2 border-t border-border/60 py-3.5 first:border-t-0">
+                    <div className="flex items-center gap-2">
+                      <span className="tone-dot" data-tone={toneSlot(catColor(b.category_id) ?? -1)} aria-hidden="true" />
+                      <span className="text-[14px] font-semibold" translate="no">{b.name}</span>
+                      <StatusBadge status={state} />
+                      <span className="ml-auto tabular-nums text-[14px]"><span className="font-semibold">{amount(b.spent)}</span> <span className="text-muted-foreground">of {amount(b.amount)}</span></span>
+                      <Button variant="ghost" size="icon" aria-label={`Delete budget ${b.name}`} onClick={() => setRemoving(b)}><Trash2 aria-hidden="true" /></Button>
+                    </div>
+                    <BudgetBar spent={b.spent} amountValue={b.amount} state={state} />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="flex items-start justify-between gap-3 border-t border-border/60 pt-3.5">
+            <div className="flex flex-col">
+              <span className="text-[14px] font-semibold">Fixed costs</span>
+              <span className="type-meta text-muted-foreground">{fixed.slice(0, 3).map((r) => r.name).join(", ") || "None recorded"}. Tracked, not budgeted.</span>
+            </div>
+            <span className="text-[14.5px] font-[640] tabular-nums">{amount(fixedTotal)}</span>
+          </div>
+          <div><Button variant="outline" size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" aria-hidden="true" />New budget</Button></div>
+        </CardContent>
+      </Card>
+      {tip && (
+        <Card>
+          <CardContent className="flex items-start gap-3">
+            <Lightbulb className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="flex flex-col gap-1">
+              <p className="text-[14px] font-semibold">{tip.name} is at {Math.round(tip.used * 100)}% with {tip.daysLeft} days left</p>
+              <p className="type-meta text-muted-foreground">
+                {tip.donor
+                  ? `Move CHF ${amount(tip.move)} from ${tip.donor.name}, which has CHF ${amount(tip.donor.remaining)} left, or keep the plan and let it run over.`
+                  : "No other budget has room to give. Raise this budget or keep the plan and let it run over."}
+              </p>
+              <div><Button variant="ghost" size="sm" onClick={() => setDismissed(true)}>Keep the plan</Button></div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+      {editPlan && <PlanEdit current={plan} month={ms?.month ?? asOf.slice(0, 7)} open onOpenChange={setEditPlan} />}
+      <NewBudget open={adding} onOpenChange={setAdding} />
+      <AlertDialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete the {removing?.name} budget?</AlertDialogTitle>
+            <AlertDialogDescription>Your transactions stay. Only the budget goes.</AlertDialogDescription>
+          </AlertDialogHeader>
+          {del.isError && <p role="alert" className="type-meta text-destructive">Could not delete it. Try again.</p>}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={del.isPending} onClick={() => removing && del.mutate(removing.id)}>Delete budget</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
