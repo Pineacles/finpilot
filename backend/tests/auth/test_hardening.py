@@ -375,15 +375,19 @@ def test_decrypt_with_malformed_key_does_not_raise(monkeypatch):
     assert totp.decrypt_secret("enc:v1:abc") == ""
 
 
-# ---- item 7: explicit read marker for preview routes ---------------------------------------
+# ---- preview routes parse untrusted files, so they need the write scope --------------------
 
 CSV = b"Date;Text;Amount\n2030-01-01;Shop;-1.00\n"
 
 
-async def test_read_key_can_call_the_import_preview(agent_client):
-    c = await agent_client("read")
-    resp = await c.post("/api/agent/imports/preview", files={"file": ("x.csv", CSV, "text/csv")})
-    assert resp.status_code == 200
+async def test_read_key_cannot_call_the_import_previews_but_write_can(agent_client):
+    reader = await agent_client("read")
+    files = {"file": ("x.csv", CSV, "text/csv")}
+    assert (await reader.post("/api/agent/imports/preview", files=files)).status_code == 403
+    broker = await reader.post("/api/agent/portfolio/imports/preview", files=files, data={"account_id": "x"})
+    assert broker.status_code == 403
+    writer = await agent_client("write")
+    assert (await writer.post("/api/agent/imports/preview", files=files)).status_code == 200
 
 
 async def test_preview_still_refuses_ingest_and_missing_keys(agent_client, client):

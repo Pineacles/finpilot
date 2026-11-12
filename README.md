@@ -138,12 +138,26 @@ port only (`127.0.0.1:3010`), never at the API port, and let the proxy terminate
 
 - `APP_ORIGINS` must be exactly the origin browsers use (`https://finpilot.example.com`). Writes
   from any other origin get 403.
-- `TRUST_PROXY_HEADERS=true` makes the rate limiter use `CF-Connecting-IP` / `X-Forwarded-For`.
-  Set it only when the proxy is the only way to reach the app, it overwrites those headers, and
-  `BIND_HOST` stays `127.0.0.1`; otherwise anyone can pick their own rate-limit bucket. Leave it
-  `false` when you connect directly.
+- **Set `TRUST_PROXY_HEADERS=true` and `HSTS_ENABLED=true` behind a reverse proxy or tunnel.** Both
+  default to `false` because they are only correct in that setup: with `TRUST_PROXY_HEADERS=false`
+  every visitor looks like the proxy's address, so rate limits and the login lockout see one single
+  client; with it `true` and no proxy in front, a client could pick its own address. Likewise HSTS
+  must not be sent until the site really works over HTTPS. `python -m app.cli check-config` warns when
+  `APP_ORIGINS` is https and `TRUST_PROXY_HEADERS` is false.
+- With `TRUST_PROXY_HEADERS=true` the web container takes the client address from
+  `CF-Connecting-IP` / `X-Forwarded-For` only when the connection reaches it from a loopback or
+  private address (the tunnel or a local proxy), and sets (never appends to) the headers it passes on to
+  the API; a client-supplied value from anywhere else is discarded. The API again honours them only
+  from an internal peer. Keep `BIND_HOST` at `127.0.0.1` and make the proxy overwrite those headers.
 - `HSTS_ENABLED=true` adds `Strict-Transport-Security` once the site really works over HTTPS.
 - Do not publish the ports on `0.0.0.0` instead of using a proxy.
+- **The agent API is not reachable through the web port.** The web container answers 404 to any request
+  that carries an `X-API-Key` header, except under `/api/ingest/` (the phone notification forwarder).
+  AI assistants call the agent API (`/api/agent/*`) on its own loopback port,
+  `http://127.0.0.1:${API_PORT}`, from the same machine (or over an SSH tunnel), never through the
+  public URL.
+- Request bodies are limited before authentication: 64 KB for JSON and form routes, 8 KB for the
+  notification endpoint, and 20 MB (statements) or 10 MB (broker files) only on the upload routes.
 
 Rate limits are kept in memory, so the API runs exactly one worker (the image enforces this).
 

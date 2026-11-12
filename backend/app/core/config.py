@@ -141,6 +141,11 @@ class Settings(BaseSettings):
     # Parts (fields and files) a multipart upload may contain.
     MAX_MULTIPART_PARTS: int = 20
 
+    # PDF text extraction runs in a child process with these limits (address space in MB, and
+    # a wall-clock/CPU timeout in seconds); a PDF that exceeds them is refused as unreadable.
+    PDF_PARSE_MEMORY_MB: int = 1024
+    PDF_PARSE_TIMEOUT_SECONDS: int = 30
+
     # Comma-separated connector codes to hide (for example "postfinance_pdf,generic_csv").
     # Disabled connectors are not offered by the API and are never picked when sniffing files.
     CONNECTORS_DISABLED: str = ""
@@ -225,6 +230,14 @@ class Settings(BaseSettings):
             warnings.append(
                 "TRUST_PROXY_HEADERS=true: make sure the only path to the app is a trusted reverse "
                 "proxy and the ports are bound to loopback (set BIND_HOST to let this check run)."
+            )
+        if not self.TRUST_PROXY_HEADERS and any(
+            o.strip().lower().startswith("https://") for o in self.APP_ORIGINS.split(",")
+        ):
+            warnings.append(
+                "APP_ORIGINS is https but TRUST_PROXY_HEADERS=false: behind a reverse proxy or tunnel every "
+                "visitor shares the proxy's address, so rate limits and the login lockout see one client. "
+                "Set TRUST_PROXY_HEADERS=true (and HSTS_ENABLED=true) when the only way in is that proxy."
             )
         if self.ALLOWED_PRIVATE_HOSTS.strip() and self.ENVIRONMENT == "production":
             warnings.append(

@@ -8,13 +8,10 @@ identity of a line comes from the content hash (plan B.2).
 
 from __future__ import annotations
 
-import io
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import ClassVar
-
-import pdfplumber
 
 from app.connectors._common import check_size, parse_day, single_statement, statement_currency, valid_iban
 from app.connectors.base import (
@@ -27,6 +24,7 @@ from app.connectors.base import (
     ParseOptions,
     StatementLine,
 )
+from app.connectors.pdf_sandbox import extract_pages
 from app.core.money import parse_amount
 
 _DATE_FORMAT = ("%d.%m.%y",)
@@ -78,15 +76,8 @@ class PostfinancePdf:
 
 
 def _page_texts(data: bytes, options: ParseOptions) -> list[str]:
-    try:
-        with pdfplumber.open(io.BytesIO(data)) as pdf:
-            if len(pdf.pages) > options.max_pdf_pages:
-                raise ParseError(f"The PDF has too many pages (limit {options.max_pdf_pages})")
-            return [page.extract_text() or "" for page in pdf.pages]
-    except ParseError:
-        raise
-    except Exception as exc:  # pdfminer raises many unrelated types for damaged files
-        raise ParseError("The file is not a readable PDF") from exc
+    """Page texts, extracted in a limited child process (the PDF is untrusted)."""
+    return extract_pages(data, options.max_pdf_pages)
 
 
 # --- Bank statement -----------------------------------------------------------------------

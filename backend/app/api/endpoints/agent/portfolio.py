@@ -55,7 +55,7 @@ async def list_import_profiles(ctx: Read) -> list[ProfileOut]:
 
 @router.post("/portfolio/imports/preview", response_model=ImportPreview, summary="Preview a broker export")
 async def preview_import(
-    ctx: Read,
+    ctx: Write,
     db: Db,
     file: Upload,
     account_id: AccountForm,
@@ -63,7 +63,7 @@ async def preview_import(
     mapping: OptionalForm = None,
     overrides: OptionalForm = None,
 ) -> ImportPreview:
-    """What the file would add, skip and leave unresolved. Writes nothing (so a `read` key may call it)."""
+    """What the file would add, skip and leave unresolved. Writes nothing, but it parses an untrusted file, so it needs a `write` key."""
     await import_flow.check_account(db, ctx.user_id, account_id)
     data = await read_upload(file, max_bytes=import_flow.MAX_IMPORT_BYTES)
     return await import_flow.preview(

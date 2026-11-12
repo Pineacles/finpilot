@@ -61,10 +61,10 @@ def test_every_agent_route_declares_its_scope_explicitly():
     for route in docs_service.agent_routes(app):
         scopes = {s for c in calls(route.dependant) if (s := getattr(c, "agent_scope", None))}
         assert len(scopes) == 1, route.path  # exactly one scope dependency, never the method heuristic
-    # reads are GET (or a read-only POST that carries a file); every other method needs write
+    # reads are GET; every other method needs write, previews included (they parse untrusted files)
     for method, path, scope in table:
         if method != "GET":
-            assert scope == "write" or path.endswith("/preview"), (method, path)
+            assert scope == "write", (method, path)
 
 
 @pytest.mark.parametrize(("method", "path", "scope"), agent_route_table())
