@@ -48,6 +48,12 @@ jobs:
       - name: Mypy
         run: uv run mypy app
 
+      - name: Ruff lint (MCP server)
+        run: uv run ruff check ../mcp
+
+      - name: Ruff format (MCP server)
+        run: uv run ruff format --check ../mcp
+
   backend-test:
     if: github.event_name != 'schedule'
     name: Backend (pytest)
@@ -92,6 +98,28 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://finpilot_test:finpilot_test@localhost:5432/finpilot_test
           ENVIRONMENT: test
         run: uv run pytest -q
+
+  mcp:
+    if: github.event_name != 'schedule'
+    name: MCP server (tests, Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ matrix.python }}
+
+      # The server and its tests use the standard library only: nothing is installed.
+      - name: Run tests
+        run: uv run --no-project python -m unittest discover -s mcp -v
 
   backend-audit:
     name: Backend (pip-audit)
