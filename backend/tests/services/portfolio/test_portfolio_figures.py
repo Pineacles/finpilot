@@ -1,7 +1,9 @@
 """The numbers of a mixed CHF/USD portfolio, pinned end to end: valuation, snapshot, history and timeline.
 
-One rate rule: the spot USD to CHF rate (0.80 here) converts every USD figure of one request, the cost
-basis included. The value history ends on the same total the portfolio page shows (holdings plus cash).
+Rate rules: the spot USD to CHF rate (0.80 here) converts every USD value of one request; the cost basis
+is what the buys cost in CHF on their days (the recorded cash effect), so the profit of a foreign holding
+contains the exchange effect and matches the value history. The history ends on the same total the
+portfolio page shows (holdings plus cash).
 """
 
 from __future__ import annotations
@@ -76,6 +78,7 @@ def market(today: dt.date, start: dt.date):
         patch("app.services.portfolio.timeline.get_history", side_effect=history),
         patch("app.services.portfolio.timeline.get_fx_history", side_effect=fx_history),
         patch("app.services.portfolio.timeline.get_fx_rate", return_value=RATE),
+        patch("app.services.portfolio.cost_basis.get_fx_history", side_effect=fx_history),
     ):
         yield
 
@@ -89,13 +92,19 @@ async def test_every_chf_figure_is_converted_with_the_same_rate(db, user_id):
     chf, usd = by["VWRL.SW"], by["AAPL"]
     # CHF holding: nothing to convert
     assert (chf["market_value"], chf["unrealized_pnl"], chf["fx_rate"]) == (D(1100), D(100), None)
-    # USD holding: price stays USD, the value is 10 x 60 USD x 0.80 = 480 CHF, the cost 10 x 50 x 0.80 = 400
+    # USD holding: price stays USD, the value is 10 x 60 USD x 0.80 = 480 CHF, the cost the 454.50 CHF
+    # the buy took out of cash (booked at 0.90): profit 25.50 = price effect + currency effect
     assert (usd["last_price"], usd["avg_cost_price"], usd["currency"]) == (D(60), D(50), "USD")
-    assert (usd["market_value"], usd["unrealized_pnl"], usd["fx_rate"]) == (D(480), D(80), RATE)
+    assert (usd["market_value"], usd["cost_basis"], usd["unrealized_pnl"], usd["fx_rate"]) == (
+        D(480), D("454.50"), D("25.50"), RATE,
+    )  # fmt: skip
+    assert usd["price_effect"] == D("90.90") and usd["currency_effect"] == D("-65.40")
+    assert chf["price_effect"] is None and chf["currency_effect"] is None
     assert pf["fx_rates"] == {"USD": RATE}
     # totals add the CHF figures only
-    assert (pf["total_value"], pf["total_cost"], pf["total_pnl"]) == (D(1580), D(1400), D(180))
-    assert pf["total_pnl_pct"].quantize(D("0.01")) == D("12.86")  # 180 on 1400, not a mix of currencies
+    assert (pf["total_value"], pf["total_cost"], pf["total_pnl"]) == (D(1580), D("1454.50"), D("125.50"))
+    assert pf["total_pnl_pct"].quantize(D("0.01")) == D("8.63")
+    assert pf["invested"] == D(10000)  # deposits only: every buy moved cash
     assert pf["cash_balance"] == D("8545.50") and pf["net_deposits"] == D(10000)
     assert [p["weight_pct"].quantize(D("0.1")) for p in pf["positions"]] == [D("69.6"), D("30.4")]
     assert pf["base_currency"] == "CHF" and pf["warnings"] == []
@@ -109,12 +118,13 @@ async def test_snapshot_timeline_and_page_end_on_one_total(db, user_id):
         points = await timeline.build_value_timeline(db, user_id)
     page_total = pf["total_value"] + pf["cash_balance"]  # 1580 + 8545.50
     assert page_total == D("10125.50")
-    assert snap is not None and snap.total_value == page_total and snap.total_cost == D(1400)
+    assert snap is not None and snap.total_value == page_total and snap.total_cost == D("1454.50")
     first, last = points[0], points[-1]
     assert last["date"] == today.isoformat() and last["value"] == page_total
     # the money put in is the 10000 deposit; the line starts at 10000 minus the fee drag and ends on the gain
     assert first["cost"] == last["cost"] == D(10000)
     assert last["pnl"] == D("125.50") and first["value"] == D("10125.50")
+    assert pf["total_pnl"] == last["pnl"]  # holdings profit and the history's profit agree
     assert all(p["value"] > 9000 for p in points)  # never a negative-cash dip
 
 
@@ -128,6 +138,7 @@ async def test_buys_without_a_cash_effect_do_not_turn_the_history_into_a_loss(db
     assert pf["cash_balance"] == 0 and pf["net_deposits"] == 0
     last = points[-1]
     assert last["value"] == pf["total_value"] == D(1580)
+    assert pf["invested"] == D("1404.00")  # outside funding at the buy day's rate: same as the timeline
     assert last["cost"] == D("1404.00")  # 1000 CHF + (10 x 50 + 5 fee) USD x 0.80 on that day
     assert last["pnl"] == D("176.00")
     assert points[0]["value"] > 1000  # not -9000

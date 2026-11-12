@@ -25,7 +25,7 @@ from app.services.user_time import get_base_currency, user_today
 _CASH_TYPES = ("dividend", "fee", "interest")
 
 
-class _Fx:
+class Fx:
     """Converts to the base currency at each date's rate and remembers when it had to fall back."""
 
     def __init__(self, base: str, history: dict[str, DatedSeries], current: dict[str, Decimal]) -> None:
@@ -47,7 +47,7 @@ class _Fx:
         return amount / divisor * rate
 
 
-def _history_range(days_needed: int) -> str:
+def history_range(days_needed: int) -> str:
     for limit, name in ((30, "1mo"), (90, "3mo"), (180, "6mo"), (365, "1y"), (730, "2y")):
         if days_needed < limit:
             return name
@@ -61,7 +61,7 @@ async def _current_rate(ccy: str, base: str) -> Decimal | None:
     return to_decimal(rate) if rate is not None else None
 
 
-async def _build_fx(base: str, currencies: set[str], yf_range: str) -> _Fx:
+async def build_fx(base: str, currencies: set[str], yf_range: str) -> Fx:
     history: dict[str, DatedSeries] = {}
     current: dict[str, Decimal] = {}
     for ccy in sorted(currencies - {base}):
@@ -71,7 +71,7 @@ async def _build_fx(base: str, currencies: set[str], yf_range: str) -> _Fx:
         rate = await _current_rate(ccy, base)
         if rate is not None:
             current[ccy] = rate
-    return _Fx(base, history, current)
+    return Fx(base, history, current)
 
 
 async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str, Any]]:
@@ -95,7 +95,7 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
     base = await get_base_currency(db, user_id)
     first_date = all_trades[0].executed_at.date()
     days_needed = ((await user_today(db, user_id)) - first_date).days + 1
-    yf_range = _history_range(days_needed)
+    yf_range = history_range(days_needed)
 
     symbols = {t.symbol for t in all_trades if t.symbol != "CASH"}
     price_history: dict[str, DatedSeries] = {}
@@ -110,9 +110,9 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
             price_history[sym] = DatedSeries(merged)
 
     symbol_currency = {t.symbol: t.currency for t in all_trades if t.symbol != "CASH"}
-    # Subunit codes (GBp) are normalized to their major currency inside `_Fx`: a pence trade
+    # Subunit codes (GBp) are normalized to their major currency inside `Fx`: a pence trade
     # must be divided by 100 and converted at the GBP rate.
-    fx = await _build_fx(base, {normalize_currency(c)[0] for c in symbol_currency.values()}, yf_range)
+    fx = await build_fx(base, {normalize_currency(c)[0] for c in symbol_currency.values()}, yf_range)
 
     all_dates = set(by_day)
     for series in price_history.values():

@@ -6,8 +6,9 @@ price feed on first use), so 1W, 1M, 1Y and ALL are dense without a live call (`
 1D is intraday and comes from the feed. When neither has data the series falls back to the user's own
 trade prices plus the stored quote and says so (`source = trades`, `sparse = true`).
 
-Figures: `value`, `pnl`, `cost_basis` and `today_change` are in the base currency, converted at the
-current exchange rate (see `valuation`); `last_price` and `avg_cost` stay in the instrument currency
+Figures: `value`, `pnl`, `cost_basis` and `today_change` are in the base currency; the cost basis is
+the historical one (what the buys cost, see `cost_basis`), so `pnl` includes the exchange effect, shown
+split as `price_effect` and `currency_effect` for a foreign holding (null for one in the base currency); `last_price` and `avg_cost` stay in the instrument currency
 (`currency`), as do the series closes.
 """
 
@@ -147,7 +148,9 @@ def _combine(rows: list[dict[str, Any]], base: str) -> dict[str, Any]:
     units = sum((r["quantity"] for r in rows), ZERO)
     value = sum((r["market_value"] for r in rows), ZERO)
     pnl = sum((r["unrealized_pnl"] for r in rows), ZERO)
-    cost = value - pnl
+    cost = sum((r["cost_basis"] for r in rows), ZERO)
+    price_parts = [r["price_effect"] for r in rows if r["price_effect"] is not None]
+    currency_parts = [r["currency_effect"] for r in rows if r["currency_effect"] is not None]
     avg = sum((r["avg_cost_price"] * r["quantity"] for r in rows), ZERO) / units if units else None
     change = sum((to_decimal(r["change"]) * r["quantity"] * (r["fx_rate"] or Decimal(1)) for r in rows), ZERO)
     return {
@@ -164,6 +167,8 @@ def _combine(rows: list[dict[str, Any]], base: str) -> dict[str, Any]:
         "avg_cost": quantize_to(avg, "0.000001") if avg is not None else None,
         "cost_basis": cost,
         "pnl": pnl,
+        "price_effect": sum(price_parts, ZERO) if price_parts else None,
+        "currency_effect": sum(currency_parts, ZERO) if currency_parts else None,
         "pnl_pct": pnl / cost * 100 if cost else ZERO,
         "today_change": change,
         "today_change_pct": to_decimal(first["change_pct"]),
@@ -215,6 +220,8 @@ async def holding_detail(db: AsyncSession, user_id: str, symbol: str, range_key:
             "avg_cost": None,
             "cost_basis": ZERO,
             "pnl": ZERO,
+            "price_effect": None,
+            "currency_effect": None,
             "pnl_pct": ZERO,
             "today_change": ZERO,
             "today_change_pct": ZERO,

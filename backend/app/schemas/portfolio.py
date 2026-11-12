@@ -1,6 +1,8 @@
 """Response schemas for portfolio positions, trades, and valuation
 (app.api.endpoints.portfolio / app.services.portfolio)."""
 
+from decimal import Decimal
+
 from pydantic import BaseModel
 
 from app.core.money import MoneyOut
@@ -19,7 +21,11 @@ class PositionOut(BaseModel):
     change: MoneyOut
     change_pct: MoneyOut
     market_value: MoneyOut
-    unrealized_pnl: MoneyOut
+    cost_basis: MoneyOut = Decimal(0)  # base currency, what the held units cost on the days of the buys
+    unrealized_pnl: MoneyOut  # value now minus cost_basis (base currency)
+    # Foreign holdings only: unrealized_pnl = price_effect + currency_effect
+    price_effect: MoneyOut | None = None
+    currency_effect: MoneyOut | None = None
     pnl_pct: MoneyOut
     weight_pct: MoneyOut
     first_bought: str | None
@@ -41,6 +47,8 @@ class PortfolioResponse(BaseModel):
     total_pnl_pct: MoneyOut
     cash_balance: MoneyOut
     net_deposits: MoneyOut
+    # net_deposits plus buys booked without a cash effect: the money put in, the basis of total return
+    invested: MoneyOut = Decimal(0)
     base_currency: str
     fx_rates: dict[str, MoneyOut]
     positions_count: int

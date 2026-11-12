@@ -8,11 +8,13 @@ Currency rules (one place, every portfolio figure follows them):
   (`market.currency.get_fx_rate`, cached five minutes, the reverse pair inverted when only that one
   is listed). When it is unavailable the last rate this process knew is used with a warning; a
   currency never known is left out of the totals with a warning, never treated as 1.0.
-- The cost basis is converted at that same current rate, not at the rate of each purchase day: a
-  holding's profit is its profit in its own currency, translated at today's rate. Cash deposited in
-  the base currency is not touched, so "total return" against net deposits (which does contain the
-  exchange effect) is a different, also consistent, number. `value-timeline` and the snapshots
-  value each day at that day's rate and use the trade's recorded cash effect.
+- The cost basis is what the holding cost in the base currency on the day of each buy (the trade's
+  recorded cash effect, else the buy day's rate; average cost method, see `cost_basis`). Profit is
+  the value now minus that cost, so it contains the exchange effect: `price_effect` (price change at
+  the rate of the purchase) and `currency_effect` (rate change on the value now) split it for a
+  holding in a foreign currency. A position whose quantity no longer matches its trade log (edited
+  by hand) falls back to its average cost price at the current rate. The headline, the holding card
+  and `value-timeline` therefore agree.
 - `total_value` is the holdings only; the cash balance is reported beside it (`cash_balance`) and
   snapshots, the timeline and the page headline are holdings plus cash.
 
@@ -37,6 +39,7 @@ from app.services.market import daily_closes
 from app.services.market.currency import get_cached_fx_rate, get_fx_rate
 from app.services.market.prices import get_history, get_quotes_batch
 from app.services.market.quote_store import last_price_major, load_quotes
+from app.services.portfolio import cost_basis
 from app.services.user_time import get_base_currency, user_today
 
 # A position is flagged `price_stale` when its live quote fetch failed *this
@@ -144,6 +147,25 @@ async def _fx_rates_for_positions(
     return fx_rates, excluded_currencies, warnings
 
 
+def _effects(
+    p: StockPosition,
+    last: Decimal | None,
+    cost: Decimal,
+    pnl: Decimal,
+    base: str,
+    unavailable: bool,
+) -> tuple[Decimal | None, Decimal | None]:
+    """Split a foreign holding's profit: the price change valued at the rate of the purchase, and
+    the rest, which is the exchange rate moving on the value now. None for a holding in the base
+    currency (it has no currency effect) or without a usable rate."""
+    native_cost = p.avg_cost_price * p.quantity
+    if p.currency == base or unavailable or not native_cost or not cost:
+        return None, None
+    rate_at_cost = cost / native_cost
+    price = ((last if last is not None else p.avg_cost_price) - p.avg_cost_price) * p.quantity * rate_at_cost
+    return price, pnl - price
+
+
 async def build_holdings_payload(
     db: AsyncSession, user_id: str, positions: Sequence[StockPosition]
 ) -> dict[str, Any]:
@@ -193,10 +215,15 @@ async def build_holdings_payload(
         live = quotes.get(p.symbol)
         return to_decimal(live["price"]) if live else last_price_major(stored.get(p.symbol))
 
+    historic_cost = await cost_basis.position_bases(db, user_id, stock_positions, base, fx_rates)
     valued = []
     for p in stock_positions:
         mv = to_base((price_now(p) or p.avg_cost_price) * p.quantity, p.currency)
-        cost = to_base(p.avg_cost_price * p.quantity, p.currency)
+        cost = (
+            historic_cost[p.id]
+            if p.id in historic_cost and p.currency not in excluded_currencies
+            else to_base(p.avg_cost_price * p.quantity, p.currency)
+        )
         valued.append((p, mv, cost))
 
     total_value = sum((mv for _, mv, _ in valued if mv is not None), ZERO)
@@ -234,15 +261,16 @@ async def build_holdings_payload(
 
     now = utcnow()
     pos_list = []
-    for p, mv_base, _cost_base in valued:
+    for p, mv_base, cost_base in valued:
         q_data = quotes.get(p.symbol, {})
         fx = fx_rates.get(p.currency, Decimal(1))
         td = trade_dates.get(p.symbol, {})
         fx_unavailable = mv_base is None
         mv_base = mv_base or ZERO
         last = price_now(p)
-        unrealized = (last - p.avg_cost_price) * p.quantity if last is not None else ZERO
-        pnl_base = to_base(unrealized, p.currency) or ZERO
+        cost_now = cost_base or ZERO
+        pnl_base = mv_base - cost_now if not fx_unavailable else ZERO
+        price_effect, currency_effect = _effects(p, last, cost_now, pnl_base, base, fx_unavailable)
         stored_row = stored.get(p.symbol)
         last_price_at = _as_aware_utc(stored_row.as_of) if stored_row else None
         is_stale = p.symbol in failed_symbols and (
@@ -262,10 +290,11 @@ async def build_holdings_payload(
                 "change": to_decimal(q_data.get("change", 0)),
                 "change_pct": to_decimal(q_data.get("change_pct", 0)),
                 "market_value": mv_base,
+                "cost_basis": cost_now,
                 "unrealized_pnl": pnl_base,
-                "pnl_pct": ((last or p.avg_cost_price) / p.avg_cost_price - 1) * 100
-                if p.avg_cost_price
-                else ZERO,
+                "price_effect": price_effect,
+                "currency_effect": currency_effect,
+                "pnl_pct": pnl_base / cost_now * 100 if cost_now else ZERO,
                 "weight_pct": (mv_base / total_value * 100) if total_value else ZERO,
                 "first_bought": td.get("first_buy"),
                 "trade_count": td.get("trades", 0),
@@ -306,6 +335,7 @@ async def get_portfolio(db: AsyncSession, user_id: str) -> dict[str, Any]:
             "total_pnl_pct": ZERO,
             "cash_balance": ZERO,
             "net_deposits": ZERO,
+            "invested": ZERO,
             "base_currency": base,
             "fx_rates": {},
             "positions_count": 0,
@@ -342,10 +372,16 @@ async def get_portfolio(db: AsyncSession, user_id: str) -> dict[str, Any]:
         )
     )
     net_deposits = to_decimal(dep_result.scalar()) - to_decimal(wd_result.scalar())
+    # Money put in: deposits plus what buys booked without a cash effect cost from outside (the same
+    # rule as the value timeline), so such a buy is not counted as profit.
+    outside = await cost_basis.user_outside_funding(
+        db, user_id, base, {c: to_decimal(r) for c, r in payload["fx_rates"].items()}
+    )
 
     return {
         **payload,
         "net_deposits": net_deposits,
+        "invested": net_deposits + outside,
         "base_currency": base,
         "positions_count": len(payload["positions"]),
     }

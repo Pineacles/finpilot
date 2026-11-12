@@ -114,6 +114,17 @@ TEST_ORIGIN = "http://localhost:3000"
 
 
 @pytest.fixture(autouse=True)
+def _no_live_fx_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cost basis asks the feed for the exchange rate of a buy day: tests never reach it unless
+    they patch `get_fx_history` themselves."""
+
+    async def nothing(from_ccy: str, to_ccy: str, range: str = "1y") -> dict:
+        return {}
+
+    monkeypatch.setattr("app.services.portfolio.cost_basis.get_fx_history", nothing)
+
+
+@pytest.fixture(autouse=True)
 def _auth_test_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Allowed browser origin for the CSRF check, and rate limiting off unless a test turns it on."""
     from app.core.ratelimit import limiter
