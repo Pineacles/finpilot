@@ -50,7 +50,9 @@ async def set_password(db: AsyncSession, user: User, new_password: str) -> None:
     await end_all_sessions(db, user)
 
 
-async def set_new_password(db: AsyncSession, user: User, keep: UserSession, new_password: str) -> None:
-    """New hash for a signed-in user's own change: every other session ends, `keep` stays signed in."""
+async def set_new_password(db: AsyncSession, user: User, keep: UserSession, new_password: str) -> str:
+    """New hash for a signed-in user's own change: every other session ends, `keep` stays signed in
+    under a NEW token (returned: the caller sets it as the cookie). The old token is dead."""
     user.password_hash = await hash_password_async(new_password)
     await end_other_sessions(db, user, keep)
+    return await sessions.rotate_token(db, keep)

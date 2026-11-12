@@ -212,3 +212,33 @@ async def test_recovery_codes_session_and_origin(clock, auth_client, client):
     assert (await client.post("/api/auth/recovery-codes", json=body, headers=ORIGIN)).status_code == 401
     auth_client.headers.pop("Origin")
     assert (await auth_client.post("/api/auth/recovery-codes", json=body)).status_code == 403
+
+
+async def test_change_password_rotates_the_kept_session_token(clock, auth_client, db):
+    """A token that leaked before the change must be dead; the kept session continues on a new one."""
+    from app.services.auth import sessions
+
+    owner = auth_client.user
+    old_token = next(c.value for c in auth_client.cookies.jar if c.name == sessions.cookie_name())
+    assert old_token
+    resp = await auth_client.post("/api/auth/password", json=pw(owner))
+    assert resp.status_code == 204
+    set_cookie = resp.headers.get("set-cookie", "")
+    assert (
+        sessions.cookie_name() in set_cookie and "HttpOnly" in set_cookie and "SameSite=strict" in set_cookie
+    )
+    new_token = resp.cookies.get(sessions.cookie_name())
+    assert new_token and new_token != old_token
+
+    def with_cookie(token):
+        return httpx.AsyncClient(
+            transport=auth_client._transport, base_url="https://test", cookies={sessions.cookie_name(): token}
+        )
+
+    kept, thief = with_cookie(new_token), with_cookie(old_token)
+    assert (await kept.get("/api/auth/me")).status_code == 200  # the new cookie works
+    assert (await thief.get("/api/auth/me")).status_code == 401  # the old token is dead
+    await kept.aclose()
+    await thief.aclose()
+    rows = (await db.execute(select(UserSession).where(UserSession.user_id == owner.id))).scalars().all()
+    assert len(rows) == 1

@@ -86,6 +86,15 @@ async def create_session(
     return token, row
 
 
+async def rotate_token(db: AsyncSession, row: UserSession) -> str:
+    """Give the session a fresh random token (the old one stops working at once) and return it.
+    Used when the credentials change, so a token that leaked before the change is dead."""
+    token = new_session_token()
+    row.token_hash = sha256_hex(token)
+    await db.flush()
+    return token
+
+
 def cookie_max_age(row: UserSession, now: dt.datetime) -> int:
     return max(1, int((row.expires_at - now).total_seconds()))
 
