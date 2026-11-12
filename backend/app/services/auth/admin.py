@@ -9,16 +9,17 @@ import re
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock, totp
 from app.core.money import default_currency
 from app.core.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, hash_password_async
 from app.models.agent_key import AgentKey
+from app.models.audit import AuditLog
 from app.models.enums import ActorKind
 from app.models.user import LoginFailure, RecoveryCode, User
-from app.services import audit, defaults
+from app.services import audit, classifier, defaults
 from app.services.actor import Actor
 from app.services.auth import agent_keys, login, totp_setup
 from app.services.auth.users import (
@@ -113,10 +114,17 @@ async def create_user(
 
 
 async def delete_user(db: AsyncSession, user: User) -> str:
-    """Delete the user; the database cascades remove everything they own. The audit row
-    keeps no user id (the column is nulled for old rows too) but names the address.
-    Returns the deleted user's id."""
+    """Delete the user; the database cascades remove everything they own. The user's audit rows
+    keep their action and time but lose their before/after payloads (the column `user_id` is
+    nulled by the cascade), and one tombstone row names the address and the delete event. The
+    in-process classifier model for the user is evicted. Returns the deleted user's id."""
     user_id, email = user.id, user.email
+    await db.execute(
+        update(AuditLog)
+        .where(or_(AuditLog.user_id == user_id, AuditLog.actor_email == email))
+        .values(before=None, after=None)
+    )
+    classifier.evict_cached_model(user_id)
     await db.execute(delete(User).where(User.id == user_id))
     db.expunge(user)
     await audit.record(

@@ -23,6 +23,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.categorization import Category
+from app.models.enums import TransactionStatus
 from app.models.ledger import Transaction
 
 logger = logging.getLogger(__name__)
@@ -45,9 +46,14 @@ def _model_path(user_id: str) -> Path:
     return MODEL_DIR / f"classifier_{user_id}.pkl"
 
 
+def evict_cached_model(user_id: str) -> None:
+    """Drop the in-process copy of the user's model (the file, if any, is `remove_model`'s)."""
+    _model_cache.pop(user_id, None)
+
+
 def remove_model(user_id: str) -> bool:
     """Delete the user's stored model file and cached copy. True when a file was removed."""
-    _model_cache.pop(user_id, None)
+    evict_cached_model(user_id)
     path = _model_path(user_id)
     try:
         path.unlink()
@@ -69,6 +75,9 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
             and_(
                 Transaction.user_id == user_id,
                 Transaction.category_id.isnot(None),
+                # Void rows (expired, contradicted or deleted by the user) are not evidence.
+                Transaction.status != TransactionStatus.VOID.value,
+                Transaction.void_reason.is_(None),
             )
         )
     )

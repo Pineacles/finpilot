@@ -418,3 +418,36 @@ async def test_agent_key_cli_expiry_default_and_no_expiry(db):
     assert dflt.expires_at is not None and forever.expires_at is None
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args([*base, "--name", "x", "--expires-days", "5", "--no-expiry"])
+
+
+async def test_delete_user_redacts_audit_payloads_and_evicts_the_model(db):
+    from app.services import classifier as classifier_svc
+
+    await make_user(db)
+    owner = (await db.execute(select(User).where(User.email == EMAIL))).scalar_one()
+    await audit.record(
+        db,
+        action="transaction.update",
+        actor_kind=cli.context.ActorKind.USER,
+        user_id=owner.id,
+        before={"merchant": "Private Clinic"},
+        after={"merchant": "Private Clinic Zurich", "notes": "secret"},
+    )
+    classifier_svc._model_cache[owner.id] = (object(), {})  # type: ignore[assignment]
+    assert (await run(db, ["delete-user", "--email", EMAIL, "--yes"])).code == 0
+    assert owner.id not in classifier_svc._model_cache
+    leftovers = (
+        (
+            await db.execute(
+                select(AuditLog).where(
+                    (AuditLog.actor_email == EMAIL) | (AuditLog.action == "transaction.update")
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert leftovers and all(r.before is None and r.after is None for r in leftovers)
+    assert "Private Clinic" not in str([(r.before, r.after) for r in leftovers])
+    tombstone = (await db.execute(select(AuditLog).where(AuditLog.action == "user.delete"))).scalar_one()
+    assert tombstone.actor_email == EMAIL and tombstone.user_id is None

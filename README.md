@@ -61,6 +61,10 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
 Login lockout: five failed password or TOTP attempts lock new logins for that account for 15 minutes (the lock never grows; failures are forgotten after 24 hours; signed-in sessions are unaffected). To end a lock at once run `python -m app.cli unlock-user --email you@example.com` (the CLI ships with the user lifecycle package).
 
 Privacy: AI categorization sends merchant names, amounts and descriptions to the AI endpoint you configure, and Yahoo Finance receives the tickers you hold.
+Deleting a user (`python -m app.cli delete-user`) removes everything they own and blanks the
+before/after payloads of their audit rows; one row naming the address and the delete event remains.
+Data that was deleted still lives on in the encrypted database backups until those backups age out
+(see the backup retention in `backup/README.md`); restoring an old backup brings it back.
 
 Architecture, data model and integrations are described in [docs/architecture.md](docs/architecture.md).
 
