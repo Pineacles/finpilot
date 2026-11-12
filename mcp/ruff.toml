@@ -1,0 +1,10 @@
+# The MCP server is a standalone, dependency-free script with unittest-style tests: it extends the
+# backend rules and relaxes only what does not fit a script that must run without installing anything.
+extend = "../backend/pyproject.toml"
+
+[lint]
+extend-ignore = [
+    "PT009", "PT027",  # unittest assertions in the unittest-style tests
+    "E501",            # long literal fixtures and messages written for a model to read
+    "S101", "S105", "S106", "S603", "S404",  # asserts, fixture keys and the protocol test's child process
+]

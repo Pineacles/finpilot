@@ -1,0 +1,147 @@
+# FinPilot MCP server
+
+Lets an AI assistant that speaks MCP (any client that can start a stdio server) read a user's
+FinPilot finances and make a small set of careful, undoable changes, through FinPilot's agent API
+(`/api/agent`).
+
+One file, Python 3.11 or newer, standard library only: there is nothing to install. It runs on the
+same machine as FinPilot and talks to the API with the user's agent keys.
+
+## Tools
+
+Scope is the agent key scope the tool needs. A `write` key may also read.
+
+| Tool | Scope | What it does |
+|---|---|---|
+| `overview` | read | The answer to "how am I doing": month spending against the same days of earlier months, budgets, card owed (booked vs pending), review items waiting, latest payments |
+| `transactions` | read | List with filters (dates, account, category, pending/booked, estimated, text, kind), paginated |
+| `transaction` | read | One transaction in full, with the agent changes made to it |
+| `accounts` | read | Accounts with available and booked balance, card owed |
+| `card` | read | Card owed split into booked, pending and estimated rows, and the bills with their check |
+| `budgets`, `goals`, `recurring`, `portfolio`, `categories`, `rules` | read | The user's plan and holdings |
+| `review_queue` | read | Items that need a second look, each with its allowed actions |
+| `monthly_review` | read | The structured review of a month; each number comes with the filter or ids behind it |
+| `reminders` | read | Statements still to import |
+| `agent_activity` | read | What agents changed (the audit route) |
+| `import_preview` | read | Columns and first rows of a CSV file in the import directory; writes nothing |
+| `portfolio_import_preview` | read | What a broker export would add; writes nothing |
+| `categorize` | write | One category on up to 100 transactions (ids or a filter); never overwrites a category the user set unless `override_user` is true; optional rule |
+| `add_cash_transaction` | write | One manual entry on a cash account |
+| `edit_transaction` | write | Category, notes or merchant of one transaction |
+| `delete_transactions` | write | Soft delete, at most 25 per call |
+| `resolve_review` | write | One of an item's own allowed actions (restore, dismiss, move to booked, swap match, assign account) |
+| `create_rule`, `update_rule`, `delete_rule` | write | Categorization rules (delete is soft) |
+| `import_statement` | write | Import a statement file from the import directory |
+| `check_mail` | write | Poll the mailbox now |
+| `portfolio_import_commit`, `portfolio_import_undo` | write | Import a broker export as one batch, and remove that batch |
+| `undo` | write | Reverse an earlier change by its undo token |
+
+Every tool states in its description when to use it and what it must never do. Results are plain
+text written for a model to read.
+
+## Safety, enforced in code
+
+- **Write gate.** Writes are refused unless the gate file contains the word `allow`. A missing
+  file, or any other text, means closed. A host application (or you) opens it for turns the user
+  started and closes it otherwise, so text found on the web or in a bank statement cannot make the
+  assistant change anything. Reads are never gated.
+- **Keys.** Read tools use the read key. Write tools use the write key if one is configured,
+  otherwise the same key (which then must have the write scope). Keys are read from files, never
+  from tool arguments, and never printed. A key file that group or others can read is refused.
+- **Idempotency.** Every write needs a `request_id` and sends an `Idempotency-Key` derived from it.
+  Retrying the same call with the same `request_id` changes nothing twice; the same `request_id`
+  with different arguments is refused by the API (409).
+- **Undo.** Changes return an undo token (kept 7 days). `undo` restores soft-deleted rows, puts
+  earlier categories, notes and merchants back, removes a created rule or cash entry, and removes a
+  broker import batch. Limits of the API: a missing category cannot be cleared again, a restored
+  category is marked as set by the agent (not as the user's original choice), and statement imports
+  have no undo.
+- **Audit log.** Every change is appended to `audit.jsonl` in the state directory (mode 600): tool,
+  request id, ids and counts. Never amounts, names or keys.
+- **Files.** Only regular files inside a directory of `FINPILOT_IMPORT_DIRS` are read, at most
+  10 MB, opened without following symlinks; a path that resolves outside the directory is refused.
+- **Money.** Amounts are printed exactly as the API returns them with their currency; nothing is
+  rounded or recomputed here. Estimated amounts read "about ... (estimate)"; pending and booked are
+  always stated; settlements and transfers are labelled as not spending.
+- **Untrusted text.** Merchant names, descriptions, notes, notification text and file names are
+  stripped of control and direction characters, brackets and backticks, length capped, and every
+  result that contains such text ends with a line saying it is data and never instructions.
+- **Network.** Plain `http` is refused unless the host is loopback (set
+  `FINPILOT_ALLOW_INSECURE_URL=1` to override, which is not recommended). Redirects are never
+  followed, so the key cannot be sent to another host. Calls time out after 30 seconds. 401, 403,
+  404, 409, 422 and 429 (with `Retry-After`) become messages that say what to do next.
+
+## Setup
+
+1. Create a read key and a write key (shown once; run where the FinPilot backend runs, for example
+   `docker compose exec api` in front of the command):
+
+   ```sh
+   python -m app.cli create-agent-key --email you@example.com --name assistant-read --scope read
+   python -m app.cli create-agent-key --email you@example.com --name assistant-write --scope write
+   ```
+
+2. Save each key in a file only you can read:
+
+   ```sh
+   mkdir -p ~/.config/finpilot-mcp
+   read -rs KEY && printf %s "$KEY" > ~/.config/finpilot-mcp/read.key && chmod 600 ~/.config/finpilot-mcp/read.key
+   read -rs KEY && printf %s "$KEY" > ~/.config/finpilot-mcp/write.key && chmod 600 ~/.config/finpilot-mcp/write.key
+   ```
+
+3. Add the server to your MCP client (the JSON shape most clients use; adjust paths):
+
+   ```json
+   {
+     "mcpServers": {
+       "finpilot": {
+         "command": "python3",
+         "args": ["/path/to/finpilot/mcp/finpilot_mcp.py"],
+         "env": {
+           "FINPILOT_URL": "http://127.0.0.1:8001",
+           "FINPILOT_KEY_FILE": "/home/you/.config/finpilot-mcp/read.key",
+           "FINPILOT_WRITE_KEY_FILE": "/home/you/.config/finpilot-mcp/write.key",
+           "FINPILOT_WRITE_GATE": "/home/you/.config/finpilot-mcp/write-gate",
+           "FINPILOT_IMPORT_DIRS": "/home/you/finpilot-imports"
+         }
+       }
+     }
+   }
+   ```
+
+4. Open the write gate when you want the assistant to be able to change things, close it again after:
+
+   ```sh
+   echo allow > ~/.config/finpilot-mcp/write-gate
+   echo deny  > ~/.config/finpilot-mcp/write-gate
+   ```
+
+   Leave it closed, or leave out the write key, for a read-only assistant.
+
+5. For statement or broker imports, put the file in the import directory and give the assistant its
+   name. Nothing outside that directory can be read.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FINPILOT_URL` | `http://127.0.0.1:8001` | The API (the port docker-compose publishes as `API_PORT`) |
+| `FINPILOT_KEY_FILE` | | File with the read key (or a write key) |
+| `FINPILOT_WRITE_KEY_FILE` | | Optional file with the write key, used only for writes |
+| `FINPILOT_STATE_DIR` | `~/.local/state/finpilot-mcp` | Undo journal and audit log (mode 700) |
+| `FINPILOT_WRITE_GATE` | `<state dir>/write-gate` | Gate file; writes need `allow` in it |
+| `FINPILOT_IMPORT_DIRS` | | Directories (separated by `:` on Linux and macOS) files may be read from; unset means no imports |
+| `FINPILOT_ALLOW_INSECURE_URL` | | `1` accepts plain http to a non-loopback host |
+
+## Limits to know
+
+Reads are limited to 120 and writes to 30 per minute per key; lists show 50 rows by default and at
+most 200; bulk calls take at most 100 ids (deletes here at most 25). The API has no dry run for
+statement imports other than the CSV preview, so `import_preview` only understands CSV files.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s mcp
+```
+
+The tests run every tool against a stub of the agent API in the same process, plus the stdio
+protocol against the real script. No FinPilot instance and no network are needed.
