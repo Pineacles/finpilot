@@ -25,12 +25,34 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
 - `api/endpoints/`: `auth`, `dashboard` (overview, accounts), `transactions`, `finance` (budgets,
   goals, milestones, recurring, cashflow), `portfolio`, `watchlist`, `merchants`, `categorize`,
   `csv_import` (the old import routes, same response keys), `imports` (`/api/imports`),
-  `connectors`, `review`, `stats`, `sync`, `user_settings`, `portfolio_sharing`
+  `connectors`, `review`, `stats`, `sync`, `user_settings`, `portfolio_holdings`, `portfolio_sharing`
   (public share), `portfolio_import` (broker export import), `docs`, and the `agent/` package (the agent API, one router per area).
 - `services/`: `imports` (upload entry point and batch history), categorization (`categorization`
   rule chain, `rules`, `ai_categorize`, `classifier`, `merchant_service`, `defaults`), `review`,
   `accounts` (balances), `stats`, `recurring_detection`, `portfolio`, `market`, `budget_service`,
   `url_guard`, `settings`.
+- Session routes added for the redesigned frontend (all browser session, cookie and CSRF check, rows
+  scoped to the user):
+  - `GET /api/dashboard/month-summary`: the month tile. Spent this month (booked and pending,
+    transfers and card bill settlements out), card bills owed per card (the `owed` logic of
+    `services/accounts.card_owed`), fixed items due before payday (recurring expenses), safe to
+    spend. Needs the settings `payday` (1 to 31; weekend moves to the Friday before, short months
+    clamp) and `monthly_spending_plan`; unset ones come back null and are listed in `needs_setup`.
+    Code: `services/month_summary.py`.
+  - `GET /api/dashboard/accounts/reconcile-status`: balanced, unverified, gap or mismatch per bank and
+    card account with the statements behind it, read from what `ingest/reconcile.py` and the card
+    bills already store (`services/reconcile_status.py`).
+  - `GET /api/dashboard/portfolio/holdings/{symbol}?range=1D|1W|1M|1Y|ALL`: one holding with units,
+    value, average cost, cost basis, P/L, today's change, weight, dividends, the price series and
+    its trades and dividends as chart markers (`services/portfolio/holding.py`). The series comes
+    from the price feed; when that has nothing it falls back to trade prices and says so.
+  - `PATCH` and `DELETE /api/dashboard/portfolio/trades/{id}`: edit or delete a trade; positions and
+    cash are rebuilt from the trade log, an edit that would oversell is refused with 409.
+  - `GET /api/dashboard/stats/spending-by-month?months=N&level=category|parent` and
+    `GET /api/dashboard/stats/net-worth?days=N` (`services/stats_trend.py`).
+  - `PATCH /api/dashboard/categories/{id}`; `color_index` (0 to 5, the six data hues) on categories
+    and on portfolio positions (`PATCH /api/dashboard/portfolio/{position_id}`), assigned to the
+    least used index on create (`services/colors.py`).
 - `mail/`: the IMAP mail reader (`imap_client`, `dkim`, `mime`, `config`, `reader`), see `docs/mail-reader.md`.
 - `ingest/`: the statement pipeline and the live notification ingest (see below).
 - `connectors/`: pure statement parsers (no database, network or clock) behind one contract in
@@ -69,6 +91,7 @@ constraint and index list is in `docs/revival-plan.md`, section A.
 | `stock_positions`, `stock_transactions`, `portfolio_snapshots` | Holdings, trades, value history. The trade log is the source of truth: `services/portfolio/ledger.py` rebuilds a position (weighted-average cost) and the account's CASH position (sum of `cash_amount`) from it. Imported rows carry `source`, `external_ref` (the broker's id plus the kind, else a content hash) and `import_batch_id` |
 | `quotes` | Latest market price per symbol (market data, not user-owned) |
 | `symbol_classifications` | Asset type per symbol (auto, user or agent override) |
+| `holding_colors` | Data hue (0 to 5) per user and symbol; survives a full sell |
 | `watchlist_items` | Tracked tickers |
 | `import_profiles` | Saved column mappings for generic CSV import |
 | `user_settings` | Per-user key/value settings; sensitive values are encrypted at rest. `portfolio_symbol_map` holds the user's broker-symbol overrides |
