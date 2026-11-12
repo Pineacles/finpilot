@@ -1936,3 +1936,5 @@ before release.
 | P2-02 | the occurrence counter is per statement: identical same-day payments split across two overlapping statements collapse into one (P2-04 must count existing ledger keys) |
 | P1-09 | the outbound URL guard resolves DNS once; pinning the resolved address needs every caller changed |
 | P1-07 | the lockout's last-failure time is read from the newest failure row in the audit log; pruning the audit log would change lockout behaviour |
+| P2-09 | editing or deleting a trade, and writes for budgets, goals, milestones, recurring, merchants and watchlist, have no dashboard (session) route for some and no agent route for any: the new frontend needs session routes for trade edit/delete; decide which of the others the agent gets back |
+| P2-09 | statement reminders skip accounts without an institution (generic CSV accounts); review sums add mixed-currency amounts as stored |
