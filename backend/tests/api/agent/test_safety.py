@@ -14,6 +14,18 @@ from app.services.agent import limits, ratelimit
 from tests.api.agent import helpers
 
 
+async def owned_count(db, model, user_id):
+    """Rows of `model` that belong to this user. Never count a whole table: other tests, or another
+    run on the same database, may have rows of their own in it."""
+    stmt = select(func.count()).select_from(model).where(model.user_id == user_id)
+    return (await db.execute(stmt)).scalar_one()
+
+
+async def owned_idempotency_rows(db, user_id):
+    rows = await db.execute(select(AgentIdempotency).where(AgentIdempotency.user_id == user_id))
+    return rows.scalars().all()
+
+
 async def setup_rows(db, client, n=3, **kw):
     acct = await helpers.account(db, client.user.id)
     rows = [
@@ -58,7 +70,7 @@ async def test_categorize_is_all_or_nothing(db, agent_client):
     for row in rows:
         await db.refresh(row)
         assert row.category_id is None
-    assert (await db.execute(select(func.count()).select_from(AuditLog))).scalar_one() == 0
+    assert await owned_count(db, AuditLog, client.user.id) == 0
 
     ok = await client.post(
         "/api/agent/transactions/categorize",
@@ -99,7 +111,14 @@ async def test_delete_is_all_or_nothing_and_soft(db, agent_client):
     assert restored.status_code == 200 and restored.json()["status"] == "booked"
     await db.refresh(rows[0])
     assert rows[0].status == "booked"
-    actions = [a for (a,) in (await db.execute(select(AuditLog.action).order_by(AuditLog.id))).all()]
+    actions = [
+        a
+        for (a,) in (
+            await db.execute(
+                select(AuditLog.action).where(AuditLog.user_id == client.user.id).order_by(AuditLog.id)
+            )
+        ).all()
+    ]
     assert actions == ["transaction.delete", "review.restore"]
 
 
@@ -215,7 +234,14 @@ async def test_rules_crud_is_audited_and_delete_is_soft(db, agent_client):
     assert [i for i in (await client.get("/api/agent/review")).json()["items"] if i["kind"] == "rule"] == []
     back = await client.patch(f"/api/agent/rules/{rule_id}", json={"enabled": True})
     assert back.json()["enabled"] is True and back.json()["disabled_reason"] is None
-    actions = [a for (a,) in (await db.execute(select(AuditLog.action).order_by(AuditLog.id))).all()]
+    actions = [
+        a
+        for (a,) in (
+            await db.execute(
+                select(AuditLog.action).where(AuditLog.user_id == client.user.id).order_by(AuditLog.id)
+            )
+        ).all()
+    ]
     assert actions == ["rule.create", "rule.update", "rule.delete", "rule.update"]
 
 
@@ -253,8 +279,8 @@ async def test_same_key_same_body_returns_the_first_result(db, agent_client):
     again = await client.post("/api/agent/transactions", json=body, headers=headers)
     assert first.status_code == again.status_code == 201
     assert again.json() == first.json()
-    assert (await db.execute(select(func.count()).select_from(Transaction))).scalar_one() == 1
-    assert (await db.execute(select(func.count()).select_from(AuditLog))).scalar_one() == 1
+    assert await owned_count(db, Transaction, client.user.id) == 1
+    assert await owned_count(db, AuditLog, client.user.id) == 1
 
 
 async def test_same_key_different_body_is_409_and_only_hashes_are_stored(db, agent_client):
@@ -265,8 +291,8 @@ async def test_same_key_different_body_is_409_and_only_hashes_are_stored(db, age
     assert (await client.post("/api/agent/transactions", json=body, headers=headers)).status_code == 201
     other = await client.post("/api/agent/transactions", json={**body, "amount": "-9.00"}, headers=headers)
     assert other.status_code == 409
-    assert (await db.execute(select(func.count()).select_from(Transaction))).scalar_one() == 1
-    (row,) = (await db.execute(select(AgentIdempotency))).scalars().all()
+    assert await owned_count(db, Transaction, client.user.id) == 1
+    (row,) = await owned_idempotency_rows(db, client.user.id)
     assert len(row.key_hash) == 64 and len(row.request_hash) == 64
     assert "plain-secret-key-123" not in repr((row.key_hash, row.request_hash, row.response))
     # another key is another operation
@@ -284,12 +310,12 @@ async def test_idempotency_key_expires_after_a_day_and_must_be_sane(db, agent_cl
     body = {"account_id": cash.id, "date": "2026-03-02", "merchant": "Bakery", "amount": "-4.50"}
     headers = {"Idempotency-Key": "daily"}
     assert (await client.post("/api/agent/transactions", json=body, headers=headers)).status_code == 201
-    (row,) = (await db.execute(select(AgentIdempotency))).scalars().all()
+    (row,) = await owned_idempotency_rows(db, client.user.id)
     row.created_at = row.created_at - dt.timedelta(hours=limits.IDEMPOTENCY_HOURS + 1)
     await db.flush()
     again = await client.post("/api/agent/transactions", json=body, headers=headers)
     assert again.status_code == 201  # the window is over: it is a new request
-    assert (await db.execute(select(func.count()).select_from(Transaction))).scalar_one() == 2
+    assert await owned_count(db, Transaction, client.user.id) == 2
     assert (
         await client.post("/api/agent/transactions", json=body, headers={"Idempotency-Key": "x" * 129})
     ).status_code == 422
@@ -303,7 +329,7 @@ async def test_a_failed_write_stores_nothing_and_can_be_retried(db, agent_client
     assert (
         await client.post("/api/agent/transactions/categorize", json=body, headers=headers)
     ).status_code == 404
-    assert (await db.execute(select(func.count()).select_from(AgentIdempotency))).scalar_one() == 0
+    assert await owned_count(db, AgentIdempotency, client.user.id) == 0
 
 
 # --- pagination and rate limits ------------------------------------------------------------------
