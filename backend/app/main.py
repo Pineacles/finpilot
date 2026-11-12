@@ -18,6 +18,7 @@ from app.api.endpoints import (
     ingest,
     merchants,
     portfolio,
+    portfolio_holdings,
     portfolio_import,
     portfolio_sharing,
     review,
@@ -82,6 +83,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(agent_keys.router)
     app.include_router(dashboard.router)
     app.include_router(portfolio.router)
+    app.include_router(portfolio_holdings.router)
     app.include_router(portfolio_import.router)
     app.include_router(sync.router)
     app.include_router(transactions.router)

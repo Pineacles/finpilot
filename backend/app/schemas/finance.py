@@ -13,7 +13,17 @@ class CategoryCreate(BaseModel):
     type: Literal["income", "expense", "transfer"] = "expense"
     icon: str | None = None
     color: str | None = None
+    color_index: int | None = Field(default=None, ge=0, le=5)  # data hue; left out = least used
     parent_id: str | None = None
+
+
+class CategoryUpdate(BaseModel):
+    """Fields left out stay as they are."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    icon: str | None = None
+    color: str | None = None
+    color_index: int | None = Field(default=None, ge=0, le=5)
 
 
 class CategoryResponse(BaseModel):
@@ -22,6 +32,7 @@ class CategoryResponse(BaseModel):
     type: str
     icon: str | None
     color: str | None
+    color_index: int | None = None  # one of the six data hues (0 to 5)
     parent_id: str | None
 
     model_config = {"from_attributes": True}

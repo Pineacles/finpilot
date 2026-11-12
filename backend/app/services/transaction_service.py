@@ -9,17 +9,19 @@ from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import ColumnElement, and_, desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.core.errors import NotFound
+from app.core.errors import Conflict, NotFound
 from app.core.sql import LIKE_ESCAPE, escape_like
 from app.ingest import reconcile, settle
 from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
 from app.models.ledger import Transaction
-from app.schemas.finance import TransactionCreate, TransactionResponse, TransactionUpdate
+from app.schemas.finance import CategoryUpdate, TransactionCreate, TransactionResponse, TransactionUpdate
+from app.services import colors
 from app.services.merchant_patterns import set_patterns
 from app.services.ownership import NotOwnedError, check_owned, get_owned, get_owned_many
 from app.services.stats import counts_in_flow, income_amount, is_spending_row
@@ -527,8 +529,30 @@ async def list_categories(db: AsyncSession, user_id: str) -> list[Category]:
 
 async def create_category(db: AsyncSession, user_id: str, body) -> Category:
     await check_owned(db, Category, user_id, body.parent_id)
-    cat = Category(user_id=user_id, **body.model_dump())
+    fields = body.model_dump()
+    if fields.get("color_index") is None:
+        fields["color_index"] = await colors.next_category_color(db, user_id)
+    cat = Category(user_id=user_id, **fields)
     db.add(cat)
     await db.commit()
+    await db.refresh(cat)
+    return cat
+
+
+async def update_category(db: AsyncSession, user_id: str, category_id: str, body: CategoryUpdate) -> Category:
+    """Rename a category or change its icon, colour or data hue; fields left out stay."""
+    cat = await get_owned(db, Category, user_id, category_id)
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("name") is None:
+        changes.pop("name", None)
+    if "color_index" in changes:
+        colors.check_index(changes["color_index"])
+    for field, value in changes.items():
+        setattr(cat, field, value)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise Conflict("A category with this name already exists here") from None
     await db.refresh(cat)
     return cat

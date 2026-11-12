@@ -13,6 +13,8 @@ on first read (a plain key/value table needs no schema migration for a
 rename like this).
 """
 
+from decimal import Decimal, InvalidOperation
+
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +56,11 @@ SETTING_KEYS = {
     "mail_trusted_authserv": None,  # authserv-id(s) of the mailbox provider, comma separated
     # Day of the month (1 to 28) from which a missing statement of the previous month is reminded; empty = 5.
     "statement_reminder_day": None,
+    # Month tile (design 15): the day of the month money arrives (1 to 31; a weekend moves to the
+    # Friday before, a short month clamps to its last day) and the monthly spending plan in the base
+    # currency. Empty = not set up yet.
+    "payday": None,
+    "monthly_spending_plan": None,
     # Percent a card issuer adds on foreign purchases; used ONLY to estimate the amount of a live
     # notification in a foreign currency (the statement replaces it). Empty = 1.75.
     "fx_estimate_markup_percent": None,
@@ -94,6 +101,31 @@ SECRET_KEYS = frozenset(
 
 # Constant shown instead of a secret. Reveals nothing about the value.
 MASK = "********"
+
+
+MAX_SPENDING_PLAN = Decimal(10) ** 9
+
+
+def planning_error(key: str, value: str) -> str | None:
+    """Why `value` is not acceptable for `payday` or `monthly_spending_plan` (None when it is, or the
+    key is another one). An empty value clears the setting."""
+    text = value.strip()
+    if key == "payday":
+        if text and not (text.isascii() and text.isdigit() and 1 <= int(text) <= 31):
+            return "payday must be a day of the month from 1 to 31 (or empty)."
+    elif key == "monthly_spending_plan" and text:
+        try:
+            amount = Decimal(text)
+        except InvalidOperation:
+            return "monthly_spending_plan must be an amount such as 3200 or 3200.50 (or empty)."
+        if (
+            not amount.is_finite()
+            or amount < 0
+            or amount > MAX_SPENDING_PLAN
+            or amount != amount.quantize(Decimal("0.01"))
+        ):
+            return "monthly_spending_plan must be zero or more, with at most two decimals."
+    return None
 
 
 def is_secret(key: str) -> bool:

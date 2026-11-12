@@ -116,3 +116,49 @@ class YearlyStatsResponse(BaseModel):
     category_trends: list[CategoryTrend]
     top_merchants: list[MerchantTotal]
     net_worth_history: list[NetWorthPoint]
+
+
+# --- Spending per month and net worth over time (statistics page) ---
+class MonthCategorySpend(BaseModel):
+    category_id: str | None  # null = uncategorized
+    name: str
+    color_index: int | None  # the category's data hue (0 to 5)
+    total: MoneyOut  # booked + pending
+    pending: MoneyOut  # the part still pending
+
+
+class SpendingMonth(BaseModel):
+    month: str  # YYYY-MM
+    running: bool  # the user's current month: not finished, draw it hatched
+    total: MoneyOut
+    pending: MoneyOut
+    categories: list[MonthCategorySpend]  # largest first
+
+
+class SpendingLegendEntry(BaseModel):
+    category_id: str | None
+    name: str
+    color_index: int | None
+    total: MoneyOut  # over the whole window
+
+
+class SpendingByMonthResponse(BaseModel):
+    currency: str
+    level: str  # category | parent
+    months: list[SpendingMonth]  # oldest first, one per month of the window, empty months included
+    legend: list[SpendingLegendEntry]  # every category seen in the window, largest first
+
+
+class NetWorthSeriesPoint(BaseModel):
+    date: str
+    net_worth: MoneyOut  # portfolio + bank + cash + card (a card owes: negative)
+    portfolio: MoneyOut
+    bank: MoneyOut
+    cash: MoneyOut
+    card: MoneyOut
+
+
+class NetWorthResponse(BaseModel):
+    currency: str
+    first_snapshot: str | None  # the portfolio counts 0 before this date (no snapshot yet)
+    points: list[NetWorthSeriesPoint]  # oldest first

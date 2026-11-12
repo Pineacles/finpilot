@@ -146,9 +146,13 @@ def upgrade() -> None:
         sa.Column("parent_id", sa.Uuid(), nullable=True),
         sa.Column("icon", sa.String(length=50), nullable=True),
         sa.Column("color", sa.CHAR(length=7), nullable=True),
+        sa.Column("color_index", sa.SmallInteger(), nullable=True),
         sa.Column("is_system", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("sort_order", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.CheckConstraint("type IN ('income', 'expense', 'transfer')", name=op.f("ck_categories_type")),
+        sa.CheckConstraint(
+            "color_index IS NULL OR color_index BETWEEN 0 AND 5", name=op.f("ck_categories_color_index")
+        ),
         sa.ForeignKeyConstraint(
             ["parent_id", "user_id"],
             ["categories.id", "categories.user_id"],
@@ -168,6 +172,17 @@ def upgrade() -> None:
         ["user_id", "parent_id", "name"],
         unique=True,
         postgresql_nulls_not_distinct=True,
+    )
+    op.create_table(
+        "holding_colors",
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("symbol", sa.String(length=32), nullable=False),
+        sa.Column("color_index", sa.SmallInteger(), nullable=False),
+        sa.CheckConstraint("color_index BETWEEN 0 AND 5", name=op.f("ck_holding_colors_color_index")),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["users.id"], name=op.f("fk_holding_colors_user_id_users"), ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("user_id", "symbol", name=op.f("pk_holding_colors")),
     )
     op.create_table(
         "job_runs",
@@ -1159,6 +1174,7 @@ def downgrade() -> None:
     op.drop_table("watchlist_items")
     op.drop_index("uq_user_settings_user_key", table_name="user_settings")
     op.drop_table("user_settings")
+    op.drop_table("holding_colors")
     op.drop_index("uq_symbol_class_user_symbol", table_name="symbol_classifications")
     op.drop_table("symbol_classifications")
     op.drop_index("uq_sessions_token_hash", table_name="sessions")

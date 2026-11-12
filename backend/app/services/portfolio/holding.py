@@ -1,0 +1,203 @@
+"""The portfolio's selected-holding card: one position with its numbers, price series and trades.
+
+Numbers come from `valuation.get_portfolio` (the same valuation the portfolio page shows); the price
+series from the price feed behind `GET /chart/{ticker}`. The database stores no price history, only
+the last quote, so when the feed has nothing the series falls back to the user's own trade prices
+plus the stored quote and says so (`source = trades`, `sparse = true`). The feed often has few
+points for 1D and 1W: they are returned as they are, flagged sparse.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import Invalid, NotFound
+from app.core.money import ZERO, quantize_to, to_decimal
+from app.models.portfolio import StockTransaction
+from app.services import colors
+from app.services.market.prices import get_history
+from app.services.market.quote_store import last_price_major, load_quotes
+from app.services.market.yahoo import is_valid_ticker
+from app.services.portfolio import valuation
+from app.services.user_time import get_base_currency, user_today
+
+# range -> (feed range, feed interval, days back for the trade-price fallback or None = everything)
+RANGES: dict[str, tuple[str, str, int | None]] = {
+    "1D": ("1d", "5m", 1),
+    "1W": ("5d", "30m", 7),
+    "1M": ("1mo", "1d", 31),
+    "1Y": ("1y", "1d", 366),
+    "ALL": ("max", "1wk", None),
+}
+MIN_POINTS = {"1D": 12, "1W": 12, "1M": 10, "1Y": 30, "ALL": 10}  # fewer than this is sparse
+MARKER_TYPES = ("buy", "sell", "dividend")
+
+
+def _marker(t: StockTransaction, base: str) -> dict[str, Any]:
+    if t.type == "dividend":
+        cash = t.cash_amount if t.cash_amount is not None else t.quantity * t.price
+        amount, currency = cash, base if t.cash_amount is not None else t.currency
+    else:
+        amount, currency = t.quantity * t.price, t.currency
+    return {
+        "id": t.id,
+        "type": t.type,
+        "date": t.executed_at.date(),
+        "executed_at": t.executed_at,
+        "units": t.quantity,
+        "price": t.price,
+        "fees": t.fees,
+        "amount": quantize_to(amount, "0.01"),
+        "currency": currency,
+    }
+
+
+async def _series(
+    db: AsyncSession,
+    symbol: str,
+    key: str,
+    trades: list[StockTransaction],
+    last_price: Decimal | None,
+    today: dt.date,
+) -> dict[str, Any]:
+    feed_range, interval, days = RANGES[key]
+    history = await get_history(symbol, range=feed_range, interval=interval)
+    if history:
+        points = [{"date": h["date"], "close": to_decimal(h["close"])} for h in history]
+        sparse = len(points) < MIN_POINTS[key]
+        note = (
+            f"The price feed has only {len(points)} points for {key}; it often has few for 1D and 1W."
+            if sparse
+            else None
+        )
+        return {
+            "range": key,
+            "interval": interval,
+            "source": "market",
+            "sparse": sparse,
+            "note": note,
+            "points": points,
+        }
+
+    since = today - dt.timedelta(days=days) if days is not None else None
+    own = [
+        {"date": t.executed_at.date().isoformat(), "close": t.price}
+        for t in trades
+        if t.type in ("buy", "sell") and (since is None or t.executed_at.date() >= since)
+    ]
+    if last_price is not None:
+        own.append({"date": today.isoformat(), "close": last_price})
+    return {
+        "range": key,
+        "interval": "trades",
+        "source": "trades" if own else "none",
+        "sparse": True,
+        "note": "The price feed returned nothing; showing your trade prices and the last stored quote.",
+        "points": own,
+    }
+
+
+def _combine(rows: list[dict[str, Any]], base: str) -> dict[str, Any]:
+    """One holding can sit in several accounts: add their rows (base-currency numbers add up;
+    the average cost is weighted by units and only meaningful in one currency)."""
+    first = rows[0]
+    units = sum((r["quantity"] for r in rows), ZERO)
+    value = sum((r["market_value"] for r in rows), ZERO)
+    pnl = sum((r["unrealized_pnl"] for r in rows), ZERO)
+    cost = value - pnl
+    avg = sum((r["avg_cost_price"] * r["quantity"] for r in rows), ZERO) / units if units else None
+    change = sum((to_decimal(r["change"]) * r["quantity"] * (r["fx_rate"] or Decimal(1)) for r in rows), ZERO)
+    return {
+        "position_id": first["id"],
+        "name": first["name"],
+        "currency": first["currency"],
+        "asset_type": first["asset_type"],
+        "units": units,
+        "last_price": first["last_price"],
+        "last_price_at": first["last_price_at"],
+        "price_stale": any(r["price_stale"] for r in rows),
+        "fx_unavailable": any(r["fx_unavailable"] for r in rows),
+        "value": value,
+        "avg_cost": quantize_to(avg, "0.000001") if avg is not None else None,
+        "cost_basis": cost,
+        "pnl": pnl,
+        "pnl_pct": pnl / cost * 100 if cost else ZERO,
+        "today_change": change,
+        "today_change_pct": to_decimal(first["change_pct"]),
+        "weight_pct": sum((r["weight_pct"] for r in rows), ZERO),
+        "first_bought": first["first_bought"],
+    }
+
+
+async def holding_detail(db: AsyncSession, user_id: str, symbol: str, range_key: str) -> dict[str, Any]:
+    ticker = symbol.upper().strip()
+    if range_key not in RANGES:
+        raise Invalid("range must be one of 1D, 1W, 1M, 1Y, ALL")
+    if ticker == "CASH" or not is_valid_ticker(ticker):
+        raise NotFound(f"Holding not found: {symbol}")
+
+    trades = list(
+        (
+            await db.execute(
+                select(StockTransaction)
+                .where(StockTransaction.user_id == user_id, StockTransaction.symbol == ticker)
+                .order_by(StockTransaction.executed_at, StockTransaction.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    portfolio = await valuation.get_portfolio(db, user_id)
+    rows = [p for p in portfolio["positions"] if p["symbol"] == ticker]
+    if not rows and not trades:
+        raise NotFound(f"Holding not found: {symbol}")
+
+    base = await get_base_currency(db, user_id)
+    if rows:
+        card = _combine(rows, base)
+    else:  # fully sold: nothing held, the history is still there
+        stored = (await load_quotes(db, {ticker})).get(ticker)
+        currency = next((t.currency for t in reversed(trades) if t.type in ("buy", "sell")), base)
+        card = {
+            "position_id": None,
+            "name": ticker,
+            "currency": currency,
+            "asset_type": "equity",
+            "units": ZERO,
+            "last_price": last_price_major(stored),
+            "last_price_at": stored.as_of.isoformat() if stored else None,
+            "price_stale": False,
+            "fx_unavailable": False,
+            "value": ZERO,
+            "avg_cost": None,
+            "cost_basis": ZERO,
+            "pnl": ZERO,
+            "pnl_pct": ZERO,
+            "today_change": ZERO,
+            "today_change_pct": ZERO,
+            "weight_pct": ZERO,
+            "first_bought": next((t.executed_at.isoformat() for t in trades if t.type == "buy"), None),
+        }
+
+    hues = await colors.ensure_holding_colors(db, user_id, [ticker])
+    await db.commit()
+    markers = [_marker(t, base) for t in trades if t.type in MARKER_TYPES]
+    dividends = sum((t.cash_amount or ZERO for t in trades if t.type == "dividend"), ZERO)
+    return {
+        "symbol": ticker,
+        "base_currency": base,
+        "color_index": hues[ticker],
+        "closed": not rows,
+        **card,
+        "dividends_total": dividends,
+        "series": await _series(
+            db, ticker, range_key, trades, card["last_price"], await user_today(db, user_id)
+        ),
+        "trades": markers,
+        "warnings": portfolio.get("warnings", []),
+    }

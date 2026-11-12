@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
@@ -12,8 +12,10 @@ from app.schemas.dashboard import (
     SetBalanceResponse,
     SettlementPatternsRequest,
 )
+from app.schemas.month import MonthSummary
+from app.schemas.reconcile_status import AccountReconcile
 from app.services import accounts as account_service
-from app.services import overview
+from app.services import month_summary, overview, reconcile_status
 from app.services.accounts import AccountNotFoundError
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -25,6 +27,17 @@ async def get_overview(
     db: AsyncSession = Depends(get_db),
 ):
     return await overview.build_overview(db, user)
+
+
+@router.get("/month-summary", response_model=MonthSummary)
+async def get_month_summary(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The month tile: spent this month (booked and pending), what is owed per card, and the safe
+    to spend until payday. Needs `payday` and `monthly_spending_plan` in the settings; unset ones
+    come back as null and are listed in `needs_setup`."""
+    return await month_summary.month_summary(db, user.id)
 
 
 @router.get("/accounts", response_model=list[AccountOut])
@@ -58,6 +71,17 @@ async def set_account_balance(
         "new_balance": body.balance,
         "balance_date": anchor.isoformat(),
     }
+
+
+@router.get("/accounts/reconcile-status", response_model=list[AccountReconcile])
+async def get_reconcile_status(
+    limit: int = Query(default=6, ge=1, le=50, description="statements listed per account"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Per bank and card account: balanced, unverified, gap or mismatch, with the statements behind
+    it. Read from what the import already stored (balances, bill totals); nothing is recomputed."""
+    return await reconcile_status.reconcile_status(db, user.id, limit=limit)
 
 
 @router.get("/accounts/credit-cards", response_model=list[CreditCardAccountResponse])

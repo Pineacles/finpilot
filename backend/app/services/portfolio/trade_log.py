@@ -52,6 +52,25 @@ async def get_fx_rates_for_trades(trades: list[StockTransaction], base: str) -> 
     return fx
 
 
+def trade_view(t: StockTransaction, fx: dict[str, Decimal]) -> dict[str, Any]:
+    """A trade as the API lists it, with its totals converted at `fx` (currency -> base rate; a
+    currency missing from it shows 1x)."""
+    one = Decimal(1)
+    return {
+        "id": t.id,
+        "symbol": t.symbol,
+        "type": t.type,
+        "quantity": t.quantity,
+        "price": t.price,
+        "fees": t.fees,
+        "currency": t.currency,
+        "date": t.executed_at.isoformat(),
+        "total": t.quantity * t.price,
+        "total_chf": quantize_to((t.quantity * t.price) * fx.get(t.currency, one), "0.01"),
+        "fees_chf": quantize_to(t.fees * fx.get(t.currency, one), "0.01"),
+    }
+
+
 async def _get_owned_trade(db: AsyncSession, user_id: str, trade_id: str) -> StockTransaction:
     result = await db.execute(
         select(StockTransaction).where(

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import utcnow
 from app.core.money import ZERO, normalize_iso_currency, quantize_to, to_decimal
 from app.models.portfolio import StockPosition, StockTransaction
+from app.services import colors
 from app.services.market import classification
 from app.services.market.currency import get_fx_rate
 from app.services.market.prices import get_quote
@@ -113,6 +114,7 @@ async def _apply_buy(
             )
         )
         await store_quote(db, ticker, quote)
+        await colors.ensure_holding_colors(db, user_id, [ticker])
 
 
 async def _apply_sell(

@@ -11,6 +11,7 @@ from app.models.user import User
 from app.schemas.finance import (
     CategoryCreate,
     CategoryResponse,
+    CategoryUpdate,
     TransactionCreate,
     TransactionResponse,
     TransactionUpdate,
@@ -117,3 +118,14 @@ async def create_category(
     db: AsyncSession = Depends(get_db),
 ):
     return await transaction_service.create_category(db, user.id, body)
+
+
+@router.patch("/categories/{category_id}", response_model=CategoryResponse)
+async def update_category(
+    category_id: str,
+    body: CategoryUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rename a category or change its icon, colour or data hue (`color_index`, 0 to 5)."""
+    return await transaction_service.update_category(db, user.id, category_id, body)

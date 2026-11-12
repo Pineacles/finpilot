@@ -29,6 +29,7 @@ from app.services.settings import (
     delete_keys,
     get_all_settings,
     is_unchanged_secret,
+    planning_error,
     secrets_to_clear,
     set_many,
 )
@@ -70,6 +71,10 @@ async def get_settings(
                 "label": "Agent",
                 "keys": ["agent_endpoint", "agent_auth_header"],
             },
+            "planning": {
+                "label": "Month planning",
+                "keys": ["payday", "monthly_spending_plan"],
+            },
             "mail": {
                 "label": "Mail (Bank Notifications)",
                 "keys": [
@@ -109,6 +114,9 @@ async def update_settings(
         raise HTTPException(
             status_code=400, detail="statement_reminder_day must be a day from 1 to 28 (or empty)."
         )
+    for key in ("payday", "monthly_spending_plan"):
+        if key in valid and (problem := planning_error(key, valid[key])):
+            raise HTTPException(status_code=400, detail=problem)
     if "ai_base_url" in valid:
         _validate_url_setting(valid["ai_base_url"], "ai_base_url")
     if "ai_endpoint" in valid:

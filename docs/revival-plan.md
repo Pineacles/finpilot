@@ -356,6 +356,7 @@ Replaces the `gmail_last_uid` setting and handles `UIDVALIDITY` changes.
 | parent_id | uuid FK categories SET NULL | |
 | icon | varchar(50) null | |
 | color | char(7) null | |
+| color_index | smallint null | `CHECK (color_index IS NULL OR color_index BETWEEN 0 AND 5)`; one of the six data hues of the design (P6-01), set on create to the least used index |
 | is_system | boolean not null default false | seeded defaults |
 | sort_order | integer not null default 0 | |
 
@@ -445,6 +446,7 @@ read-only broker connector can fill them.
 | `stock_transactions` | id, user_id, account_id CASCADE, symbol, type varchar(10) `buy|sell|dividend|fee|deposit|withdrawal`, quantity qty, price price, fees money default 0, currency, executed_at timestamptz, source, external_ref null | `ix_trades_account_executed (account_id, executed_at)`, `uq_trades_external_ref (user_id, account_id, source, external_ref) WHERE external_ref IS NOT NULL` |
 | `portfolio_snapshots` | id, user_id, account_id FK accounts CASCADE null (null = all accounts), snapshot_date date, total_value money, total_cost money, total_pnl money, currency, written_by varchar(8) `job|manual` | `uq_snapshots UNIQUE NULLS NOT DISTINCT (user_id, account_id, snapshot_date)` |
 | `symbol_classifications` | as today | `uq_symbol_class_user_symbol (user_id, symbol)` |
+| `holding_colors` | user_id FK users CASCADE, symbol varchar(32), color_index smallint `CHECK (color_index BETWEEN 0 AND 5)` (P6-01). The data hue of a holding; kept apart from `stock_positions` because a fully sold position row is deleted and the colour must survive that | PK `(user_id, symbol)` |
 | `watchlist_items` | as today | `uq_watchlist_user_symbol` (exists) |
 | `quotes` | symbol varchar(32) PK, price price, currency char(3), change price null, change_pct numeric(9,4) null, as_of timestamptz, fetched_at timestamptz | PK only. Not user-owned (market data) |
 
@@ -1936,5 +1938,8 @@ before release.
 | P2-02 | the occurrence counter is per statement: identical same-day payments split across two overlapping statements collapse into one (P2-04 must count existing ledger keys) |
 | P1-09 | the outbound URL guard resolves DNS once; pinning the resolved address needs every caller changed |
 | P1-07 | the lockout's last-failure time is read from the newest failure row in the audit log; pruning the audit log would change lockout behaviour |
-| P2-09 | editing or deleting a trade, and writes for budgets, goals, milestones, recurring, merchants and watchlist, have no dashboard (session) route for some and no agent route for any: the new frontend needs session routes for trade edit/delete; decide which of the others the agent gets back |
+| P2-09 (trade edit and delete fixed in P6-01) | writes for budgets, goals, milestones, recurring, merchants and watchlist have no dashboard (session) route for some and no agent route for any: decide which of the others the agent gets back. Session routes for trade edit and delete now exist: `PATCH` and `DELETE /api/dashboard/portfolio/trades/{id}` |
 | P2-09 | statement reminders skip accounts without an institution (generic CSV accounts); review sums add mixed-currency amounts as stored |
+| P6-01 | `GET /api/dashboard/portfolio/chart/{ticker}` and the holding card series read the price feed live; the database stores no per-symbol price history (only the last quote and daily portfolio snapshots), so 1D and 1W are sparse and an offline feed falls back to the user's trade prices. A daily close table would fix it |
+| P6-01 | month tile, statistics and net worth add amounts of different currencies as stored (like the rest of the stats code); a user with accounts in several currencies needs conversion at the date of each row |
+| P6-01 | `yearly_stats.net_worth_history` is the portfolio snapshots only, not net worth; the new `GET /api/dashboard/stats/net-worth` is the real series |

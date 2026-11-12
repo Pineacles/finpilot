@@ -24,6 +24,7 @@ from app.models import (
     CardStatement,
     CategorizationRule,
     Category,
+    HoldingColor,
     ImportBatch,
     ImportProfile,
     JobRun,
@@ -382,6 +383,7 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
         "symbol_classifications": SymbolClassification(
             user_id=uid, symbol="AAPL", asset_type="equity", source="user"
         ),
+        "holding_colors": HoldingColor(user_id=uid, symbol="AAPL", color_index=0),
         "watchlist_items": WatchlistItem(user_id=uid, symbol="NVDA"),
         "job_runs": JobRun(user_id=uid, job="mail_poll", started_at=NOW, status="ok"),
     }
