@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lightbulb, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,7 +19,8 @@ import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { api, screensApi } from "@/lib/api";
 import { amount } from "@/lib/format";
-import { budgetBar, budgetState, monthLong, monthlyEquivalent, suggest } from "@/lib/plan";
+import { budgetBar, budgetState, monthLong, monthShort, monthlyEquivalent, movedAmounts, recentMonths, suggest } from "@/lib/plan";
+import { SegmentedControl } from "@/components/fp/segmented-control";
 import { toneSlot } from "@/lib/tone";
 import type { Budget } from "@/lib/types";
 import { PiggyBank } from "lucide-react";
@@ -142,14 +143,30 @@ function NewBudget({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
 /** The monthly plan: spending plan, spent and left, one bar per budget with its status, fixed costs and one suggestion. */
 export function BudgetsCard() {
   const qc = useQueryClient();
-  const budgets = useQuery({ queryKey: ["budgets"], queryFn: api.budgets });
   const month = useQuery({ queryKey: ["month-summary"], queryFn: screensApi.monthSummary });
+  const [picked, setPicked] = useState<string | null>(null);
+  const runningMonth = (month.data?.month ?? new Date().toISOString().slice(0, 7));
+  const shown = picked ?? runningMonth;
+  const isRunning = shown === runningMonth;
+  // the running month asks without a month so the key matches what other screens invalidate
+  const budgets = useQuery({
+    queryKey: isRunning ? ["budgets"] : ["budgets", shown],
+    queryFn: () => screensApi.budgetsFor(isRunning ? undefined : shown),
+    placeholderData: keepPreviousData,
+  });
   const cats = useQuery({ queryKey: ["categories", "colored"], queryFn: screensApi.coloredCategories });
   const recurring = useQuery({ queryKey: ["recurring"], queryFn: api.recurring });
   const [editPlan, setEditPlan] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Budget | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const move = useMutation({
+    mutationFn: async (t: { hotId: string; donorId: string; hot: number; donor: number }) => {
+      await screensApi.updateBudget(t.donorId, { amount: t.donor });
+      await screensApi.updateBudget(t.hotId, { amount: t.hot });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["budgets"] }),
+  });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteBudget(id),
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["budgets"] }); setRemoving(null); },
@@ -166,7 +183,7 @@ export function BudgetsCard() {
   const asOf = ms?.as_of ?? new Date().toISOString().slice(0, 10);
   const [y, m, d] = asOf.split("-").map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
-  const tip = dismissed ? null : suggest(list, d, daysInMonth);
+  const tip = dismissed || !isRunning ? null : suggest(list, d, daysInMonth);
   const fixed = (recurring.data ?? []).filter((r) => r.active);
   const fixedTotal = fixed.reduce((s, r) => s + monthlyEquivalent(r.amount, String(r.frequency)), 0);
   const catColor = (id: string | null) => cats.data?.find((c) => c.id === id)?.color_index ?? null;
@@ -178,11 +195,24 @@ export function BudgetsCard() {
       <Card>
         <CardHeading
           icon={PiggyBank}
-          title={`Spending plan for ${monthLong(ms?.month ?? asOf.slice(0, 7))}`}
-          action={<Button variant="outline" size="sm" onClick={() => setEditPlan(true)}><Pencil data-icon="inline-start" aria-hidden="true" />Edit plan</Button>}
+          title={`Spending plan for ${monthLong(shown)}`}
+          action={
+            <div className="flex items-center gap-2">
+              <SegmentedControl
+                aria-label="Month"
+                value={shown}
+                onValueChange={(v) => setPicked(v === runningMonth ? null : v)}
+                options={recentMonths(asOf, 3).map((m) => ({ value: m, label: monthShort(m) }))}
+                size="sm"
+              />
+              <Button variant="outline" size="sm" onClick={() => setEditPlan(true)}><Pencil data-icon="inline-start" aria-hidden="true" />Edit plan</Button>
+            </div>
+          }
         />
         <CardContent className="flex flex-col gap-5">
-          {plan == null ? (
+          {!isRunning ? (
+            <p className="type-meta text-muted-foreground">{monthLong(shown)} as it ended: what each budget had spent by the last day of the month.</p>
+          ) : plan == null ? (
             <p className="type-meta text-muted-foreground">Set a monthly plan to see what is left. Use Edit plan.</p>
           ) : (
             <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
@@ -233,7 +263,23 @@ export function BudgetsCard() {
                   ? `Move CHF ${amount(tip.move)} from ${tip.donor.name}, which has CHF ${amount(tip.donor.remaining)} left, or keep the plan and let it run over.`
                   : "No other budget has room to give. Raise this budget or keep the plan and let it run over."}
               </p>
-              <div><Button variant="ghost" size="sm" onClick={() => setDismissed(true)}>Keep the plan</Button></div>
+              <div className="flex flex-wrap gap-2">
+                {tip.donor && (
+                  <Button
+                    size="sm"
+                    disabled={move.isPending}
+                    onClick={() => {
+                      const hot = list.find((b) => b.id === tip.id);
+                      const donor = list.find((b) => b.id === tip.donor?.id);
+                      if (hot && donor) move.mutate({ hotId: hot.id, donorId: donor.id, ...movedAmounts(hot, donor, tip.move) });
+                    }}
+                  >
+                    {move.isPending ? "Moving…" : `Move CHF ${amount(tip.move)} to ${tip.name}`}
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => setDismissed(true)}>Keep the plan</Button>
+              </div>
+              {move.isError && <p role="alert" className="type-meta text-destructive">Could not move the amount. Try again.</p>}
             </div>
           </CardContent>
         </Card>

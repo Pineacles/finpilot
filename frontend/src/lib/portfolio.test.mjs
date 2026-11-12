@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   byWeight, dayTotals, inRange, latestTrades, liveTotal, niceDomain, niceScale, placeMarkers, rangeStart, selectHolding,
-  tickerShort, totalReturn,
+  tickerShort, totalReturn, closeLine,
 } from "./portfolio.ts";
 
 const pos = [
@@ -32,6 +32,24 @@ test("total return prefers deposits and falls back to the cost basis", () => {
   assert.deepEqual(totalReturn(110, 100, 90), { amount: 10, fraction: 0.1, basis: "deposits" });
   assert.deepEqual(totalReturn(110, 0, 100), { amount: 10, fraction: 0.1, basis: "cost" });
   assert.equal(totalReturn(10, 0, 0).fraction, 0);
+});
+
+test("return on cost leaves the cash out of the value", () => {
+  // 1580 of holdings bought for 1400, plus 8545.50 cash from a sale and no deposits: the gain is 180
+  const r = totalReturn(10125.5, 0, 1400, 8545.5);
+  assert.equal(r.basis, "cost");
+  assert.equal(r.amount, 180);
+  assert.ok(Math.abs(r.fraction - 180 / 1400) < 1e-12);
+  // against deposits the cash is part of the value
+  assert.deepEqual(totalReturn(10125.5, 10000, 1400, 8545.5), { amount: 125.5, fraction: 0.012550000000000001, basis: "deposits" });
+});
+
+test("the value line ends on the live total", () => {
+  const pts = [{ date: "2026-11-10", value: 100, cost: 1 }, { date: "2026-11-12", value: 101 }];
+  assert.deepEqual(closeLine(pts, 105, "2026-11-12").at(-1), { date: "2026-11-12", value: 105 });
+  assert.equal(closeLine(pts, 105, "2026-11-12").length, 2);
+  assert.deepEqual(closeLine(pts.slice(0, 1), 105, "2026-11-12").map((p) => p.value), [100, 105]);
+  assert.deepEqual(closeLine(pts, 0, "2026-11-12").at(-1), { date: "2026-11-12", value: 101 });
 });
 
 test("range starts, clamping the day to the shorter month", () => {

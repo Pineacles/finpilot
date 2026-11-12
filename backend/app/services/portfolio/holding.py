@@ -1,10 +1,14 @@
 """The portfolio's selected-holding card: one position with its numbers, price series and trades.
 
 Numbers come from `valuation.get_portfolio` (the same valuation the portfolio page shows); the price
-series from the price feed behind `GET /chart/{ticker}`. The database stores no price history, only
-the last quote, so when the feed has nothing the series falls back to the user's own trade prices
-plus the stored quote and says so (`source = trades`, `sparse = true`). The feed often has few
-points for 1D and 1W: they are returned as they are, flagged sparse.
+series from the stored daily closes (`daily_closes`, filled by the quotes job and backfilled from the
+price feed on first use), so 1W, 1M, 1Y and ALL are dense without a live call (`source = closes`).
+1D is intraday and comes from the feed. When neither has data the series falls back to the user's own
+trade prices plus the stored quote and says so (`source = trades`, `sparse = true`).
+
+Figures: `value`, `pnl`, `cost_basis` and `today_change` are in the base currency, converted at the
+current exchange rate (see `valuation`); `last_price` and `avg_cost` stay in the instrument currency
+(`currency`), as do the series closes.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from app.core.errors import Invalid, NotFound
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockTransaction
 from app.services import colors
+from app.services.market import daily_closes
 from app.services.market.prices import get_history
 from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.market.yahoo import is_valid_ticker
@@ -34,7 +39,10 @@ RANGES: dict[str, tuple[str, str, int | None]] = {
     "1Y": ("1y", "1d", 366),
     "ALL": ("max", "1wk", None),
 }
-MIN_POINTS = {"1D": 12, "1W": 12, "1M": 10, "1Y": 30, "ALL": 10}  # fewer than this is sparse
+# Daily series come from stored closes: days back (None = all), the daily-point minimum before a
+# series is flagged sparse (a week has five trading days).
+CLOSE_DAYS: dict[str, int | None] = {"1W": 7, "1M": 31, "1Y": 366, "ALL": None}
+MIN_POINTS = {"1D": 12, "1W": 4, "1M": 10, "1Y": 30, "ALL": 10}  # fewer than this is sparse
 MARKER_TYPES = ("buy", "sell", "dividend")
 
 
@@ -57,15 +65,45 @@ def _marker(t: StockTransaction, base: str) -> dict[str, Any]:
     }
 
 
+async def _from_closes(
+    db: AsyncSession, symbol: str, currency: str, key: str, last_price: Decimal | None, today: dt.date
+) -> dict[str, Any] | None:
+    """The series of a daily range from `daily_closes` (backfilled on first use), or None when the
+    table has nothing for the range. The live price closes the line on today when today has no row."""
+    await daily_closes.ensure_backfilled(db, symbol, currency)
+    await db.commit()
+    days = CLOSE_DAYS[key]
+    stored = await daily_closes.closes_since(db, symbol, today - dt.timedelta(days=days) if days else None)
+    if not stored:
+        return None
+    points = [{"date": d.isoformat(), "close": c} for d, c in stored]
+    if last_price is not None and stored[-1][0] < today:
+        points.append({"date": today.isoformat(), "close": last_price})
+    sparse = len(points) < MIN_POINTS[key]
+    return {
+        "range": key,
+        "interval": "1d",
+        "source": "closes",
+        "sparse": sparse,
+        "note": f"Only {len(points)} daily closes are stored for {key} so far." if sparse else None,
+        "points": points,
+    }
+
+
 async def _series(
     db: AsyncSession,
     symbol: str,
+    currency: str,
     key: str,
     trades: list[StockTransaction],
     last_price: Decimal | None,
     today: dt.date,
 ) -> dict[str, Any]:
     feed_range, interval, days = RANGES[key]
+    if key in CLOSE_DAYS:
+        stored = await _from_closes(db, symbol, currency, key, last_price, today)
+        if stored is not None:
+            return stored
     history = await get_history(symbol, range=feed_range, interval=interval)
     if history:
         points = [{"date": h["date"], "close": to_decimal(h["close"])} for h in history]
@@ -196,7 +234,7 @@ async def holding_detail(db: AsyncSession, user_id: str, symbol: str, range_key:
         **card,
         "dividends_total": dividends,
         "series": await _series(
-            db, ticker, range_key, trades, card["last_price"], await user_today(db, user_id)
+            db, ticker, card["currency"], range_key, trades, card["last_price"], await user_today(db, user_id)
         ),
         "trades": markers,
         "warnings": portfolio.get("warnings", []),

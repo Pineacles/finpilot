@@ -5,7 +5,7 @@
 // change made anywhere refreshes these screens too.
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, screensApi } from "@/lib/api";
 import { screenApi } from "@/lib/screen-api";
 import { queryKeys } from "@/hooks/queries";
 
@@ -89,4 +89,20 @@ export function useRestoreTransaction() {
 
 export function useBudgetsQuery() {
   return useQuery({ queryKey: ["budgets"] as const, queryFn: () => api.budgets() });
+}
+
+/** Split a transaction into parts (PUT), or undo the split (`parts` null). */
+export function useSaveSplit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, parts }: { id: string; parts: { category_id: string; amount: number }[] | null }) => {
+      if (parts) await screensApi.putSplits(id, parts);
+      else await screensApi.deleteSplits(id);
+    },
+    onSuccess: () => {
+      invalidateMoney(qc);
+      qc.invalidateQueries({ queryKey: ["budgets"] });
+      qc.invalidateQueries({ queryKey: ["spending-by-month"] });
+    },
+  });
 }

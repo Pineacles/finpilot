@@ -24,6 +24,7 @@ from app.models import (
     CardStatement,
     CategorizationRule,
     Category,
+    DailyClose,
     HoldingColor,
     ImportBatch,
     ImportProfile,
@@ -42,6 +43,7 @@ from app.models import (
     StockTransaction,
     SymbolClassification,
     Transaction,
+    TransactionSplit,
     User,
     UserSession,
     UserSetting,
@@ -384,6 +386,9 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
             user_id=uid, symbol="AAPL", asset_type="equity", source="user"
         ),
         "holding_colors": HoldingColor(user_id=uid, symbol="AAPL", color_index=0),
+        "transaction_splits": TransactionSplit(
+            user_id=uid, transaction_id=ids["txn"], category_id=ids["category"], amount=-1
+        ),
         "watchlist_items": WatchlistItem(user_id=uid, symbol="NVDA"),
         "job_runs": JobRun(user_id=uid, job="mail_poll", started_at=NOW, status="ok"),
     }
@@ -392,6 +397,7 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
 # Tables that legitimately keep rows when a user is deleted, with the reason.
 GLOBAL_TABLES = {
     "quotes": "market data shared by all users, not user-owned",
+    "daily_closes": "market data shared by all users, not user-owned",
     "job_runs": "global jobs (quote refresh) have no user; user runs cascade but the global row stays",
     "audit_log": "the audit trail survives the user (user_id becomes NULL, actor_email keeps who)",
 }
@@ -453,6 +459,7 @@ async def test_delete_user_cascades_everything(db: AsyncSession, user: UserFacto
     await db.execute(delete(AgentKey).where(AgentKey.user_id == owner.id))
     db.add(JobRun(user_id=None, job="quotes", started_at=NOW, status="ok"))
     db.add(Quote(symbol="AAPL", price=1, currency="USD", as_of=NOW, fetched_at=NOW))
+    db.add(DailyClose(symbol="AAPL", close_date=TODAY, close=1, currency="USD", source="quote"))
     first = ["agent_keys", "categories", "child_category", "merchants", "import_batches", "transactions"]
     for name in [*first, *(n for n in rows if n not in first)]:
         db.add(rows[name])

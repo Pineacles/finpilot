@@ -202,6 +202,32 @@ def _pending_keeps_an_expiry(_mapper: object, _connection: object, target: Trans
         target.pending_expires_at = now_utc() + dt.timedelta(days=DEFAULT_PENDING_TTL_DAYS)
 
 
+class TransactionSplit(Base):
+    """One allocation of a split transaction: a category, a part of the amount and a note.
+
+    `amount` has the sign of the parent transaction, and the allocations of one transaction add up to
+    its amount exactly (the split service enforces it). Statistics, budgets and the category views use
+    the allocations in place of the parent's own category; a transaction without allocations is not split.
+    """
+
+    __tablename__ = "transaction_splits"
+    __table_args__ = (
+        owned_fk("transaction_id", "transactions", ondelete="CASCADE"),
+        owned_fk("category_id", "categories", ondelete="NO ACTION"),
+        CheckConstraint("amount <> 0", name="amount_nonzero"),
+        Index("ix_splits_transaction_id", "transaction_id"),
+        Index("ix_splits_category_id", "category_id"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    transaction_id: Mapped[str] = mapped_column(UUID, nullable=False)
+    category_id: Mapped[str] = mapped_column(UUID, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0, server_default=text("0"))
+
+
 class ImportBatch(Base):
     """One row per statement inside an uploaded file."""
 

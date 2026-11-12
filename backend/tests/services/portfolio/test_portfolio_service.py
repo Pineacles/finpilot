@@ -468,6 +468,7 @@ async def test_value_timeline_normalizes_subunit_currency(db, user_id):
                 fees=Decimal("343.0"),
                 currency="GBp",
                 executed_at=datetime(2026, 4, 16, tzinfo=UTC),
+                cash_amount=Decimal("-76.87"),  # the booked cash effect (69.88 GBP at 1.10)
             ),
         ]
     )

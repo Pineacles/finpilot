@@ -8,24 +8,54 @@ import { Label } from "@/components/ui/label";
 import { CategoryPicker } from "@/components/activity/category-picker";
 import { parseAmount, splitIsValid } from "@/lib/activity";
 import { amount } from "@/lib/format";
+import { toast } from "@/components/ui/toast";
+import { useSaveSplit } from "@/hooks/use-screen-data";
 import type { ToneCategory, TransactionDetail } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface Part { key: number; categoryId: string | null; amount: string }
 
-/** The split editor: parts must add up to the full amount before Save is enabled. The server has no
- *  split yet, so Save stays disabled and says so; the editor is ready for the route. */
+/** The split editor: parts must add up to the full amount before Save is enabled. Save stores the parts
+ *  (PUT .../splits); statistics and budgets then count them instead of the transaction's category. */
 export function SplitBody({ d, categories, onBack }: { d: TransactionDetail; categories: readonly ToneCategory[]; onBack: () => void }) {
   const total = Math.abs(d.amount);
-  const [parts, setParts] = useState<Part[]>([
-    { key: 1, categoryId: d.category_id, amount: String(total) },
-    { key: 2, categoryId: null, amount: "" },
-  ]);
-  const [nextKey, setNextKey] = useState(3);
+  const existing = d.splits ?? [];
+  const [parts, setParts] = useState<Part[]>(
+    existing.length >= 2
+      ? existing.map((s, i) => ({ key: i + 1, categoryId: s.category_id, amount: String(s.amount) }))
+      : [
+          { key: 1, categoryId: d.category_id, amount: String(total) },
+          { key: 2, categoryId: null, amount: "" },
+        ],
+  );
+  const [nextKey, setNextKey] = useState(Math.max(existing.length, 2) + 1);
+  const save = useSaveSplit();
+  const [error, setError] = useState<string | null>(null);
   const values = parts.map((p) => parseAmount(p.amount));
   const sum = values.reduce((s, v) => (Number.isNaN(v) ? s : s + v), 0);
   const left = Math.round((total - sum) * 100) / 100;
   const valid = splitIsValid(d.amount, values) && parts.every((p) => p.categoryId);
+
+  async function onSave() {
+    setError(null);
+    try {
+      await save.mutateAsync({ id: d.id, parts: parts.map((p, i) => ({ category_id: p.categoryId as string, amount: values[i] })) });
+      toast.add({ title: "Split saved", type: "success", timeout: 4000 });
+      onBack();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The split could not be saved.");
+    }
+  }
+  async function onRemove() {
+    setError(null);
+    try {
+      await save.mutateAsync({ id: d.id, parts: null });
+      toast.add({ title: "Split removed", type: "success", timeout: 4000 });
+      onBack();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The split could not be removed.");
+    }
+  }
 
   const update = (key: number, patch: Partial<Part>) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, ...patch } : p)));
 
@@ -73,10 +103,13 @@ export function SplitBody({ d, categories, onBack }: { d: TransactionDetail; cat
       </p>
 
       <div className="flex flex-col gap-2">
-        <Button disabled aria-describedby="split-note" className="w-full">Save split</Button>
-        <p id="split-note" className="type-meta text-center text-muted-foreground">
-          {valid ? "The parts are ready, but this server cannot store a split yet." : "Splitting needs a server update that is not available yet."}
-        </p>
+        {error && <p role="alert" className="type-meta text-center text-destructive">{error}</p>}
+        <Button disabled={!valid || save.isPending} onClick={() => void onSave()} className="w-full">
+          {save.isPending ? "Saving…" : "Save split"}
+        </Button>
+        {existing.length > 0 && (
+          <Button variant="ghost" disabled={save.isPending} onClick={() => void onRemove()} className="w-full">Remove split</Button>
+        )}
       </div>
     </div>
   );

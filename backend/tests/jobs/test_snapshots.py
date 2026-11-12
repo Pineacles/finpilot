@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal
 from unittest.mock import patch
 
 from sqlalchemy import func, select
@@ -245,3 +246,22 @@ def test_registry_has_the_shipped_jobs():
         "raw_purge",
         "backup_check",
     } <= names
+
+
+async def test_quotes_refresh_stores_each_fresh_quote_as_the_days_close(db, user_id):
+    from app.models.portfolio import DailyClose
+
+    await _seed_position(db, user_id)
+    now = dt.datetime.now(dt.UTC)
+
+    async def fake_batch(symbols, cache_ttl=None, *, db=None):
+        return {
+            "AAPL": {"price": Decimal("101.5"), "currency": "USD", "as_of": now, "quote_fetch_failed": False}
+        }
+
+    with patch("app.jobs.quotes.get_quotes_batch", fake_batch):
+        await quotes.run(db, _ctx("quotes_refresh"))
+    row = (await db.execute(select(DailyClose))).scalar_one()
+    assert (row.symbol, row.close_date, row.close, row.currency, row.source) == (
+        "AAPL", now.date(), Decimal("101.5"), "USD", "quote",
+    )  # fmt: skip

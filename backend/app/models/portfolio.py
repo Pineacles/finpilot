@@ -160,6 +160,23 @@ class Quote(Base):
     fetched_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class DailyClose(Base):
+    """The close of one symbol on one day, in the symbol's major currency. Market data, not user-owned.
+
+    `source`: `quote` is the day's last stored quote (the quotes job overwrites it all day, so the
+    final write is the close), `feed` a daily close backfilled from the price feed, `demo` synthetic.
+    """
+
+    __tablename__ = "daily_closes"
+    __table_args__ = (CheckConstraint("source IN ('quote', 'feed', 'demo')", name="source"),)
+
+    symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    close_date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    close: Mapped[Decimal] = mapped_column(PRICE, nullable=False)
+    currency: Mapped[str] = mapped_column(CURRENCY, nullable=False)
+    source: Mapped[str] = mapped_column(String(8), nullable=False)
+
+
 class HoldingColor(Base):
     """The data hue (0 to 5) of a holding, per user and symbol.
 

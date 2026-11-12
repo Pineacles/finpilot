@@ -9,7 +9,7 @@ recognised as that card's bill by the card's settlement settings, so it never co
 
 import argparse
 import random
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -30,6 +30,8 @@ from app.models.watchlist import WatchlistItem
 from app.services import rules
 from app.services.actor import Actor
 from app.services.defaults import seed_defaults
+from app.services.market import daily_closes
+from app.services.portfolio import ledger
 
 # Fixed fake calendar window: the data is synthetic, so it must not depend on today's date.
 DEMO_MONTHS = [(2026, m) for m in range(1, 7)]
@@ -45,28 +47,31 @@ GROCERY_STORES = ["Migros", "Coop"]
 DINING_SPOTS = ["Starbucks", "McDonald's", "JustEat"]
 SHOPPING_SPOTS = ["Zalando", "Galaxus"]
 
+# The symbols are invented and not listed anywhere: a real ticker would be overwritten by the live
+# price feed, and the demo's trade prices, quotes and closes would then disagree with the market. They
+# are classified `private` (no feed lookup), so the stored quote and closes below are what is shown.
+# The USD trade is booked at a fixed rate so its cash effect is the same on every run.
+DEMO_USD_CHF = Decimal("0.89")
+DEMO_DEPOSIT = (date(2026, 1, 5), Decimal("12000"))
 STOCKS: list[dict[str, Any]] = [
     {
-        "symbol": "VWRL.SW",
+        "symbol": "DEMOWRLD.SW",
         "name": "All-World ETF (demo)",
         "currency": DEMO_CURRENCY,
-        "asset_type": "etf",
         "last_price": "112.40",
         "buys": [(date(2026, 1, 10), 20, "102.50"), (date(2026, 4, 14), 20, "107.80")],
     },
     {
-        "symbol": "CHSPI.SW",
+        "symbol": "DEMOSMI.SW",
         "name": "Swiss Market ETF (demo)",
         "currency": DEMO_CURRENCY,
-        "asset_type": "etf",
         "last_price": "126.90",
         "buys": [(date(2026, 2, 5), 15, "118.40"), (date(2026, 5, 6), 10, "123.10")],
     },
     {
-        "symbol": "AAPL",
+        "symbol": "DEMOTECH",
         "name": "Example Tech Inc. (demo)",
         "currency": "USD",
-        "asset_type": "equity",
         "last_price": "192.75",
         "buys": [(date(2026, 1, 20), 10, "160.20"), (date(2026, 3, 18), 5, "178.50")],
     },
@@ -183,14 +188,47 @@ async def _has(db: AsyncSession, model: Any, user_id: str, **match: Any) -> bool
     return bool((await db.execute(stmt)).scalar_one())
 
 
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=UTC)
+
+
+def demo_closes(
+    symbol: str, start: date, end: date, first: Decimal, last: Decimal
+) -> list[tuple[date, Decimal]]:
+    """A deterministic weekday random walk from `first` on `start` to exactly `last` on `end`
+    (a bridge: the drift is corrected so the walk ends on the last price)."""
+    rng = random.Random(f"{DEMO_RNG_SEED}-{symbol}")
+    days = [d for n in range((end - start).days + 1) if (d := start + timedelta(days=n)).weekday() < 5]
+    if len(days) < 2:
+        return [(end, last)]
+    steps = [Decimal(str(rng.gauss(0, 0.008))) for _ in days]
+    out, price = [], first
+    for i, (day, step) in enumerate(zip(days, steps, strict=True)):
+        price = price * (1 + step)
+        remaining = len(days) - 1 - i
+        pull = (last / price) ** (Decimal(1) / (remaining + 1)) if remaining else last / price
+        price = price * pull
+        out.append((day, price.quantize(CENT)))
+    out[-1] = (days[-1], last)
+    return out
+
+
 async def _portfolio(db: AsyncSession, user_id: str, broker: Account) -> None:
     now = datetime.now(UTC)
-    for spec in STOCKS:
-        if await _has(db, StockPosition, user_id, symbol=spec["symbol"]):
-            continue
-        total = sum(b[1] for b in spec["buys"])
-        avg = sum(b[1] * Decimal(b[2]) for b in spec["buys"]) / total
+    fresh = [s for s in STOCKS if not await _has(db, StockPosition, user_id, symbol=s["symbol"])]
+    if fresh and not await _has(db, StockTransaction, user_id, symbol="CASH"):
+        day, amount = DEMO_DEPOSIT
+        db.add(
+            StockTransaction(
+                user_id=user_id, account_id=broker.id, symbol="CASH", type="deposit", quantity=amount,
+                price=Decimal(1), fees=Decimal(0), currency=DEMO_CURRENCY, executed_at=_midnight(day),
+                cash_amount=amount,
+            )
+        )  # fmt: skip
+    for spec in fresh:
+        fx = DEMO_USD_CHF if spec["currency"] == "USD" else Decimal(1)
         for day, qty, price in spec["buys"]:
+            cost = (qty * Decimal(price) + Decimal("5.00")) * fx
             db.add(
                 StockTransaction(
                     user_id=user_id,
@@ -201,20 +239,10 @@ async def _portfolio(db: AsyncSession, user_id: str, broker: Account) -> None:
                     price=Decimal(price),
                     fees=Decimal("5.00"),
                     currency=spec["currency"],
-                    executed_at=datetime.combine(day, time.min, tzinfo=UTC),
+                    executed_at=_midnight(day),
+                    cash_amount=-cost.quantize(CENT),
                 )
             )
-        db.add(
-            StockPosition(
-                user_id=user_id,
-                account_id=broker.id,
-                symbol=spec["symbol"],
-                name=spec["name"],
-                quantity=total,
-                avg_cost_price=avg.quantize(CENT),
-                currency=spec["currency"],
-            )
-        )
         if await db.get(Quote, spec["symbol"]) is None:
             db.add(
                 Quote(
@@ -225,11 +253,29 @@ async def _portfolio(db: AsyncSession, user_id: str, broker: Account) -> None:
                     fetched_at=now,
                 )
             )
-        db.add(
-            SymbolClassification(
-                user_id=user_id, symbol=spec["symbol"], asset_type=spec["asset_type"], source="user"
-            )
+        first_day, _, first_price = spec["buys"][0]
+        await daily_closes.store_closes(
+            db,
+            spec["symbol"],
+            spec["currency"],
+            demo_closes(
+                spec["symbol"], first_day, now.date(), Decimal(first_price), Decimal(spec["last_price"])
+            ),
+            "demo",
         )
+        db.add(
+            SymbolClassification(user_id=user_id, symbol=spec["symbol"], asset_type="private", source="user")
+        )
+    await db.flush()
+    if fresh:
+        await ledger.recompute_positions(
+            db,
+            user_id,
+            broker.id,
+            [s["symbol"] for s in fresh],
+            names={s["symbol"]: s["name"] for s in fresh},
+        )
+        await ledger.recompute_cash(db, user_id, broker.id)
     for symbol in WATCHLIST:
         if not await _has(db, WatchlistItem, user_id, symbol=symbol):
             db.add(WatchlistItem(user_id=user_id, symbol=symbol))

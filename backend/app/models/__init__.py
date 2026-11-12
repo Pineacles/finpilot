@@ -4,9 +4,17 @@ from app.models.audit import AuditLog
 from app.models.categorization import CategorizationRule, Category, Merchant
 from app.models.import_profile import ImportProfile
 from app.models.jobs import JobRun
-from app.models.ledger import CardStatement, ImportBatch, MailCursor, Notification, Transaction
+from app.models.ledger import (
+    CardStatement,
+    ImportBatch,
+    MailCursor,
+    Notification,
+    Transaction,
+    TransactionSplit,
+)
 from app.models.planning import Budget, Milestone, RecurringExpense, SavingsGoal
 from app.models.portfolio import (
+    DailyClose,
     HoldingColor,
     PortfolioSnapshot,
     Quote,
@@ -29,6 +37,7 @@ __all__ = [
     "CardStatement",
     "CategorizationRule",
     "Category",
+    "DailyClose",
     "HoldingColor",
     "ImportBatch",
     "ImportProfile",
@@ -47,6 +56,7 @@ __all__ = [
     "StockTransaction",
     "SymbolClassification",
     "Transaction",
+    "TransactionSplit",
     "User",
     "UserSession",
     "UserSetting",

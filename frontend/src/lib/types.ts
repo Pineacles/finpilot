@@ -303,3 +303,9 @@ export interface ReviewItem {
   actions: string[];
 }
 export interface ReviewQueue { items: ReviewItem[]; counts: Record<string, number> }
+
+// ---- Split transactions (appended) ----------------------------------------------------------
+/** One allocation of a split transaction: a positive part of its amount. */
+export interface TransactionSplitPart { id: string; category_id: string; category_name: string | null; amount: number; note: string | null }
+export interface ActivityItem { /** Allocations of a split transaction; 0 or absent = not split. */ split_count?: number }
+export interface TransactionDetail { splits?: TransactionSplitPart[] }

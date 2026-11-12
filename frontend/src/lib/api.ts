@@ -352,7 +352,7 @@ import type {
   AccountRow, AccountReconcile, TxRow, MonthSummary, HoldingDetail, HoldingRange, TradeUpdate,
   PortfolioView, ColoredCategory, SpendingByMonth, NetWorthSeries,
 } from "@/lib/finance-types";
-import type { Trade as PortfolioTrade } from "@/lib/types";
+import type { Trade as PortfolioTrade, TransactionSplitPart } from "@/lib/types";
 
 export const screensApi = {
   accounts: () => request<AccountRow[]>("/api/dashboard/accounts"),
@@ -374,4 +374,13 @@ export const screensApi = {
   spendingByMonth: (months: number, level: "category" | "parent" = "category") =>
     request<SpendingByMonth>(`/api/dashboard/stats/spending-by-month?months=${months}&level=${level}`),
   netWorth: (days: number) => request<NetWorthSeries>(`/api/dashboard/stats/net-worth?days=${days}`),
+  /** Budgets measured over one month ("YYYY-MM"), or the running period without it. */
+  budgetsFor: (month?: string) => request<Budget[]>(`/api/dashboard/budgets${month ? `?month=${month}` : ""}`),
+  updateBudget: (id: string, data: { name?: string; amount?: number; category_id?: string | null; period?: string; end_date?: string | null }) =>
+    request<Budget>(`/api/dashboard/budgets/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(data) }),
+  /** Split a transaction: parts are positive and add up to its amount. */
+  putSplits: (id: string, parts: { category_id: string; amount: number; note?: string }[]) =>
+    request<TransactionSplitPart[]>(`/api/dashboard/transactions/${encodeURIComponent(id)}/splits`, { method: "PUT", body: JSON.stringify({ parts }) }),
+  deleteSplits: (id: string) =>
+    request<{ status: string; id: string }>(`/api/dashboard/transactions/${encodeURIComponent(id)}/splits`, { method: "DELETE" }),
 };

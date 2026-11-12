@@ -60,16 +60,31 @@ export function liveTotal(positions: ReadonlyArray<PositionLike>, live: LivePric
   return value;
 }
 
-/** Total return against recorded deposits when there are any, else against the cost basis. */
+/** Total return against recorded deposits when there are any (the whole value, cash included), else
+ *  against the cost basis. The cost basis covers the holdings only, so the cash balance is taken out of
+ *  the value before comparing: cash from a sale is not a gain. */
 export function totalReturn(
   value: number,
   netDeposits: number,
   totalCost: number,
+  cash = 0,
 ): { amount: number; fraction: number; basis: "deposits" | "cost" } {
   if (netDeposits > 0) {
     return { amount: value - netDeposits, fraction: (value - netDeposits) / netDeposits, basis: "deposits" };
   }
-  return { amount: value - totalCost, fraction: totalCost > 0 ? (value - totalCost) / totalCost : 0, basis: "cost" };
+  const holdings = value - cash;
+  return { amount: holdings - totalCost, fraction: totalCost > 0 ? (holdings - totalCost) / totalCost : 0, basis: "cost" };
+}
+
+/** The value line closed on today: the live total replaces the history's point of today (it is the
+ *  same quantity, one fresher), or is appended when the history ends earlier. */
+export function closeLine<T extends { date: string; value: number }>(points: ReadonlyArray<T>, value: number, today: string): { date: string; value: number }[] {
+  const rows = points.map((p) => ({ date: p.date, value: p.value }));
+  if (!(value > 0)) return rows;
+  const last = rows[rows.length - 1];
+  if (last && last.date === today) rows[rows.length - 1] = { date: today, value };
+  else if (!last || last.date < today) rows.push({ date: today, value });
+  return rows;
 }
 
 export type ValueRange = "1M" | "6M" | "1Y" | "ALL";
