@@ -27,6 +27,7 @@ class PositionOut(BaseModel):
     earnings_date: str | None
     sparkline: list[MoneyOut]
     asset_type: str = "equity"  # equity|etf|index|crypto|bond|commodity|cash, from SymbolClassification
+    color_index: int | None = None  # data hue 0 to 5, fixed per holding (also after a sell)
     price_stale: bool = False  # quote fetch failed this request AND last known price is >15min old
     fx_unavailable: bool = (
         False  # no CHF rate known for this currency: market_value/unrealized_pnl are 0.0, not real

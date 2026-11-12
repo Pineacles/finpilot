@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     UniqueConstraint,
     false,
@@ -28,6 +29,7 @@ class Category(Base):
         UniqueConstraint("id", "user_id", name="uq_categories_id_user_id"),
         owned_fk("parent_id", "categories", ondelete="SET NULL"),
         CheckConstraint(in_list("type", CategoryType), name="type"),
+        CheckConstraint("color_index IS NULL OR color_index BETWEEN 0 AND 5", name="color_index"),
         Index(
             "uq_categories_user_parent_name",
             "user_id",
@@ -46,6 +48,8 @@ class Category(Base):
     parent_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     icon: Mapped[str | None] = mapped_column(String(50), nullable=True)
     color: Mapped[str | None] = mapped_column(CHAR(7), nullable=True)  # hex
+    # One of the six data hues of the design (0 to 5); set on create to the least used index.
+    color_index: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 

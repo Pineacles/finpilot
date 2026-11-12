@@ -10,6 +10,7 @@ from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.ledger import Transaction
 from app.models.portfolio import StockPosition
+from app.services import colors
 from app.services.market.currency import get_cached_fx_rate, normalize_currency
 from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.portfolio.errors import PositionNotFoundError
@@ -124,6 +125,8 @@ async def update_position(db: AsyncSession, user_id: str, position_id: str, upda
         pos.quantity = quantize_to(to_decimal(updates["quantity"]), "0.00000001")
     if updates.get("avg_cost_price") is not None:
         pos.avg_cost_price = quantize_to(to_decimal(updates["avg_cost_price"]), "0.000001")
+    if updates.get("color_index") is not None:
+        await colors.set_holding_color(db, user_id, pos.symbol, updates["color_index"])
     await db.commit()
 
 

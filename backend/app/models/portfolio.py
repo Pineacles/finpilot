@@ -1,7 +1,7 @@
 import datetime as dt
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, SmallInteger, String, text
 from sqlalchemy.dialects.postgresql import CHAR
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -158,3 +158,18 @@ class Quote(Base):
     change_pct: Mapped[Decimal | None] = mapped_column(PERCENT, nullable=True)
     as_of: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     fetched_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class HoldingColor(Base):
+    """The data hue (0 to 5) of a holding, per user and symbol.
+
+    Kept apart from `stock_positions` because a fully sold position row is deleted and the colour
+    must survive that (and a later re-buy).
+    """
+
+    __tablename__ = "holding_colors"
+    __table_args__ = (CheckConstraint("color_index BETWEEN 0 AND 5", name="color_index"),)
+
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    color_index: Mapped[int] = mapped_column(SmallInteger, nullable=False)

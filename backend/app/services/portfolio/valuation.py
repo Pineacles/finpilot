@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import utcnow
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockPosition, StockTransaction, SymbolClassification
+from app.services import colors
 from app.services.market.currency import get_cached_fx_rate, get_fx_rate
 from app.services.market.prices import get_history, get_quotes_batch
 from app.services.market.quote_store import last_price_major, load_quotes
@@ -292,6 +293,10 @@ async def get_portfolio(db: AsyncSession, user_id: str) -> dict[str, Any]:
         }
 
     payload = await build_holdings_payload(db, user_id, positions)
+    hues = await colors.ensure_holding_colors(db, user_id, [p["symbol"] for p in payload["positions"]])
+    for row in payload["positions"]:
+        row["color_index"] = hues.get(row["symbol"])
+    await db.commit()
 
     # Net deposits (all-time): CASH deposits minus withdrawals. This is the
     # denominator for true all-time P&L: market-value-of-stocks + cash minus

@@ -7,6 +7,7 @@ from app.models.jobs import JobRun
 from app.models.ledger import CardStatement, ImportBatch, MailCursor, Notification, Transaction
 from app.models.planning import Budget, Milestone, RecurringExpense, SavingsGoal
 from app.models.portfolio import (
+    HoldingColor,
     PortfolioSnapshot,
     Quote,
     StockPosition,
@@ -28,6 +29,7 @@ __all__ = [
     "CardStatement",
     "CategorizationRule",
     "Category",
+    "HoldingColor",
     "ImportBatch",
     "ImportProfile",
     "JobRun",

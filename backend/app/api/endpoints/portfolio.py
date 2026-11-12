@@ -9,7 +9,7 @@ import secrets
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,6 +66,7 @@ class TradeRequest(BaseModel):
 class UpdatePosition(BaseModel):
     quantity: QtyIn | None = None
     avg_cost_price: PriceIn | None = None
+    color_index: int | None = Field(default=None, ge=0, le=5)  # data hue of this holding
 
 
 # ── Portfolio overview with live prices ──────────────────────────

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockPosition, StockTransaction
+from app.services import colors
 from app.services.portfolio.positions import get_cash_position
 
 _TYPE_RANK = {"buy": 0, "sell": 2}  # same instant: buys before sells, so a same-day round trip works
@@ -135,6 +136,7 @@ async def recompute_positions(
         .scalars()
         .all()
     }
+    created = [sym for sym, holding in holdings.items() if holding is not None and sym not in existing]
     for sym, holding in holdings.items():
         pos = existing.get(sym)
         if holding is None:
@@ -163,6 +165,8 @@ async def recompute_positions(
             if isins and sym in isins and not pos.isin:
                 pos.isin = isins[sym]
     await db.flush()
+    if created:
+        await colors.ensure_holding_colors(db, user_id, created)
 
 
 async def recompute_cash(db: AsyncSession, user_id: str, account_id: str) -> StockPosition | None:

@@ -6,9 +6,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.categorization import Category, Merchant
+from app.services import colors
 from app.services.merchant_patterns import set_patterns, split_patterns
 
 logger = logging.getLogger(__name__)
+
+# Data hue (0 to 5, see services/colors.py) the design gives to well known categories; every other
+# category gets the least used hue when it is created.
+DEFAULT_COLOR_INDEX = {
+    "Transport": 0,
+    "Dining": 1,
+    "Groceries": 2,
+    "Electronics": 3,
+    "Telecom": 4,
+    "Shopping": 5,
+}
 
 # ── Category hierarchy ──────────────────────────────────────────────
 # { "Parent": ["Sub1", "Sub2", ...] }
@@ -166,6 +178,14 @@ async def seed_defaults(db: AsyncSession, user_id: str):
     existing = {c.name: c for c in result.scalars().all()}
 
     cat_id_map: dict[str, str] = {}  # name -> id
+    used_colors: list[int | None] = [c.color_index for c in existing.values()]
+
+    def pick_color(name: str) -> int:
+        index = DEFAULT_COLOR_INDEX.get(name)
+        if index is None:
+            index = colors.least_used(used_colors)
+        used_colors.append(index)
+        return index
 
     for parent_name, info in CATEGORY_TREE.items():
         cat_type = info["type"]
@@ -176,7 +196,9 @@ async def seed_defaults(db: AsyncSession, user_id: str):
             parent = existing[parent_name]
             cat_id_map[parent_name] = parent.id
         else:
-            parent = Category(user_id=user_id, name=parent_name, type=cat_type)
+            parent = Category(
+                user_id=user_id, name=parent_name, type=cat_type, color_index=pick_color(parent_name)
+            )
             db.add(parent)
             await db.flush()
             cat_id_map[parent_name] = parent.id
@@ -196,6 +218,7 @@ async def seed_defaults(db: AsyncSession, user_id: str):
                     name=sub_name,
                     type=cat_type,
                     parent_id=parent.id,
+                    color_index=pick_color(sub_name),
                 )
                 db.add(sub)
                 await db.flush()
