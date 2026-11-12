@@ -26,7 +26,7 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
   goals, milestones, recurring, cashflow), `portfolio`, `watchlist`, `merchants`, `categorize`,
   `csv_import` (the old import routes, same response keys), `imports` (`/api/imports`),
   `connectors`, `review`, `stats`, `sync`, `user_settings`, `portfolio_sharing`
-  (public share), `portfolio_import` (broker export import, dashboard and agent surfaces), `docs` and the three `agent*` routers.
+  (public share), `portfolio_import` (broker export import), `docs`, and the `agent/` package (the agent API, one router per area).
 - `services/`: `imports` (upload entry point and batch history), categorization (`categorization`
   rule chain, `rules`, `ai_categorize`, `classifier`, `merchant_service`, `defaults`), `review`,
   `accounts` (balances), `stats`, `recurring_detection`, `portfolio`, `market`, `budget_service`,
@@ -60,7 +60,7 @@ constraint and index list is in `docs/revival-plan.md`, section A.
 | Table | Purpose |
 |---|---|
 | `users`, `sessions`, `recovery_codes` | Login, TOTP state, server-side sessions, base currency, public-portfolio token |
-| `agent_keys`, `audit_log` | Scoped API keys (only a sha256 hash is stored) and the record of agent, ingest and CLI writes |
+| `agent_keys`, `audit_log`, `agent_idempotency` | Scoped API keys (only a sha256 hash is stored), the record of agent, ingest and CLI writes, and the answers kept for an `Idempotency-Key` (hashes only, 24 hours) |
 | `accounts`, `balance_observations` | Bank, card, broker and cash accounts; balances reported by sources, used as checks |
 | `transactions` | The ledger: pending, booked or void rows with category, merchant and source reference |
 | `import_batches`, `notifications`, `card_statements`, `mail_cursors` | Statement uploads, live notification inbox, card bills, mailbox position |
@@ -208,6 +208,31 @@ mode) and the settings API only ever returns the constant mask `********` for th
 default environment and refuses to start without an encryption key, https `APP_ORIGINS` and secure
 cookies; interactive docs and `/openapi.json` exist only in development, `/api/docs/agent*` needs an
 agent key or a session, and the public share routes are rate limited and bounded.
+
+## Agent API
+
+`api/endpoints/agent/` has one thin router per area (summary, transactions, categories, rules, review,
+accounts, cards, imports, planning, portfolio, meta). A router parses the request, names its scope with
+`agent_read` or `agent_write` (`api/deps/agent.py`, never the HTTP method), calls one service and shapes
+the answer; `tests/architecture/test_layering.py` fails when it touches the database. Only
+`/api/agent/*`, `/api/ingest/notifications` (ingest keys) and the read-only `/api/docs/agent*` accept a
+key: every dashboard route is session only, so a key cannot reach settings, key management, login,
+card settlement setup, accepting a statement difference, or job control
+(`tests/api/agent/test_scopes.py` enumerates all routes).
+
+- Writes live in `services/agent/` (`transactions`, `rule_ops`, `review_ops`, `ops`) and do not commit:
+  `services/agent/idempotency.run_once` commits the change, its audit rows and the stored answer in one
+  transaction and undoes all of it when anything fails. The audit row holds the agent key, the entity and
+  the before and after of the changed fields (amounts and merchant names belong there, never in a log).
+- A category or notes a user set stay unless the call passes `override_user=true`; bulk calls take at most
+  100 ids and are all or nothing; deleting a transaction is the soft delete (restorable from the review
+  queue); lists are paged (at most 200) in a stable order; each key has a read and a write rate bucket.
+- `services/review_reports.py` builds `monthly_review` (totals, categories against last year and the
+  trailing average, unusual transactions by a documented rule, subscriptions, card owed and bill checks,
+  silent live feeds, data quality) and `statement_reminders` (setting `statement_reminder_day`, default 5).
+- `services/docs_service.py` generates `GET /api/agent/docs` from the live routes plus a short hand-written
+  semantics section (sign convention, pending/booked/void, estimated amounts, settlements are not spending,
+  how review items are resolved).
 
 ## Background jobs
 

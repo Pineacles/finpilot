@@ -14,7 +14,7 @@ from app.models.audit import AuditLog
 from app.models.enums import AgentScope
 
 READ_ROUTE = "/api/agent/budgets"
-WRITE_BODY = {"category_id": "x", "amount": 1}
+WRITE_BODY = {"pattern": "x", "category_id": "x"}
 
 
 async def test_key_shown_once_stored_hashed(auth_client, db):
@@ -78,9 +78,9 @@ async def test_read_key_can_read(agent_client):
 
 async def test_read_key_cannot_write(agent_client):
     c = await agent_client("read")
-    resp = await c.post("/api/agent/budgets", json=WRITE_BODY)
+    resp = await c.post("/api/agent/rules", json=WRITE_BODY)
     assert resp.status_code == 403
-    assert (await c.delete("/api/agent/budgets/x")).status_code == 403
+    assert (await c.delete("/api/agent/rules/x")).status_code == 403
     assert (await c.patch("/api/agent/transactions/x", json={})).status_code == 403
 
 
@@ -88,14 +88,14 @@ async def test_write_key_reads_and_writes(agent_client):
     c = await agent_client("write")
     assert (await c.get(READ_ROUTE)).status_code == 200
     # Authorised: the body is then rejected by validation, not by auth.
-    assert (await c.post("/api/agent/budgets", json={})).status_code == 422
+    assert (await c.post("/api/agent/rules", json={})).status_code == 422
 
 
 async def test_ingest_key_only_ingest(agent_client):
     c = await agent_client("ingest")
     assert (await c.get(READ_ROUTE)).status_code == 403
-    assert (await c.post("/api/agent/budgets", json=WRITE_BODY)).status_code == 403
-    assert (await c.get("/api/agent/summary/financial")).status_code == 403
+    assert (await c.post("/api/agent/rules", json=WRITE_BODY)).status_code == 403
+    assert (await c.get("/api/agent/summary")).status_code == 403
     for path in ("/api/settings", "/api/agent-keys", "/api/auth/me", "/api/dashboard/transactions"):
         assert (await c.get(path)).status_code == 401, path
 

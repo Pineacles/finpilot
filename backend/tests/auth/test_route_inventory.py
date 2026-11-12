@@ -2,6 +2,7 @@
 
 from fastapi.routing import APIRoute
 
+from app.api.deps import agent as agent_deps
 from app.api.deps import auth as deps
 from app.main import app
 
@@ -9,10 +10,10 @@ AUTH_DEPENDENCIES = {
     deps.current_session,
     deps.pending_session,
     deps.current_user,
-    deps.get_user_by_api_key,
-    deps.get_user_by_api_key_read,
     deps.current_actor,
     deps.agent_key_or_session,
+    agent_deps.agent_read,
+    agent_deps.agent_write,
 }
 
 # Reachable without a session or key, and why.

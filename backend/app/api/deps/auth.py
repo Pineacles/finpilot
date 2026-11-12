@@ -3,7 +3,10 @@
 Browser routes authenticate with the session cookie (`current_user`, alias
 `get_current_user`); every unsafe request is also checked against the allowed
 origins there, so no cookie-authenticated route can skip the CSRF check.
-Agent routes authenticate with `X-API-Key` and a scope (`require_key`, `require_ingest`).
+Agent routes authenticate with `X-API-Key` and a scope (`require_key`, `require_ingest`); only
+`/api/agent/*` (see `app.api.deps.agent`), `/api/ingest/*` and the read-only `/api/docs/agent*` accept
+a key. Every other route is session-only, so no key can reach settings, key management, auth,
+user lifecycle, card settlement configuration, "accept difference", backup or job control.
 """
 
 from collections.abc import Awaitable, Callable
@@ -13,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.core.client_ip import get_client_ip
-from app.core.csrf import SAFE_METHODS, check_origin
+from app.core.csrf import check_origin
 from app.core.database import get_db
 from app.models.agent_key import AgentKey
 from app.models.enums import ActorKind, AgentScope, SessionState
@@ -74,10 +77,7 @@ def require_key(scope: AgentScope) -> Callable[..., Awaitable[AgentKey]]:
         x_api_key: str | None = Header(default=None),
         db: AsyncSession = Depends(get_db),
     ) -> AgentKey:
-        row = await _key_from_header(request, db, x_api_key)
-        if not _scope_allows(row.scope, scope):
-            raise HTTPException(status_code=403, detail="API key scope does not allow this request")
-        return row
+        return await authenticate_scope(request, db, x_api_key, scope)
 
     return dependency
 
@@ -111,53 +111,20 @@ async def require_ingest_key(
     return row
 
 
-async def get_user_by_api_key(
-    request: Request,
-    x_api_key: str | None = Header(default=None),
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Agent routes: GET/HEAD need a `read` (or `write`) key, every other method a `write` key."""
-    needed = AgentScope.READ if request.method in SAFE_METHODS else AgentScope.WRITE
+async def authenticate_scope(
+    request: Request, db: AsyncSession, x_api_key: str | None, needed: AgentScope
+) -> AgentKey:
+    """The key behind `X-API-Key` when its scope covers `needed` (401 unknown, 403 too weak)."""
     row = await _key_from_header(request, db, x_api_key)
     if not _scope_allows(row.scope, needed):
         raise HTTPException(status_code=403, detail="API key scope does not allow this request")
-    user = await db.get(User, row.user_id)
-    if user is None:
-        raise HTTPException(status_code=401, detail="Invalid API key")
-    return user
-
-
-async def get_user_by_api_key_read(
-    request: Request,
-    x_api_key: str | None = Header(default=None),
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Explicit read-scope marker for routes that use POST only to carry a body (previews):
-    a `read` (or `write`) key is enough whatever the method. Use it only on routes that
-    change nothing."""
-    row = await _key_from_header(request, db, x_api_key)
-    if not _scope_allows(row.scope, AgentScope.READ):
-        raise HTTPException(status_code=403, detail="API key scope does not allow this request")
-    user = await db.get(User, row.user_id)
-    if user is None:
-        raise HTTPException(status_code=401, detail="Invalid API key")
-    return user
+    return row
 
 
 async def current_actor(
-    request: Request,
-    x_api_key: str | None = Header(default=None),
-    db: AsyncSession = Depends(get_db),
+    ctx: SessionContext = Depends(current_session),
 ) -> Actor:
-    """The caller as an audit actor: an agent key when `X-API-Key` is sent (scope by method),
-    otherwise the signed-in user's cookie session."""
-    if x_api_key is not None:
-        needed = AgentScope.READ if request.method in SAFE_METHODS else AgentScope.WRITE
-        row = await _key_from_header(request, db, x_api_key)
-        if not _scope_allows(row.scope, needed):
-            raise HTTPException(status_code=403, detail="API key scope does not allow this request")
-        return agent_keys.actor_for_key(row)
-    ctx = await _cookie_session(request, db, SessionState.ACTIVE)
+    """The signed-in user as an actor (cookie session only: a key is never accepted here)."""
     return Actor(kind=ActorKind.USER, user_id=ctx.user.id)
 
 

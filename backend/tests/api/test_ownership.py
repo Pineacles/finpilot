@@ -1,9 +1,9 @@
 """Ownership checks: every id a client sends must belong to the caller.
 
 For each write route that takes an id (path, body, form field or query), a second
-user's id must answer 404 and change nothing, on the UI routers (cookie/JWT auth)
-and on the agent routers (API key). A malformed id is a 404 or 422, never a
-database error.
+user's id must answer 404 and change nothing, on the UI routers (cookie session). A malformed
+id is a 404 or 422, never a database error. The agent API has its own cases in
+tests/api/agent/test_scoping.py.
 """
 
 from __future__ import annotations
@@ -428,71 +428,15 @@ _ROUTES: list[tuple[str, str, str, dict | None, dict | None, dict | None]] = [
     ),
 ]
 
-# Routes that exist on one surface only (the other has different paths or shapes).
+# Routes the dashboard does not have (they existed on the old agent routers only).
 _AGENT_ONLY = {
     "goal-delete-foreign",
     "milestone-delete-foreign",
     "trade-update-foreign",
     "trade-delete-foreign",
 }
-_UI_ONLY = {
-    "goal-update-foreign",
-    "category-create-foreign-parent",
-    "category-create-malformed-parent",
-    "position-update-foreign",
-    "position-delete-foreign",
-    "import-csv-foreign-account",
-    "import-csv-malformed-account",
-    "import-mapped-foreign-account",
-    "import-mapped-malformed-account",
-    "profile-create-foreign-account",
-    "profile-create-malformed-account",
-    "profile-delete-foreign",
-    "categorize-manual-foreign-txn",
-    "categorize-manual-foreign-category",
-    "categorize-bulk-foreign-txn",
-    "categorize-bulk-foreign-category",
-    "categorize-ai-foreign-txn",
-}
 _UI_PATHS = {"base": "/api/dashboard", "import": "/api/import", "portfolio": "/api/dashboard/portfolio"}
-_AGENT_PATHS = {"base": "/api/agent", "import": "/api/agent/import", "portfolio": "/api/agent"}
 _UI = [r for r in _ROUTES if r[0] not in _AGENT_ONLY]
-_AGENT = [r for r in _ROUTES if r[0] not in _UI_ONLY]
-# Agent routes whose shape differs from the UI router.
-_AGENT_EXTRA: list[tuple[str, str, str, dict | None, dict | None, dict | None]] = [
-    (
-        "agent-categorize-foreign-txn",
-        "POST",
-        "/api/agent/categorize",
-        None,
-        {"category_name": "Food", "transaction_id": "{f_txn}"},
-        None,
-    ),
-    (
-        "agent-categorize-bulk-foreign-txn",
-        "POST",
-        "/api/agent/categorize/bulk",
-        {"transaction_ids": ["{m_txn}", "{f_txn}"], "category_name": "Food"},
-        None,
-        None,
-    ),
-    (
-        "agent-import-mapped-foreign-account",
-        "POST",
-        "/api/agent/import/mapped",
-        None,
-        None,
-        {"account_id": "{f_account}", "mapping": _MAPPING, "save_as_profile_name": "p"},
-    ),
-    (
-        "agent-import-mapped-malformed-account",
-        "POST",
-        "/api/agent/import/mapped",
-        None,
-        None,
-        {"account_id": "nope", "mapping": _MAPPING},
-    ),
-]
 
 
 def _case_ids(cases):
@@ -530,12 +474,6 @@ async def _run(db, client, user, case, paths):
 @pytest.mark.parametrize("case", _UI, ids=_case_ids(_UI))
 async def test_ui_foreign_id_is_404_and_changes_nothing(db, auth_client, user, case):
     await _run(db, auth_client, user, case, _UI_PATHS)
-
-
-@pytest.mark.parametrize("case", _AGENT + _AGENT_EXTRA, ids=_case_ids(_AGENT + _AGENT_EXTRA))
-async def test_agent_foreign_id_is_404_and_changes_nothing(db, agent_client, user, case):
-    client = await agent_client("write")
-    await _run(db, client, user, case, _AGENT_PATHS)
 
 
 async def test_import_into_foreign_account_404(db, auth_client, user):

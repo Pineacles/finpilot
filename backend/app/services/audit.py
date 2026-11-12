@@ -1,5 +1,8 @@
 """Audit rows for security events and for writes by agents, ingest keys and the CLI."""
 
+import datetime as dt
+from collections.abc import Iterable, Mapping
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,3 +57,30 @@ async def record_for_actor(db: AsyncSession, actor: Actor, action: str, **fields
         agent_key_id=actor.agent_key_id,
         **fields,
     )
+
+
+def jsonable(value: Any) -> Any:
+    """A value as it is stored in the JSONB diff: exact decimals as strings, dates as ISO text."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dt.datetime | dt.date):
+        return value.isoformat()
+    if isinstance(value, list | tuple | set | frozenset):
+        return [jsonable(v) for v in value]
+    return value
+
+
+def snapshot(obj: object, fields: Iterable[str]) -> dict[str, Any]:
+    """The named attributes of a row, JSON safe (taken before and after a change)."""
+    return {name: jsonable(getattr(obj, name)) for name in fields}
+
+
+def changed(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Only the fields whose value differs: `(before, after)` ready for `record`. Amounts and
+    merchant names belong here (it is what an audit is for); they never go to a log."""
+    names = [name for name in after if before.get(name) != after[name]]
+    return {n: before.get(n) for n in names}, {n: after[n] for n in names}
+
+
+def jsonable_dict(values: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: jsonable(value) for name, value in values.items()}

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import Base
 from app.models import (
     Account,
+    AgentIdempotency,
     AgentKey,
     AuditLog,
     BalanceObservation,
@@ -261,6 +262,9 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
             expires_at=NOW + timedelta(days=30),
         ),
         "recovery_codes": RecoveryCode(user_id=uid, code_hash="b" * 64),
+        "agent_idempotency": AgentIdempotency(
+            user_id=uid, agent_key_id=ids["agent_key"], key_hash="d" * 64, request_hash="e" * 64, response={}
+        ),
         "agent_keys": AgentKey(
             id=ids["agent_key"], user_id=uid, name="k", prefix="fp_w", key_hash="c" * 64, scope="write"
         ),

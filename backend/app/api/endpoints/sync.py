@@ -11,7 +11,6 @@ from app.core import clock
 from app.core.database import get_db
 from app.core.ratelimit import LOGIN_LIMIT, limiter
 from app.jobs import mail_poll
-from app.jobs.runner import execute_job
 from app.mail import config as mail_config
 from app.mail import imap_client
 from app.models.enums import JobStatus
@@ -20,6 +19,7 @@ from app.models.ledger import MailCursor
 from app.models.user import User
 from app.schemas.stock import SyncStatusResponse
 from app.schemas.sync import MailPollResponse, MailTestResponse
+from app.services import mail_sync
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
@@ -38,14 +38,7 @@ async def trigger_mail_poll(
     db: AsyncSession = Depends(get_db),
 ):
     """Poll the mailbox now (the `mail_poll` job for the caller, ignoring interval and backoff)."""
-    outcome = await execute_job(db, mail_poll.JOB, user.id, manual=True)
-    failed = outcome.status == JobStatus.FAILED
-    return {
-        "status": "failed" if failed else "ok",
-        "new_transactions": outcome.items,
-        "balance": None,
-        "errors": [outcome.error] if failed and outcome.error else [],
-    }
+    return await mail_sync.poll_now(db, user.id)
 
 
 @router.post("/mail/test", response_model=MailTestResponse)

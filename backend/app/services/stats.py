@@ -1,8 +1,4 @@
-"""Business logic for monthly/yearly statistics.
-
-Shared between the JWT-authenticated dashboard router (stats.py) and the
-API-key agent router (agent_finance_router.py).
-"""
+"""Business logic for monthly/yearly statistics, shared by the dashboard routers and the agent API."""
 
 from datetime import date, timedelta
 from decimal import Decimal
@@ -18,6 +14,7 @@ from app.models.enums import CategoryType, TransactionKind, TransactionStatus
 from app.models.ledger import Transaction
 from app.models.planning import Budget, RecurringExpense
 from app.models.portfolio import PortfolioSnapshot
+from app.schemas.finance import CashFlowMonth
 from app.services.accounts import api_account_type
 from app.services.user_time import user_today
 
@@ -493,3 +490,30 @@ async def yearly_stats(db: AsyncSession, user_id: str, year: int | None = None) 
         "top_merchants": top_merchants,
         "net_worth_history": snapshots,
     }
+
+
+async def cashflow(db: AsyncSession, user_id: str, months: int) -> list[CashFlowMonth]:
+    """Income and expenses per month for the last `months` months (the current one included)."""
+    today = await user_today(db, user_id)
+    start = (today - relativedelta(months=months - 1)).replace(day=1)
+
+    result = await db.execute(
+        select(
+            extract("year", Transaction.date).label("year"),
+            extract("month", Transaction.date).label("month"),
+            func.sum(income_amount()).label("income"),
+            func.sum(spend_amount()).label("expenses"),
+        )
+        .where(and_(Transaction.user_id == user_id, counts_in_flow(), Transaction.date >= start))
+        .group_by("year", "month")
+        .order_by("year", "month")
+    )
+    return [
+        CashFlowMonth(
+            month=f"{int(r.year)}-{int(r.month):02d}",
+            income=to_decimal(r.income),
+            expenses=to_decimal(r.expenses),
+            net=to_decimal(r.income) - to_decimal(r.expenses),
+        )
+        for r in result.all()
+    ]

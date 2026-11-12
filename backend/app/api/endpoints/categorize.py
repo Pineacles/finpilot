@@ -1,20 +1,15 @@
 """Endpoints for recategorizing transactions."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.models.categorization import Category
-from app.models.ledger import Transaction
 from app.models.user import User
 from app.schemas.categorize import AICategorizeResponse, BulkCategorizeResponse, ManualCategorizeResponse
-from app.services import classifier, transaction_service
-from app.services.ai_categorize import apply_results, batch_categorize_with_ai
-from app.services.ownership import get_owned, get_owned_many
-from app.services.transaction_service import upsert_merchant_rule
+from app.services import ai_categorize as ai_categorize_service
+from app.services import transaction_service
 
 router = APIRouter(prefix="/api/dashboard", tags=["categorize"])
 
@@ -37,56 +32,14 @@ async def manual_categorize(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    txn = await get_owned(db, Transaction, user.id, body.transaction_id)
-    await get_owned(db, Category, user.id, body.category_id)
-
-    # Capture original merchant BEFORE rename for apply_to_all query
-    original_merchant = txn.merchant
-    renamed = 0
-
-    txn.category_id = body.category_id
-    txn.category_source = "user"
-    txn.category_confidence = None
-    if body.new_merchant:
-        txn.merchant = body.new_merchant
-        renamed += 1
-    updated = 1
-
-    # Apply to all transactions with the same (original) merchant name
-    if body.apply_to_all and original_merchant:
-        others = await db.execute(
-            select(Transaction).where(
-                and_(
-                    Transaction.user_id == user.id,
-                    Transaction.merchant == original_merchant,
-                    Transaction.id != txn.id,
-                )
-            )
-        )
-        for other in others.scalars().all():
-            other.category_id = body.category_id
-            other.category_source = "user"
-            other.category_confidence = None
-            updated += 1
-            if body.new_merchant:
-                other.merchant = body.new_merchant
-                renamed += 1
-
-    # Upsert Merchant DB rule so future imports auto-categorize correctly
-    final_merchant_name = body.new_merchant or original_merchant
-    if final_merchant_name and final_merchant_name != "Pending":
-        await upsert_merchant_rule(db, user.id, final_merchant_name, original_merchant, body.category_id)
-
-    await db.commit()
-
-    # Retrain classifier in background (non-blocking conceptually, but awaited)
-    await classifier.train_classifier(db, user.id)
-
-    resp = {"status": "ok", "updated": updated, "merchant": final_merchant_name}
-    if body.new_merchant:
-        resp["renamed_to"] = body.new_merchant
-        resp["renamed"] = renamed
-    return resp
+    return await transaction_service.categorize_manually(
+        db,
+        user.id,
+        body.transaction_id,
+        body.category_id,
+        apply_to_all=body.apply_to_all,
+        new_merchant=body.new_merchant,
+    )
 
 
 class BulkManualCategorize(BaseModel):
@@ -100,8 +53,7 @@ async def bulk_manual_categorize(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # Shared with the agent surface (POST /api/agent/categorize/bulk) via
-    # transaction_service.bulk_categorize, includes classifier retraining.
+    # includes classifier retraining
     count = await transaction_service.bulk_categorize(db, user.id, body.transaction_ids, body.category_id)
     return {"status": "ok", "updated": count}
 
@@ -113,39 +65,6 @@ async def ai_categorize(
     db: AsyncSession = Depends(get_db),
 ):
     """Send transactions to the user's configured AI backend for categorization."""
-    # Fetch the transactions
-    owned = await get_owned_many(db, Transaction, user.id, body.transaction_ids)
-    txns = [
-        {
-            "id": txn.id,
-            "description": txn.notes or txn.merchant,
-            "amount": txn.amount,
-            "merchant": txn.merchant,
-        }
-        for txn in owned
-    ]
-
-    if not txns:
-        raise HTTPException(status_code=400, detail="No valid transactions found")
-
-    # The AI backend (provider/model/endpoint) comes from Settings > AI;
-    # custom_prompt only adds per-request instructions on top of it.
-    results, _ai_errors = await batch_categorize_with_ai(
-        db,
-        user.id,
-        txns,
-        custom_rules=body.custom_prompt,
+    return await ai_categorize_service.categorize_by_ids(
+        db, user.id, body.transaction_ids, body.custom_prompt
     )
-
-    # The model's answer is untrusted: only the caller's own rows and categories are written, and
-    # a subcategory is never replaced by its own parent.
-    applied = len(await apply_results(db, user.id, results, allowed_ids=[str(t["id"]) for t in txns]))
-
-    await db.commit()
-
-    return {
-        "status": "ok",
-        "sent": len(txns),
-        "categorized": applied,
-        "results": results,
-    }

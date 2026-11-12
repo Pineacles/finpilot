@@ -503,3 +503,32 @@ async def apply_results(
             select(Transaction).where(Transaction.id.in_(changed)).execution_options(populate_existing=True)
         )
     return changed
+
+
+async def categorize_by_ids(
+    db: AsyncSession, user_id: str, transaction_ids: list[str], custom_prompt: str | None = None
+) -> dict[str, Any]:
+    """Send the caller's own transactions to their configured AI backend and store the answers that
+    are safe to apply. The backend (provider/model/endpoint) comes from Settings > AI; `custom_prompt`
+    only adds per-request instructions. Foreign ids raise `NotOwnedError`; no valid row is `Invalid`."""
+    from app.core.errors import Invalid
+    from app.services.ownership import get_owned_many
+
+    owned = await get_owned_many(db, Transaction, user_id, transaction_ids)
+    txns = [
+        {
+            "id": txn.id,
+            "description": txn.notes or txn.merchant,
+            "amount": txn.amount,
+            "merchant": txn.merchant,
+        }
+        for txn in owned
+    ]
+    if not txns:
+        raise Invalid("No valid transactions found")
+    results, _ai_errors = await batch_categorize_with_ai(db, user_id, txns, custom_rules=custom_prompt)
+    # The model's answer is untrusted: only the caller's own rows and categories are written, and
+    # a subcategory is never replaced by its own parent.
+    applied = len(await apply_results(db, user_id, results, allowed_ids=[str(t["id"]) for t in txns]))
+    await db.commit()
+    return {"status": "ok", "sent": len(txns), "categorized": applied, "results": results}

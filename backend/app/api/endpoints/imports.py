@@ -1,33 +1,21 @@
 """Statement import endpoints: upload, history, and the connector list.
 
 `POST /api/imports` takes one file (a camt.053 file can hold several statements) and answers with
-what happened to each statement. Accepts a browser session or an agent key (`write` scope).
+what happened to each statement. Browser session only: an assistant uses `POST /api/agent/imports`.
 """
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import current_actor
-from app.connectors.base import ColumnMapping
 from app.core.database import get_db
-from app.core.errors import Invalid
 from app.core.uploads import read_upload
 from app.ingest.report import ImportReport
-from app.schemas.import_profile import ColumnMappingSchema
 from app.schemas.imports import BatchDetail, BatchSummary
 from app.services import imports
 from app.services.actor import Actor
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])
-
-
-def _mapping(raw: str | None) -> ColumnMapping | None:
-    if not raw:
-        return None
-    try:
-        return ColumnMapping(**ColumnMappingSchema.model_validate_json(raw).model_dump())
-    except ValueError as exc:
-        raise Invalid(f"Invalid mapping: {exc}") from exc
 
 
 @router.post("", response_model=ImportReport)
@@ -51,7 +39,7 @@ async def upload_statement(
         account_id=account_id or None,
         connector_code=connector or None,
         use_ai=use_ai,
-        mapping=_mapping(mapping),
+        mapping=imports.parse_mapping(mapping),
     )
 
 

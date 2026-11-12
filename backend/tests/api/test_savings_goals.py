@@ -1,11 +1,11 @@
 """finance.py savings-goal endpoints: progress must be computed from real
 total wealth (portfolio + cash + bank balance), not the manual
 SavingsGoal.current_amount column, which the UI never updates and so stays
-0 forever. Mirrors agent_portfolio_router.goals_progress's computation via
+0 forever. The agent API shows the same figure (`services/goals.py`) via
 the shared app.services.portfolio.positions.compute_total_wealth.
 
 Endpoint handlers called directly (no HTTP transport), matching the pattern
-in tests/api/test_agent_scoping.py.
+in tests/api/test_watchlist_endpoints.py.
 """
 
 from __future__ import annotations

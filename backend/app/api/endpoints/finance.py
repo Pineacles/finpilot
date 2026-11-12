@@ -1,16 +1,8 @@
-from decimal import Decimal
-
-from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
-from app.core.clock import utcnow
 from app.core.database import get_db
-from app.core.money import ZERO, quantize_to, to_decimal
-from app.models.ledger import Transaction
-from app.models.planning import Milestone, SavingsGoal
 from app.models.user import User
 from app.schemas.finance import (
     BudgetCreate,
@@ -26,19 +18,16 @@ from app.schemas.finance import (
     SavingsGoalResponse,
     SavingsGoalUpdate,
 )
-from app.services import budget_service, recurring_detection, recurring_service
+from app.services import budget_service, goals, recurring_detection, recurring_service
+from app.services import stats as stats_service
 from app.services.budget_service import BudgetNotFoundError
-from app.services.portfolio.positions import compute_total_wealth
 from app.services.recurring_service import RecurringNotFoundError
-from app.services.stats import counts_in_flow, income_amount, spend_amount
-from app.services.user_time import user_today
 
 router = APIRouter(prefix="/api/dashboard", tags=["finance"])
 
 
 # ─── Budgets ───────────────────────────────────────────────
-# Logic lives in app.services.budget_service so the dashboard (JWT) and
-# agent (API key) routers stay in sync.
+# Logic lives in app.services.budget_service so the dashboard and the agent API stay in sync.
 
 
 @router.get("/budgets", response_model=list[BudgetResponse])
@@ -74,29 +63,12 @@ async def delete_budget(
 # ─── Savings Goals ─────────────────────────────────────────
 
 
-def _goal_response(goal: SavingsGoal, total_wealth: Decimal) -> SavingsGoalResponse:
-    """Build the response with progress computed from real total wealth
-    (portfolio + cash + bank balance), not the manual, never-updated
-    SavingsGoal.current_amount column. current_amount is overridden with
-    the same figure so the "amount saved so far" the frontend displays
-    stays consistent with progress_pct."""
-    r = SavingsGoalResponse.model_validate(goal)
-    r.current_amount = quantize_to(total_wealth, "0.01")
-    r.progress_pct = (
-        quantize_to(total_wealth / goal.target_amount * 100, "0.01") if goal.target_amount else ZERO
-    )
-    return r
-
-
 @router.get("/goals", response_model=list[SavingsGoalResponse])
 async def list_goals(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(SavingsGoal).where(SavingsGoal.user_id == user.id))
-    goals = result.scalars().all()
-    total_wealth = await compute_total_wealth(db, user.id)
-    return [_goal_response(g, total_wealth) for g in goals]
+    return await goals.list_goals(db, user.id)
 
 
 @router.post("/goals", response_model=SavingsGoalResponse)
@@ -105,12 +77,7 @@ async def create_goal(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    goal = SavingsGoal(user_id=user.id, **body.model_dump())
-    db.add(goal)
-    await db.commit()
-    await db.refresh(goal)
-    total_wealth = await compute_total_wealth(db, user.id)
-    return _goal_response(goal, total_wealth)
+    return await goals.create_goal(db, user.id, body)
 
 
 @router.patch("/goals/{goal_id}", response_model=SavingsGoalResponse)
@@ -120,18 +87,10 @@ async def update_goal(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(SavingsGoal).where(and_(SavingsGoal.id == goal_id, SavingsGoal.user_id == user.id))
-    )
-    goal = result.scalar_one_or_none()
-    if not goal:
+    try:
+        return await goals.update_goal(db, user.id, goal_id, body)
+    except goals.GoalNotFoundError:
         raise HTTPException(status_code=404, detail="Goal not found")
-    for field, value in body.model_dump(exclude_unset=True).items():
-        setattr(goal, field, value)
-    await db.commit()
-    await db.refresh(goal)
-    total_wealth = await compute_total_wealth(db, user.id)
-    return _goal_response(goal, total_wealth)
 
 
 # ─── Milestones ────────────────────────────────────────────
@@ -142,10 +101,7 @@ async def list_milestones(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Milestone).where(Milestone.user_id == user.id).order_by(Milestone.target_date)
-    )
-    return result.scalars().all()
+    return await goals.list_milestones(db, user.id)
 
 
 @router.post("/milestones", response_model=MilestoneResponse)
@@ -154,11 +110,7 @@ async def create_milestone(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    ms = Milestone(user_id=user.id, **body.model_dump())
-    db.add(ms)
-    await db.commit()
-    await db.refresh(ms)
-    return MilestoneResponse.model_validate(ms)
+    return await goals.create_milestone(db, user.id, body)
 
 
 @router.patch("/milestones/{milestone_id}", response_model=MilestoneResponse)
@@ -168,18 +120,10 @@ async def update_milestone(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Milestone).where(and_(Milestone.id == milestone_id, Milestone.user_id == user.id))
-    )
-    ms = result.scalar_one_or_none()
-    if not ms:
+    try:
+        return await goals.achieve_milestone(db, user.id, milestone_id, achieved)
+    except goals.MilestoneNotFoundError:
         raise HTTPException(status_code=404, detail="Milestone not found")
-    if achieved:
-        ms.achieved = True
-        ms.achieved_at = utcnow()
-    await db.commit()
-    await db.refresh(ms)
-    return MilestoneResponse.model_validate(ms)
 
 
 # ─── Recurring Expenses ───────────────────────────────────
@@ -253,28 +197,4 @@ async def get_cashflow(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    today = await user_today(db, user.id)
-    start = (today - relativedelta(months=months - 1)).replace(day=1)
-
-    result = await db.execute(
-        select(
-            extract("year", Transaction.date).label("year"),
-            extract("month", Transaction.date).label("month"),
-            func.sum(income_amount()).label("income"),
-            func.sum(spend_amount()).label("expenses"),
-        )
-        .where(and_(Transaction.user_id == user.id, counts_in_flow(), Transaction.date >= start))
-        .group_by("year", "month")
-        .order_by("year", "month")
-    )
-
-    rows = result.all()
-    return [
-        CashFlowMonth(
-            month=f"{int(r.year)}-{int(r.month):02d}",
-            income=to_decimal(r.income),
-            expenses=to_decimal(r.expenses),
-            net=to_decimal(r.income) - to_decimal(r.expenses),
-        )
-        for r in rows
-    ]
+    return await stats_service.cashflow(db, user.id, months)

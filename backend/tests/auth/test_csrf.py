@@ -62,7 +62,7 @@ async def test_unauthenticated_post_is_401_not_403(client):
 async def test_api_key_request_skips_origin_check(agent_client):
     c = await agent_client("write")
     assert "Origin" not in c.headers
-    resp = await c.post("/api/agent/budgets", json={})
+    resp = await c.post("/api/agent/rules", json={})
     assert resp.status_code == 422  # passed auth and CSRF, failed body validation
 
 

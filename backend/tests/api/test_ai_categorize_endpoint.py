@@ -10,11 +10,11 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from app.api.endpoints import categorize as categorize_endpoint
 from app.api.endpoints.categorize import AICategorizeRequest, ai_categorize
 from app.models.account import Account
 from app.models.categorization import Category
 from app.models.ledger import Transaction
+from app.services import ai_categorize as ai_service
 
 
 class FakeUser:
@@ -54,7 +54,7 @@ async def test_parent_result_does_not_replace_subcategory(db, user_id, monkeypat
             {"id": txn.id, "category_id": parent.id, "category_name": parent.name, "confidence": 0.99}
         ], []
 
-    monkeypatch.setattr(categorize_endpoint, "batch_categorize_with_ai", fake_batch)
+    monkeypatch.setattr(ai_service, "batch_categorize_with_ai", fake_batch)
 
     result = await ai_categorize(
         AICategorizeRequest(transaction_ids=[txn.id]),
@@ -73,7 +73,7 @@ async def test_unrelated_result_still_applies(db, user_id, monkeypatch):
     async def fake_batch(_db, _uid, txns, custom_rules=None):
         return [{"id": txn.id, "category_id": other.id, "category_name": other.name, "confidence": 0.99}], []
 
-    monkeypatch.setattr(categorize_endpoint, "batch_categorize_with_ai", fake_batch)
+    monkeypatch.setattr(ai_service, "batch_categorize_with_ai", fake_batch)
 
     result = await ai_categorize(
         AICategorizeRequest(transaction_ids=[txn.id]),

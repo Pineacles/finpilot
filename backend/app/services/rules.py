@@ -20,9 +20,10 @@ import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 import regex
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
@@ -248,3 +249,69 @@ def record_hits(rules: Sequence[CategorizationRule]) -> None:
     for rule in rules:
         rule.hit_count = (rule.hit_count or 0) + 1
         rule.last_hit_at = now
+
+
+DELETED_BY_AGENT = "deleted_by_agent"  # a soft-deleted rule: off, hidden from the lists, restorable
+
+
+async def list_rules_page(
+    db: AsyncSession, user_id: str, *, limit: int, offset: int, include_deleted: bool = False
+) -> tuple[list[tuple[CategorizationRule, str | None]], int]:
+    """Standalone rules (not the legacy merchant patterns) with their category name, in priority
+    order (then creation, then id: stable), and the total. Rules an agent deleted are left out
+    unless `include_deleted`."""
+    where = [CategorizationRule.user_id == user_id, CategorizationRule.merchant_id.is_(None)]
+    if not include_deleted:
+        where.append(func.coalesce(CategorizationRule.disabled_reason, "") != DELETED_BY_AGENT)
+    total = int(
+        (await db.execute(select(func.count()).select_from(CategorizationRule).where(*where))).scalar_one()
+    )
+    rows = (
+        await db.execute(
+            select(CategorizationRule, Category.name)
+            .outerjoin(Category, CategorizationRule.category_id == Category.id)
+            .where(*where)
+            .order_by(CategorizationRule.priority, CategorizationRule.created_at, CategorizationRule.id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return [(rule, name) for rule, name in rows], total
+
+
+async def update_rule(
+    db: AsyncSession, user_id: str, rule_id: str, changes: dict[str, Any]
+) -> CategorizationRule:
+    """Change the given fields of a standalone rule (every id is checked to belong to `user_id`, the
+    pattern is validated like a new one). `enabled=true` clears a deletion or a timeout."""
+    rule = await get_owned(db, CategorizationRule, user_id, rule_id)
+    if rule.merchant_id is not None:
+        raise Invalid("This is a merchant pattern; change it through the merchant")
+    await check_owned(db, Category, user_id, changes.get("category_id"))
+    await check_owned(db, Account, user_id, changes.get("account_id"))
+    if changes.get("match_field") not in (None, *(m.value for m in MatchField)):
+        raise Invalid("Unknown rule match field or type")
+    if changes.get("match_type") not in (None, *(m.value for m in MatchType)):
+        raise Invalid("Unknown rule match field or type")
+    for name, value in changes.items():
+        if name == "enabled":
+            rule.enabled = bool(value)
+            if value:
+                rule.disabled_reason = None
+        else:
+            setattr(rule, name, value)
+    rule.pattern = validate_pattern(rule.match_type, rule.pattern)
+    await db.flush()
+    return rule
+
+
+async def soft_delete_rule(db: AsyncSession, user_id: str, rule_id: str) -> CategorizationRule:
+    """Switch a rule off and mark it deleted: it stops matching and leaves the lists, and
+    `update_rule(enabled=True)` brings it back. Nothing is removed from the table."""
+    rule = await get_owned(db, CategorizationRule, user_id, rule_id)
+    if rule.merchant_id is not None:
+        raise Invalid("This is a merchant pattern; remove it through the merchant")
+    rule.enabled = False
+    rule.disabled_reason = DELETED_BY_AGENT
+    await db.flush()
+    return rule

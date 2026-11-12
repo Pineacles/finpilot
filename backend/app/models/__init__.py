@@ -1,5 +1,5 @@
 from app.models.account import Account, BalanceObservation
-from app.models.agent_key import AgentKey
+from app.models.agent_key import AgentIdempotency, AgentKey
 from app.models.audit import AuditLog
 from app.models.categorization import CategorizationRule, Category, Merchant
 from app.models.import_profile import ImportProfile
@@ -19,6 +19,7 @@ from app.models.watchlist import WatchlistItem
 
 __all__ = [
     "Account",
+    "AgentIdempotency",
     "AgentKey",
     "AuditLog",
     "BalanceObservation",

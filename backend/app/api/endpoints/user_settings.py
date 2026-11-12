@@ -15,6 +15,7 @@ from app.schemas.user_settings import (
     SettingsUpdate,
     SettingsUpdateResponse,
 )
+from app.services import review
 from app.services.ai_categorize import (
     _build_category_tree_prompt,
     _build_prompt,
@@ -103,6 +104,10 @@ async def update_settings(
         )
     if "ai_enabled" in valid and valid["ai_enabled"] not in AI_ENABLED_VALUES:
         raise HTTPException(status_code=400, detail="ai_enabled must be '', '0', or '1'.")
+    if "statement_reminder_day" in valid and not review.valid_reminder_day(valid["statement_reminder_day"]):
+        raise HTTPException(
+            status_code=400, detail="statement_reminder_day must be a day from 1 to 28 (or empty)."
+        )
     if "ai_base_url" in valid:
         _validate_url_setting(valid["ai_base_url"], "ai_base_url")
     if "ai_endpoint" in valid:

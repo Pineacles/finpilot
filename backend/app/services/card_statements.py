@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Invalid
@@ -74,13 +74,46 @@ async def list_statements(db: AsyncSession, user_id: str, card_id: str) -> list[
     return [await statement_view(db, user_id, s) for s in statements]
 
 
+async def list_all_statements(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    card_id: str | None = None,
+    status: str | None = None,
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Bills of every card (or one), newest first (bill date, then id), with the card's name and
+    currency, and the total. `status` is `matched`, `mismatch` or `manual`."""
+    where = [CardStatement.user_id == user_id]
+    if card_id is not None:
+        where.append(CardStatement.card_account_id == (await _owned_card(db, user_id, card_id)).id)
+    if status is not None:
+        where.append(CardStatement.status == status)
+    total = int((await db.execute(select(func.count(CardStatement.id)).where(*where))).scalar_one())
+    rows = (
+        await db.execute(
+            select(CardStatement, Account.name, Account.currency)
+            .join(Account, CardStatement.card_account_id == Account.id)
+            .where(*where)
+            .order_by(CardStatement.bill_date.desc(), CardStatement.id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return [
+        {**await statement_view(db, user_id, s), "card_name": name, "currency": currency}
+        for s, name, currency in rows
+    ], total
+
+
 async def mismatched_statements(db: AsyncSession, user_id: str) -> list[CardStatement]:
     return list(
         (
             await db.execute(
                 select(CardStatement)
                 .where(CardStatement.user_id == user_id, CardStatement.status == settle.MISMATCH)
-                .order_by(CardStatement.bill_date.desc())
+                .order_by(CardStatement.bill_date.desc(), CardStatement.id)
             )
         )
         .scalars()

@@ -1,17 +1,18 @@
 """Business logic for transactions and categories.
 
-Shared between the JWT-authenticated dashboard router (transactions.py) and
-the API-key agent router (agent_finance_router.py) so the two surfaces can't
-drift out of sync. Routers stay thin: parse/validate the request, call into
-this module, shape the response.
+Shared between the dashboard router (transactions.py) and the agent API
+(api/endpoints/agent/) so the two surfaces can't drift out of sync. Routers stay thin:
+parse/validate the request, call into this module, shape the response.
 """
 
+from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import and_, desc, select
+from sqlalchemy import ColumnElement, and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.errors import NotFound
 from app.ingest import reconcile, settle
 from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
@@ -20,14 +21,75 @@ from app.models.ledger import Transaction
 from app.schemas.finance import TransactionCreate, TransactionResponse, TransactionUpdate
 from app.services.merchant_patterns import set_patterns
 from app.services.ownership import NotOwnedError, check_owned, get_owned, get_owned_many
+from app.services.stats import counts_in_flow, income_amount, is_spending_row
 
 
-class TransactionNotFoundError(Exception):
-    """Raised when a transaction_id doesn't exist (or isn't owned by the user)."""
+class TransactionNotFoundError(NotFound):
+    """Raised when a transaction_id doesn't exist (or isn't owned by the user). A domain error
+    (404), so a router that does not catch it still answers correctly."""
 
     def __init__(self, transaction_id: str):
         self.transaction_id = transaction_id
         super().__init__(f"Transaction not found: {transaction_id}")
+
+
+@dataclass(frozen=True, slots=True)
+class TransactionFilter:
+    """Everything a transaction list can be narrowed by. The dashboard and the agent API build the
+    same filter and call the same `list_transactions`, so the same filter gives the same rows.
+
+    `counted` keeps only the rows that count as income or spending (`stats.counts_in_flow`: regular
+    kind, not void, not in a transfer category) and `direction` splits those into `spending` (money
+    out, refunds on cards count negatively) and `income`. They are what the monthly review's totals
+    are made of, so a caller can fetch the rows behind a number.
+    """
+
+    category_id: str | None = None
+    category_name: str | None = None
+    account_id: str | None = None
+    from_date: date | None = None
+    to_date: date | None = None
+    search: str | None = None
+    status: str | None = None
+    kind: str | None = None
+    uncategorized: bool = False
+    needs_review: bool | None = None
+    counted: bool = False
+    direction: str | None = None
+    include_void: bool = False
+
+
+def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement[bool]]:
+    conditions: list[ColumnElement[bool]] = [Transaction.user_id == user_id]
+    if not f.include_void and f.status != "void":
+        conditions.append(Transaction.status != "void")
+    if f.status:
+        conditions.append(Transaction.status == f.status)
+    if f.kind:
+        conditions.append(Transaction.kind == f.kind)
+    if f.category_id:
+        conditions.append(Transaction.category_id == f.category_id)
+    if f.category_name:
+        conditions.append(Category.name == f.category_name)
+    if f.uncategorized:
+        conditions.append(Transaction.category_id.is_(None))
+    if f.account_id:
+        conditions.append(Transaction.account_id == f.account_id)
+    if f.from_date:
+        conditions.append(Transaction.date >= f.from_date)
+    if f.to_date:
+        conditions.append(Transaction.date <= f.to_date)
+    if f.search:
+        conditions.append(Transaction.merchant.ilike(f"%{f.search}%"))
+    if f.needs_review is not None:
+        conditions.append(Transaction.needs_review.is_(f.needs_review))
+    if f.counted or f.direction:
+        conditions.append(counts_in_flow())
+    if f.direction == "spending":
+        conditions.append(is_spending_row())
+    elif f.direction == "income":
+        conditions.append(income_amount() > 0)
+    return conditions
 
 
 async def list_transactions(
@@ -42,58 +104,101 @@ async def list_transactions(
     limit: int = 50,
     offset: int = 0,
     include_void: bool = False,
+    flt: TransactionFilter | None = None,
 ) -> list[TransactionResponse]:
-    """List transactions for a user, with optional filters. Void rows (expired or contradicted
-    pending rows, kept for audit) are hidden unless `include_void`.
+    """List transactions for a user, newest first (date, then id, so paging never skips or repeats a
+    row). Void rows (expired or contradicted pending rows, soft-deleted rows, kept for audit) are hidden
+    unless `include_void`. The keyword filters are the dashboard's; `flt` carries the full filter.
 
-    `category_id` (exact id match) and `category_name` (join on Category.name)
-    are both supported since the dashboard surface filters by id and the agent
-    surface filters by human-readable category name.
+    `category_id` (exact id match) and `category_name` (join on Category.name) are both supported
+    since the dashboard surface filters by id and the agent surface by human-readable name.
     """
+    f = flt or TransactionFilter(
+        category_id=category_id,
+        category_name=category_name,
+        from_date=from_date,
+        to_date=to_date,
+        search=search,
+        include_void=include_void,
+    )
     ParentCat = aliased(Category)
     query = (
         select(Transaction, Category, ParentCat)
         .outerjoin(Category, Transaction.category_id == Category.id)
         .outerjoin(ParentCat, Category.parent_id == ParentCat.id)
-        .where(Transaction.user_id == user_id)
+        .where(*_filter_conditions(user_id, f))
+        .order_by(desc(Transaction.date), desc(Transaction.id))
+        .limit(limit)
+        .offset(offset)
     )
-    if not include_void:
-        query = query.where(Transaction.status != "void")
-    if category_id:
-        query = query.where(Transaction.category_id == category_id)
-    if category_name:
-        query = query.where(Category.name == category_name)
-    if from_date:
-        query = query.where(Transaction.date >= from_date)
-    if to_date:
-        query = query.where(Transaction.date <= to_date)
-    if search:
-        query = query.where(Transaction.merchant.ilike(f"%{search}%"))
-
-    query = query.order_by(desc(Transaction.date)).limit(limit).offset(offset)
     result = await db.execute(query)
 
-    responses = []
-    for txn, cat, parent_cat in result.all():
-        r = TransactionResponse.model_validate(txn)
-        r.category_name = cat.name if cat else None
-        r.parent_category_name = parent_cat.name if parent_cat else None
-        responses.append(r)
-    return responses
+    return [_response(txn, cat, parent_cat) for txn, cat, parent_cat in result.all()]
 
 
-async def create_transaction(db: AsyncSession, user_id: str, body: TransactionCreate) -> TransactionResponse:
+async def count_transactions(db: AsyncSession, user_id: str, flt: TransactionFilter) -> int:
+    """How many rows `list_transactions` would return for this filter without paging."""
+    query = (
+        select(func.count(Transaction.id))
+        .select_from(Transaction)
+        .outerjoin(Category, Transaction.category_id == Category.id)
+        .where(*_filter_conditions(user_id, flt))
+    )
+    return int((await db.execute(query)).scalar_one())
+
+
+async def create_transaction(
+    db: AsyncSession,
+    user_id: str,
+    body: TransactionCreate,
+    *,
+    source: str = "user",
+    category_source: str | None = None,
+    commit: bool = True,
+) -> TransactionResponse:
+    """Add a manual row. `source` is who wrote the notes (`user` or `agent`); `category_source` is
+    stored with a category given here (the dashboard leaves it empty). With `commit=False` the
+    caller commits, so an audit row can be part of the same transaction."""
     await get_owned(db, Account, user_id, body.account_id)
     await check_owned(db, Category, user_id, body.category_id)
     # a manual row moves the account's booked balance: same lock as an import, chain refreshed after
     await reconcile.lock_accounts(db, [body.account_id])
-    txn = Transaction(user_id=user_id, **body.model_dump(), notes_source="user" if body.notes else None)
+    txn = Transaction(
+        user_id=user_id,
+        **body.model_dump(),
+        notes_source=source if body.notes else None,
+        category_source=category_source if body.category_id else None,
+    )
     db.add(txn)
     await db.flush()
     await reconcile.refresh_accounts(db, user_id, [body.account_id])
-    await db.commit()
-    await db.refresh(txn)
+    if commit:
+        await db.commit()
+        await db.refresh(txn)
     return TransactionResponse.model_validate(txn)
+
+
+def _response(txn: Transaction, cat: Category | None, parent: Category | None) -> TransactionResponse:
+    r = TransactionResponse.model_validate(txn)
+    r.category_name = cat.name if cat else None
+    r.parent_category_name = parent.name if parent else None
+    return r
+
+
+async def get_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> TransactionResponse:
+    """One transaction as the lists show it; `TransactionNotFoundError` for an unknown or foreign id."""
+    ParentCat = aliased(Category)
+    row = (
+        await db.execute(
+            select(Transaction, Category, ParentCat)
+            .outerjoin(Category, Transaction.category_id == Category.id)
+            .outerjoin(ParentCat, Category.parent_id == ParentCat.id)
+            .where(Transaction.id == transaction_id, Transaction.user_id == user_id)
+        )
+    ).first()
+    if row is None:
+        raise TransactionNotFoundError(transaction_id)
+    return _response(*row)
 
 
 async def update_transaction(
@@ -149,7 +254,7 @@ async def update_transaction(
 
         others = await db.execute(select(Transaction).where(and_(*conditions)))
         for other in others.scalars().all():
-            if should_bulk_merchant:
+            if should_bulk_merchant and body.merchant:
                 other.merchant = body.merchant
             if should_bulk_category:
                 other.category_id = body.category_id
@@ -186,7 +291,7 @@ def _soft_delete(txn: Transaction) -> None:
     txn.review_reason = None
 
 
-async def _locked_rows(db: AsyncSession, user_id: str, ids: list[str]) -> list[Transaction]:
+async def locked_rows(db: AsyncSession, user_id: str, ids: list[str]) -> list[Transaction]:
     """The rows with these ids, read again AFTER the advisory locks of their accounts are held (sorted
     order), so an import that merged one of them a moment ago is seen. Foreign ids raise."""
     rows = await get_owned_many(db, Transaction, user_id, ids)
@@ -199,7 +304,11 @@ async def _locked_rows(db: AsyncSession, user_id: str, ids: list[str]) -> list[T
     return list(fresh.scalars().all())
 
 
-async def _soft_delete_rows(db: AsyncSession, user_id: str, rows: list[Transaction]) -> None:
+async def soft_delete_rows(
+    db: AsyncSession, user_id: str, rows: list[Transaction], *, commit: bool = True
+) -> None:
+    """Soft-delete rows already read under their account locks (`locked_rows`). With
+    `commit=False` the caller commits, so an audit row can be part of the same transaction."""
     accounts = {r.account_id for r in rows}
     changed_balance = any(r.status == "booked" for r in rows)
     for row in rows:
@@ -210,7 +319,8 @@ async def _soft_delete_rows(db: AsyncSession, user_id: str, rows: list[Transacti
     await db.flush()
     if changed_balance:
         await reconcile.refresh_accounts(db, user_id, accounts)  # the balance moved (linked accounts too)
-    await db.commit()
+    if commit:
+        await db.commit()
 
 
 async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str) -> None:
@@ -218,10 +328,10 @@ async def delete_transaction(db: AsyncSession, user_id: str, transaction_id: str
     chain is refreshed under the account lock, so statements it breaks show as `mismatch` and heal
     when the row is restored."""
     try:
-        rows = await _locked_rows(db, user_id, [transaction_id])
+        rows = await locked_rows(db, user_id, [transaction_id])
     except NotOwnedError:
         raise TransactionNotFoundError(transaction_id) from None
-    await _soft_delete_rows(db, user_id, rows)
+    await soft_delete_rows(db, user_id, rows)
 
 
 async def bulk_categorize(
@@ -249,6 +359,71 @@ async def bulk_categorize(
     return len(txns)
 
 
+async def categorize_manually(
+    db: AsyncSession,
+    user_id: str,
+    transaction_id: str,
+    category_id: str,
+    *,
+    apply_to_all: bool = True,
+    new_merchant: str | None = None,
+) -> dict[str, str | int]:
+    """The dashboard's "categorize this one" action: set the category (recorded as the user's),
+    optionally rename the merchant, and by default do the same to every transaction with the same
+    merchant name. A merchant rule is stored so future imports file the same way, and the classifier
+    is retrained afterwards."""
+    from app.services import classifier
+
+    txn = await get_owned(db, Transaction, user_id, transaction_id)
+    await get_owned(db, Category, user_id, category_id)
+
+    # Capture original merchant BEFORE rename for apply_to_all query
+    original_merchant = txn.merchant
+    renamed = 0
+
+    txn.category_id = category_id
+    txn.category_source = "user"
+    txn.category_confidence = None
+    if new_merchant:
+        txn.merchant = new_merchant
+        renamed += 1
+    updated = 1
+
+    # Apply to all transactions with the same (original) merchant name
+    if apply_to_all and original_merchant:
+        others = await db.execute(
+            select(Transaction).where(
+                and_(
+                    Transaction.user_id == user_id,
+                    Transaction.merchant == original_merchant,
+                    Transaction.id != txn.id,
+                )
+            )
+        )
+        for other in others.scalars().all():
+            other.category_id = category_id
+            other.category_source = "user"
+            other.category_confidence = None
+            updated += 1
+            if new_merchant:
+                other.merchant = new_merchant
+                renamed += 1
+
+    # Upsert Merchant DB rule so future imports auto-categorize correctly
+    final_merchant_name = new_merchant or original_merchant
+    if final_merchant_name and final_merchant_name != "Pending":
+        await upsert_merchant_rule(db, user_id, final_merchant_name, original_merchant, category_id)
+
+    await db.commit()
+    await classifier.train_classifier(db, user_id)
+
+    result: dict[str, str | int] = {"status": "ok", "updated": updated, "merchant": final_merchant_name}
+    if new_merchant:
+        result["renamed_to"] = new_merchant
+        result["renamed"] = renamed
+    return result
+
+
 async def bulk_delete_transactions(db: AsyncSession, user_id: str, transaction_ids: list[str]) -> int:
     """Delete (soft) every transaction in the list.
 
@@ -257,8 +432,8 @@ async def bulk_delete_transactions(db: AsyncSession, user_id: str, transaction_i
     """
     if not transaction_ids:
         return 0
-    txns = await _locked_rows(db, user_id, transaction_ids)
-    await _soft_delete_rows(db, user_id, txns)
+    txns = await locked_rows(db, user_id, transaction_ids)
+    await soft_delete_rows(db, user_id, txns)
     return len(txns)
 
 
@@ -317,7 +492,9 @@ async def upsert_merchant_rule(
 
 
 async def list_categories(db: AsyncSession, user_id: str) -> list[Category]:
-    result = await db.execute(select(Category).where(Category.user_id == user_id).order_by(Category.name))
+    result = await db.execute(
+        select(Category).where(Category.user_id == user_id).order_by(Category.name, Category.id)
+    )
     return list(result.scalars().all())
 
 

@@ -136,15 +136,15 @@ async def test_unauthenticated_and_origin_rules(db, client):
     assert (await client.get("/api/review")).status_code == 401
 
 
-async def test_import_with_an_agent_key(db, agent_client):
+async def test_dashboard_imports_do_not_accept_an_agent_key(db, agent_client):
+    """An assistant imports through `POST /api/agent/imports` (see tests/api/agent/test_imports.py);
+    the dashboard route is session-only."""
     c = await agent_client("write")
     good = camt(
         [entry("2026-03-10", "-1.00", "A", ref="R1")], start="2026-03-01", end="2026-03-31", opening=None
     )
-    resp = await c.post("/api/imports", files=xml_upload(good))
-    assert resp.status_code == 200, resp.text
-    reader = await agent_client("read")
-    assert (await reader.post("/api/imports", files=xml_upload(good))).status_code == 403
+    assert (await c.post("/api/imports", files=xml_upload(good))).status_code == 401
+    assert (await c.get("/api/imports")).status_code == 401
 
 
 async def test_connectors_list_hides_disabled_ones(db, auth_client, monkeypatch):

@@ -337,18 +337,18 @@ CSV = b"Date;Text;Amount\n2030-01-01;Shop;-1.00\n"
 
 async def test_read_key_can_call_the_import_preview(agent_client):
     c = await agent_client("read")
-    resp = await c.post("/api/agent/import/preview", files={"file": ("x.csv", CSV, "text/csv")})
+    resp = await c.post("/api/agent/imports/preview", files={"file": ("x.csv", CSV, "text/csv")})
     assert resp.status_code == 200
 
 
 async def test_preview_still_refuses_ingest_and_missing_keys(agent_client, client):
     ingest = await agent_client("ingest")
     files = {"file": ("x.csv", CSV, "text/csv")}
-    assert (await ingest.post("/api/agent/import/preview", files=files)).status_code == 403
-    assert (await client.post("/api/agent/import/preview", files=files)).status_code == 401
+    assert (await ingest.post("/api/agent/imports/preview", files=files)).status_code == 403
+    assert (await client.post("/api/agent/imports/preview", files=files)).status_code == 401
 
 
 async def test_read_key_still_cannot_use_other_post_routes(agent_client):
     c = await agent_client("read")
-    assert (await c.post("/api/agent/import/mapped", data={})).status_code == 403
-    assert (await c.post("/api/agent/budgets", json={})).status_code == 403
+    assert (await c.post("/api/agent/imports", data={})).status_code == 403
+    assert (await c.post("/api/agent/rules", json={})).status_code == 403
