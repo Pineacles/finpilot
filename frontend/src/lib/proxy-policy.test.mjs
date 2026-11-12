@@ -8,8 +8,17 @@ import {
   capStream,
   clientAddressHeaders,
   declaredLengthTooLarge,
+  FORWARD_REQUEST_HEADERS,
   isInternalAddress,
 } from "./proxy-policy.ts";
+
+test("the idempotency key reaches the backend, hop-by-hop headers do not", () => {
+  assert.ok(FORWARD_REQUEST_HEADERS.includes("idempotency-key"));
+  assert.ok(FORWARD_REQUEST_HEADERS.includes("cookie"));
+  for (const hop of ["host", "connection", "transfer-encoding", "upgrade", "x-api-key", "x-forwarded-for"]) {
+    assert.ok(!FORWARD_REQUEST_HEADERS.includes(hop), hop);
+  }
+});
 
 test("agent keys are refused everywhere except /api/ingest/", () => {
   assert.equal(agentKeyAllowed("/api/agent/summary", true), false);
