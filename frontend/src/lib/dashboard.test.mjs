@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { budgetStatus, monthChange, moveEntry, nextSpan, paceBar, parseLayout, splitShares } from "./dashboard.ts";
+
+test("month change is measured from the last value before the 1st", () => {
+  const pts = [{ date: "2026-10-30", net_worth: 80000 }, { date: "2026-10-31", net_worth: 82000 }, { date: "2026-11-05", net_worth: 83000 }];
+  const c = monthChange(pts, 83314.25, "2026-11-12");
+  assert.equal(c.change, 1314.25);
+  assert.ok(Math.abs(c.fraction - 1314.25 / 82000) < 1e-9);
+  assert.equal(monthChange([], 1, "2026-11-12"), null);
+  assert.equal(monthChange([{ date: "2026-11-02", net_worth: 100 }], 90, "2026-11-12").change, -10);
+  assert.equal(monthChange([{ date: "2026-10-02", net_worth: -5 }], 90, "2026-11-12").fraction, null);
+});
+
+test("split bar shares", () => {
+  const s = splitShares([{ key: "bank", value: 35000 }, { key: "depot", value: 50000 }, { key: "card", value: -15000 }, { key: "cash", value: 0 }]);
+  assert.deepEqual(s.map((x) => x.key), ["bank", "depot", "card"]);
+  assert.equal(Math.round(s.reduce((a, b) => a + b.fraction, 0) * 1000) / 1000, 1);
+  assert.deepEqual(splitShares([{ key: "a", value: 0 }]), []);
+});
+
+test("budget status", () => {
+  assert.equal(budgetStatus(128.4, 150), "on-track");
+  assert.equal(budgetStatus(286, 300), "close");
+  assert.equal(budgetStatus(371.15, 300), "over");
+  assert.equal(budgetStatus(0, 0), "on-track");
+  assert.equal(budgetStatus(5, 0), "over");
+});
+
+test("pace bar never overflows", () => {
+  assert.deepEqual(paceBar(1198.15, 271, 2200), { spent: 1198.15 / 2200, due: 271 / 2200 });
+  const over = paceBar(2000, 1000, 2200);
+  assert.ok(Math.abs(over.spent + over.due - 1) < 1e-9);
+  assert.deepEqual(paceBar(10, 10, null), { spent: 0, due: 0 });
+});
+
+const defaults = [{ id: "nw", visible: true }, { id: "month", visible: true }, { id: "acc", visible: true }, { id: "bud", visible: true }];
+
+test("layout: defaults, unknown ids dropped, new widgets placed after their predecessor", () => {
+  assert.deepEqual(parseLayout(undefined, defaults), defaults);
+  assert.deepEqual(parseLayout("not json", defaults), defaults);
+  const saved = JSON.stringify([{ id: "bud", visible: false }, { id: "gone", visible: true }, { id: "nw", visible: true, span: 12 }, { id: "acc", visible: true, span: 5 }]);
+  const out = parseLayout(saved, defaults);
+  assert.deepEqual(out.map((x) => x.id), ["bud", "nw", "month", "acc"]);
+  assert.equal(out[0].visible, false);
+  assert.equal(out[1].span, 12);
+  assert.equal(out[3].span, undefined);
+});
+
+test("layout: a duplicate id is kept once", () => {
+  const out = parseLayout(JSON.stringify([{ id: "nw", visible: true }, { id: "nw", visible: false }]), defaults);
+  assert.equal(out.filter((x) => x.id === "nw").length, 1);
+});
+
+test("spans cycle and entries move", () => {
+  assert.equal(nextSpan(4), 6);
+  assert.equal(nextSpan(12), 4);
+  assert.deepEqual(moveEntry([1, 2, 3], 1, -1), [2, 1, 3]);
+  assert.deepEqual(moveEntry([1, 2, 3], 0, -1), [1, 2, 3]);
+  assert.deepEqual(moveEntry([1, 2, 3], 2, 1), [1, 2, 3]);
+});

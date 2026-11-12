@@ -1,62 +1,83 @@
 "use client";
 
-import { motion } from "motion/react";
-import { Banknote, Loader2 } from "lucide-react";
-import { GlassCard } from "@/components/glass-card";
-import { CategoryPill } from "@/components/category-pill";
-import { formatCurrency } from "@/lib/format";
+import { useMemo } from "react";
+import Link from "next/link";
+import { ArrowLeftRight } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { CardHeading, ToneDot } from "@/components/fp/card-heading";
+import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { Money } from "@/components/fp/money";
+import { StatusBadge } from "@/components/fp/status-badge";
+import { initial, rowState } from "@/lib/activity";
+import { listDate } from "@/lib/format";
+import { toneSlot } from "@/lib/tone";
 import { useOverviewQuery } from "@/hooks/queries";
+import { useReviewCount } from "@/hooks/use-review-count";
+import { useActivityQuery, useToneCategoriesQuery } from "@/hooks/use-screen-data";
+import { cn } from "@/lib/utils";
 
+/** The five newest transactions, neutral initials with a category dot. */
 export function RecentTransactionsWidget() {
-  const { data, isLoading } = useOverviewQuery();
-  const recent = data?.recent_transactions ?? [];
+  const activity = useActivityQuery();
+  const categories = useToneCategoriesQuery();
+  const accounts = useOverviewQuery();
+  const review = useReviewCount();
+  const tone = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.color_index])), [categories.data]);
+  const names = useMemo(() => new Map((accounts.data?.accounts ?? []).map((a) => [a.id, a.name])), [accounts.data]);
+  const rows = useMemo(() => (activity.data ?? []).filter((t) => t.status !== "void").slice(0, 5), [activity.data]);
 
   return (
-    <GlassCard>
-      <h2 className="text-[16px] font-semibold mb-5">Recent Transactions</h2>
-      {isLoading ? (
-        <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-      ) : recent.length === 0 ? (
-        <div className="text-center py-12">
-          <Banknote className="h-12 w-12 text-muted-foreground/30 mx-auto mb-3" strokeWidth={1.2} />
-          <p className="text-muted-foreground">No transactions yet</p>
-          <p className="text-[12px] text-muted-foreground/60 mt-1">Import a bank statement to get started</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {recent.map((t, i) => (
-            <motion.div
-              key={t.id}
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: i * 0.05, duration: 0.3 }}
-              className="flex items-center justify-between py-1"
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className={`h-10 w-10 rounded-[13px] flex items-center justify-center text-[14px] font-bold flex-shrink-0 ${
-                    t.amount < 0
-                      ? "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400"
-                      : "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
-                  }`}
-                >
-                  {t.merchant.charAt(0).toUpperCase()}
-                </div>
-                <div>
-                  <p className="text-[14px] font-medium leading-snug font-sans">{t.merchant}</p>
-                  <div className="flex items-center gap-1.5 mt-0.5">
-                    <span className="text-[12px] text-muted-foreground">{t.date}</span>
-                    {t.category_name && <CategoryPill name={t.category_name} />}
-                  </div>
-                </div>
-              </div>
-              <p className={`font-mono tabular-nums text-[14px] font-semibold ${t.amount < 0 ? "text-loss" : "text-gain"}`}>
-                {formatCurrency(t.amount, t.currency)}
-              </p>
-            </motion.div>
-          ))}
-        </div>
-      )}
-    </GlassCard>
+    <Card className="h-full">
+      <CardHeading
+        icon={ArrowLeftRight}
+        title="Recent"
+        action={
+          review > 0 ? (
+            <Badge variant="transfer" render={<Link href="/review" />}>{review} to review</Badge>
+          ) : (
+            <Link href="/transactions" className="type-meta font-semibold text-primary underline-offset-2 hover:underline">All activity</Link>
+          )
+        }
+      />
+      <CardContent>
+        {activity.isError ? (
+          <ErrorState title="Recent activity could not be loaded" onRetry={() => activity.refetch()} />
+        ) : activity.isLoading ? (
+          <LoadingBlock><SkeletonRows count={4} /></LoadingBlock>
+        ) : rows.length === 0 ? (
+          <EmptyState icon={ArrowLeftRight} title="No activity yet. Import a statement to get started." action={<Button variant="outline" nativeButton={false} render={<Link href="/transactions?import=1" />}>Import a statement</Button>} className="border-0 p-2" />
+        ) : (
+          <ul className="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
+            {rows.map((t) => {
+              const state = rowState(t);
+              const idx = t.category_id ? tone.get(t.category_id) : null;
+              return (
+                <li key={t.id}>
+                  <Link href={`/transactions?tx=${encodeURIComponent(t.id)}`} className="flex min-h-[52px] items-center gap-3 rounded-lg py-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                    <span className={cn("tone-chip size-9 shrink-0 text-[13px] font-semibold text-foreground", state === "pending" && "border-[1.5px] border-dashed border-pending/60 bg-transparent shadow-none")} aria-hidden="true">
+                      {initial(t.merchant)}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[14px] font-semibold leading-tight" translate="no">{t.merchant}</span>
+                      <span className="flex min-w-0 items-center gap-1.5 type-meta text-muted-foreground">
+                        {t.category_id && <ToneDot tone={toneSlot(idx ?? -1)} />}
+                        <span className="truncate">{[t.category_name, names.get(t.account_id), listDate(t.date)].filter(Boolean).join(", ")}</span>
+                      </span>
+                    </span>
+                    <span className="flex flex-col items-end gap-1">
+                      <Money value={t.amount} size="row" state={state} />
+                      {state === "pending" && <StatusBadge status="pending" className="h-5" />}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }

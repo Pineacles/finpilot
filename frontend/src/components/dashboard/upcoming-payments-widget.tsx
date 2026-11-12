@@ -1,27 +1,32 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CalendarClock, Check, Loader2, Sparkles, Trash2, X } from "lucide-react";
-import { GlassCard } from "@/components/glass-card";
-import { formatCurrency, formatDate, cn } from "@/lib/format";
+import { CalendarClock, Check, Sparkles, Trash2, X } from "lucide-react";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
+import { CardHeading } from "@/components/fp/card-heading";
+import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { Money } from "@/components/fp/money";
+import { amount, dayDiff, dayMonth } from "@/lib/format";
 import {
   useRecurringQuery, useRecurringDetectedQuery, useSettingsQuery, useUpdateSettings,
   useCreateRecurring, useDeleteRecurring,
 } from "@/hooks/queries";
+import { useMonthSummaryQuery } from "@/hooks/use-screen-data";
 
 const WINDOW_DAYS = 30;
 const SETTINGS_KEY = "dismissed_recurring_suggestions";
+const monthShort = new Intl.DateTimeFormat("en-CH", { month: "short", timeZone: "Europe/Zurich" });
 
-function normalizeMerchant(name: string): string {
-  return name.trim().toLowerCase();
-}
-
-function withinWindow(iso: string): boolean {
-  const due = new Date(iso).getTime();
-  const now = Date.now();
-  const horizon = now + WINDOW_DAYS * 24 * 60 * 60 * 1000;
-  return due <= horizon;
-}
+const normalizeMerchant = (name: string) => name.trim().toLowerCase();
+const withinWindow = (iso: string) => dayDiff(new Date(), iso) <= WINDOW_DAYS;
 
 interface UpcomingItem {
   key: string;
@@ -34,19 +39,20 @@ interface UpcomingItem {
   recurringId?: string;
 }
 
-/** Bills due in the next 30 days: both tracked RecurringExpenses and
- * auto-detected suggestions inferred from transaction history. Suggestions
- * can be accepted (creates a tracked RecurringExpense) or dismissed
- * (remembered in user settings so they aren't re-suggested). */
+/** Bills due in the next 30 days: tracked recurring expenses and suggestions found in the history.
+ *  Suggestions can be accepted (tracked from then on) or dismissed (remembered in the settings). */
 export function UpcomingPaymentsWidget() {
   const recurringQuery = useRecurringQuery();
   const detectedQuery = useRecurringDetectedQuery();
   const settingsQuery = useSettingsQuery();
+  const month = useMonthSummaryQuery();
   const updateSettings = useUpdateSettings();
   const createRecurring = useCreateRecurring();
   const deleteRecurring = useDeleteRecurring();
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<UpcomingItem | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const dismissed: string[] = useMemo(() => {
     const raw = settingsQuery.data?.settings?.[SETTINGS_KEY];
@@ -62,141 +68,103 @@ export function UpcomingPaymentsWidget() {
   const items: UpcomingItem[] = useMemo(() => {
     const tracked: UpcomingItem[] = (recurringQuery.data ?? [])
       .filter((r) => r.active && withinWindow(r.next_due_date))
-      .map((r) => ({
-        key: `tracked:${r.id}`,
-        name: r.name,
-        amount: r.amount,
-        currency: r.currency,
-        frequency: r.frequency,
-        next_due_date: r.next_due_date,
-        suggested: false,
-        recurringId: r.id,
-      }));
-
+      .map((r) => ({ key: `tracked:${r.id}`, name: r.name, amount: r.amount, currency: r.currency, frequency: r.frequency, next_due_date: r.next_due_date, suggested: false, recurringId: r.id }));
     const trackedMerchants = new Set((recurringQuery.data ?? []).map((r) => normalizeMerchant(r.name)));
-
     const suggested: UpcomingItem[] = (detectedQuery.data ?? [])
       .filter((s) => withinWindow(s.next_due_date))
       .filter((s) => !dismissed.includes(normalizeMerchant(s.merchant)))
       .filter((s) => !trackedMerchants.has(normalizeMerchant(s.merchant)))
-      .map((s) => ({
-        key: `suggested:${normalizeMerchant(s.merchant)}`,
-        name: s.merchant,
-        amount: s.amount,
-        currency: s.currency,
-        frequency: s.frequency,
-        next_due_date: s.next_due_date,
-        suggested: true,
-      }));
-
+      .map((s) => ({ key: `suggested:${normalizeMerchant(s.merchant)}`, name: s.merchant, amount: s.amount, currency: s.currency, frequency: s.frequency, next_due_date: s.next_due_date, suggested: true }));
     return [...tracked, ...suggested].sort((a, b) => a.next_due_date.localeCompare(b.next_due_date));
   }, [recurringQuery.data, detectedQuery.data, dismissed]);
 
-  const accept = async (item: UpcomingItem) => {
+  const act = async (item: UpcomingItem, fn: () => Promise<unknown>) => {
     setBusyKey(item.key);
+    setError(null);
     try {
-      await createRecurring.mutateAsync({
-        name: item.name, amount: item.amount, currency: item.currency,
-        frequency: item.frequency, next_due_date: item.next_due_date,
-      });
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That did not work. Try again.");
     } finally {
       setBusyKey(null);
     }
   };
-
-  const dismiss = async (item: UpcomingItem) => {
-    setBusyKey(item.key);
-    try {
-      const next = Array.from(new Set([...dismissed, normalizeMerchant(item.name)]));
-      await updateSettings.mutateAsync({ [SETTINGS_KEY]: JSON.stringify(next) });
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const removeTracked = async (item: UpcomingItem) => {
-    if (!item.recurringId) return;
-    if (!confirm(`Stop tracking "${item.name}" as a recurring expense?`)) return;
-    setBusyKey(item.key);
-    try {
-      await deleteRecurring.mutateAsync(item.recurringId);
-    } finally {
-      setBusyKey(null);
-    }
-  };
+  const accept = (item: UpcomingItem) =>
+    act(item, () => createRecurring.mutateAsync({ name: item.name, amount: item.amount, currency: item.currency, frequency: item.frequency, next_due_date: item.next_due_date }));
+  const dismiss = (item: UpcomingItem) =>
+    act(item, () => updateSettings.mutateAsync({ [SETTINGS_KEY]: JSON.stringify(Array.from(new Set([...dismissed, normalizeMerchant(item.name)]))) }));
+  const removeTracked = (item: UpcomingItem) => (item.recurringId ? act(item, () => deleteRecurring.mutateAsync(item.recurringId as string)) : Promise.resolve());
 
   const loading = recurringQuery.isLoading || detectedQuery.isLoading;
+  const failed = recurringQuery.isError;
+  const beforePayday = month.data?.still_due?.total;
 
   return (
-    <GlassCard>
-      <h2 className="text-[16px] font-semibold mb-5">Upcoming Payments</h2>
-      {loading ? (
-        <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-      ) : items.length === 0 ? (
-        <div className="text-center py-12">
-          <CalendarClock className="h-12 w-12 text-muted-foreground/30 mx-auto mb-3" strokeWidth={1.2} />
-          <p className="text-muted-foreground">Nothing due in the next {WINDOW_DAYS} days</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {items.map((item) => (
-            <div
-              key={item.key}
-              className={cn(
-                "flex items-center justify-between py-2 px-3 rounded-xl",
-                item.suggested && "bg-primary/5 ring-1 ring-primary/15",
-              )}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className={cn("h-9 w-9 rounded-xl flex items-center justify-center shrink-0", item.suggested ? "bg-primary/10" : "bg-muted")}>
-                  {item.suggested ? <Sparkles className="h-4 w-4 text-primary" /> : <CalendarClock className="h-4 w-4 text-muted-foreground" />}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-[14px] font-medium truncate">{item.name}</p>
-                    {item.suggested && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-primary/15 text-primary uppercase tracking-wide shrink-0">Suggested</span>
-                    )}
-                  </div>
-                  <p className="text-[12px] text-muted-foreground capitalize">{item.frequency} · due {formatDate(item.next_due_date)}</p>
-                </div>
-              </div>
+    <Card className="h-full">
+      <CardHeading
+        icon={CalendarClock}
+        title="Upcoming"
+        action={beforePayday ? <span className="type-meta text-muted-foreground">{amount(beforePayday)} before payday</span> : undefined}
+      />
+      <CardContent>
+        {failed ? (
+          <ErrorState title="Upcoming payments could not be loaded" onRetry={() => recurringQuery.refetch()} />
+        ) : loading ? (
+          <LoadingBlock><SkeletonRows count={3} /></LoadingBlock>
+        ) : items.length === 0 ? (
+          <EmptyState icon={CalendarClock} title={`Nothing due in the next ${WINDOW_DAYS} days.`} className="border-0 p-2" />
+        ) : (
+          <ul className="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
+            {items.slice(0, 5).map((item) => {
+              const busy = busyKey === item.key;
+              return (
+                <li key={item.key} className="flex min-h-[52px] items-center gap-3 py-2">
+                  <span className="tone-chip size-10 shrink-0 flex-col leading-none" aria-hidden="true">
+                    <span className="text-[14px] font-bold text-foreground">{dayMonth(item.next_due_date).slice(0, 2)}</span>
+                    <span className="mt-0.5 text-[10px] font-semibold uppercase">{monthShort.format(new Date(`${item.next_due_date}T12:00:00Z`))}</span>
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-[14px] font-semibold leading-tight" translate="no">{item.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 type-meta text-muted-foreground">
+                      {item.suggested && <Badge variant="transfer" className="h-5 shrink-0"><Sparkles aria-hidden="true" />Suggested</Badge>}
+                      <span className="truncate"><span className="capitalize">{item.frequency}</span>, due {dayMonth(item.next_due_date)}</span>
+                    </span>
+                  </span>
+                  <Money value={item.amount} size="row" />
+                  {item.suggested ? (
+                    <span className="flex shrink-0 items-center">
+                      <Button variant="ghost" size="icon" onClick={() => void accept(item)} disabled={busy} aria-label={`Track ${item.name} as a recurring expense`}>
+                        {busy ? <Spinner aria-hidden="true" /> : <Check className="text-gain" aria-hidden="true" />}
+                      </Button>
+                      <Button variant="ghost" size="icon" onClick={() => void dismiss(item)} disabled={busy} aria-label={`Do not suggest ${item.name} again`}>
+                        <X aria-hidden="true" />
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button variant="ghost" size="icon" onClick={() => setConfirming(item)} disabled={busy} aria-label={`Stop tracking ${item.name}`}>
+                      {busy ? <Spinner aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {error && <p role="alert" className="mt-2 text-[13px] text-destructive">{error}</p>}
+      </CardContent>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <p className="font-mono tabular-nums text-[14px] font-semibold">{formatCurrency(item.amount, item.currency)}</p>
-                {item.suggested ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => accept(item)}
-                      disabled={busyKey === item.key}
-                      title="Accept: track as a recurring expense"
-                      className="rounded-lg p-1.5 hover:bg-accent active:scale-[0.98] cursor-pointer transition-all text-gain"
-                    >
-                      {busyKey === item.key ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                    </button>
-                    <button
-                      onClick={() => dismiss(item)}
-                      disabled={busyKey === item.key}
-                      title="Dismiss, don't suggest again"
-                      className="rounded-lg p-1.5 hover:bg-accent active:scale-[0.98] cursor-pointer transition-all text-muted-foreground"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    onClick={() => removeTracked(item)}
-                    disabled={busyKey === item.key}
-                    className="rounded-lg p-1.5 hover:bg-accent active:scale-[0.98] cursor-pointer transition-all text-muted-foreground hover:text-loss"
-                  >
-                    {busyKey === item.key ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </GlassCard>
+      <AlertDialog open={confirming !== null} onOpenChange={(o) => { if (!o) setConfirming(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop tracking {confirming?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>It leaves the upcoming list and the money still due before payday. Past transactions stay.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep tracking</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => { const i = confirming; setConfirming(null); if (i) void removeTracked(i); }}>Stop tracking</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
   );
 }

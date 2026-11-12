@@ -343,3 +343,6 @@ export const api = {
 
 // Re-export all types so existing imports from '@/lib/api' continue to work.
 export * from "@/lib/types";
+
+// The request helper, for API modules that live next to their screen.
+export { request as apiRequest };

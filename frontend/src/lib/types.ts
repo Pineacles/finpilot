@@ -230,3 +230,76 @@ export interface AgentKey {
 export interface AgentKeyCreated extends AgentKey {
   key: string;
 }
+
+// ---- Activity, review and the month tile (P6-03) ---------------------------------------------
+
+export type TransactionStatus = "pending" | "booked" | "void";
+export type TransactionKind = "regular" | "transfer" | "settlement" | "adjustment";
+
+/** A row of GET /api/dashboard/transactions with the state fields the Activity list needs. */
+export interface ActivityItem extends TransactionItem {
+  amount_estimated: boolean;
+  status: TransactionStatus;
+  kind: TransactionKind;
+  needs_review: boolean;
+}
+
+/** Category with its data hue slot (0 to 5), as the API returns it. */
+export interface ToneCategory extends Category {
+  color_index: number | null;
+}
+
+export interface ProvenanceNotification { id: string; source: string; received_at: string; status: string }
+export interface ProvenanceBatch {
+  id: string; file_name: string; connector: string; period_start: string | null; period_end: string | null; reconciliation: string;
+}
+export interface ProvenanceMergeEvent {
+  at: string | null; event: string; batch_id: string | null;
+  replaced: Record<string, { was: unknown; now: unknown }>; why: Record<string, unknown>;
+}
+export interface TransactionProvenance {
+  source: string;
+  source_refs: Record<string, string>;
+  external_ref: string | null;
+  category_source: string | null;
+  notes_source: string | null;
+  amount_estimated: boolean;
+  import_batch: ProvenanceBatch | null;
+  notifications: ProvenanceNotification[];
+  merge_history: ProvenanceMergeEvent[];
+  card_statement_id: string | null;
+  transfer_peer_id: string | null;
+  review_reason: string | null;
+}
+export interface TransactionDetail extends ActivityItem { provenance: TransactionProvenance }
+
+export interface MonthDueItem { id: string; name: string; amount: number; currency: string; frequency: string; due_date: string }
+export interface MonthSummary {
+  month: string;
+  as_of: string;
+  currency: string;
+  spent: { total: number; pending: number; booked: number };
+  cards: { account_id: string; name: string; currency: string; owed: number; owed_pending: number; owed_confirmed: number; owed_estimated: number }[];
+  monthly_plan: number | null;
+  payday: number | null;
+  next_payday: string | null;
+  days_to_payday: number | null;
+  still_due: { total: number; items: MonthDueItem[] } | null;
+  safe_to_spend: number | null;
+  needs_setup: string[];
+}
+
+export interface NetWorthSeriesPoint { date: string; net_worth: number; portfolio: number; bank: number; cash: number; card: number }
+export interface NetWorthSeries { currency: string; first_snapshot: string | null; points: NetWorthSeriesPoint[] }
+
+export interface ReviewItem {
+  kind: string;
+  id: string;
+  reason: string;
+  account_id: string | null;
+  occurred_at: string | null;
+  difference: number | null;
+  detail: Record<string, unknown>;
+  actions: string[];
+}
+export interface ReviewQueue { items: ReviewItem[]; counts: Record<string, number> }

@@ -1,34 +1,45 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, ArrowDownRight, TrendingUp, Loader2, ChevronRight } from "lucide-react";
-import { GlassCard } from "@/components/glass-card";
-import { AnimatedNumber } from "@/components/animated-number";
+import { ChevronRight, LineChart } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { api, type PortfolioSummary } from "@/lib/api";
+import { CardHeading } from "@/components/fp/card-heading";
+import { ChangePill, ChangeText } from "@/components/fp/change-pill";
+import { EmptyState } from "@/components/fp/empty-state";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { Money } from "@/components/fp/money";
+import { Skeleton } from "@/components/ui/skeleton";
 import { LivePill } from "@/components/live-pill";
-import { formatCurrency, formatPct } from "@/lib/format";
-import { api, PortfolioSummary } from "@/lib/api";
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
+import { amount, pct, time } from "@/lib/format";
+import { splitShares } from "@/lib/dashboard";
+import { toneSlot, toneVar } from "@/lib/tone";
 
-/** Total portfolio value + today's live change, linking through to the full
- * portfolio page. Not a TanStack Query hook: the portfolio page itself
- * isn't refactored this phase, so this widget polls independently, same
- * pattern the portfolio page already uses. */
+type Live = Record<string, { price: number; change: number; change_pct: number }>;
+interface Colored { color_index?: number | null }
+
+/** Portfolio value with today's live change, the allocation bar in holding colours and the two
+ *  largest holdings. Polls like the Portfolio page, while the tab is visible. */
 export function PortfolioSnapshotWidget() {
   const [portfolio, setPortfolio] = useState<PortfolioSummary | null>(null);
-  const [livePrices, setLivePrices] = useState<Record<string, { price: number; change: number; change_pct: number }>>({});
+  const [livePrices, setLivePrices] = useState<Live>({});
   const [loading, setLoading] = useState(true);
-  const loadedOnce = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const [asOf, setAsOf] = useState<Date | null>(null);
 
   const poll = useCallback(async () => {
     try {
       const [port, lp] = await Promise.all([api.portfolio(), api.livePrices()]);
       setPortfolio(port);
       setLivePrices(lp);
+      setAsOf(new Date());
+      setFailed(false);
     } catch {
-      // keep last-known values on transient failure
+      setFailed(true); // keep the last known values on screen
     } finally {
-      loadedOnce.current = true;
       setLoading(false);
     }
   }, []);
@@ -49,46 +60,71 @@ export function PortfolioSnapshotWidget() {
       dayChangeChf += changePerShare * pos.quantity * fx;
       stockValueAtOpen += (livePrice - changePerShare) * pos.quantity * fx;
     }
-    const value = stockValue + (portfolio.cash_balance ?? 0);
-    const dayPnlPct = stockValueAtOpen > 0 ? (dayChangeChf / stockValueAtOpen) * 100 : 0;
-    return { value, dayPnl: dayChangeChf, dayPnlPct };
+    return { value: stockValue + (portfolio.cash_balance ?? 0), dayPnl: dayChangeChf, dayPnlPct: stockValueAtOpen > 0 ? dayChangeChf / stockValueAtOpen : 0 };
   }, [portfolio, livePrices]);
 
-  const up = totals.dayPnl >= 0;
+  const holdings = useMemo(() => [...(portfolio?.positions ?? [])].sort((a, b) => b.market_value - a.market_value), [portfolio]);
+  const shares = splitShares(holdings.map((p) => ({ key: p.symbol, value: p.market_value })));
+  const toneOf = (symbol: string) => {
+    const p = holdings.find((h) => h.symbol === symbol) as (Colored & { symbol: string }) | undefined;
+    return toneSlot(p?.color_index ?? -1);
+  };
 
   return (
-    <GlassCard className="relative overflow-hidden">
-      <div
-        className="pointer-events-none absolute -top-10 -right-10 h-[140px] w-[140px] rounded-full opacity-35 blur-[40px]"
-        style={{ background: "linear-gradient(135deg, #f59e0b, #ef4444)" }}
+    <Card className="h-full">
+      <CardHeading
+        icon={LineChart}
+        title="Portfolio"
+        action={
+          <span className="flex items-center gap-2">
+            <LivePill live={live && !failed} since={asOf ? time(asOf) : undefined} />
+            <Button variant="ghost" size="icon" nativeButton={false} render={<Link href="/portfolio" />} aria-label="Open portfolio"><ChevronRight aria-hidden="true" /></Button>
+          </span>
+        }
       />
-      <div className="relative z-10">
-        <div className="flex items-start justify-between mb-5">
-          <div className="h-[44px] w-[44px] rounded-[14px] bg-orange-100 dark:bg-orange-500/15 flex items-center justify-center">
-            <TrendingUp className="h-6 w-6 text-orange-600 dark:text-orange-400" strokeWidth={1.8} />
-          </div>
-          <div className="flex items-center gap-2">
-            <LivePill live={live} />
-            <Link href="/portfolio" className="p-1.5 rounded-lg hover:bg-accent cursor-pointer transition-colors">
-              <ChevronRight className="h-4 w-4 text-muted-foreground" />
-            </Link>
-          </div>
-        </div>
-        <p className="text-[12px] font-medium text-muted-foreground mb-1">Portfolio</p>
-        {loading && !loadedOnce.current ? (
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      <CardContent className="flex flex-col gap-4">
+        {failed && portfolio && <ErrorState title="Prices could not be refreshed" message={asOf ? `Showing prices from ${time(asOf)}.` : undefined} onRetry={() => void poll()} />}
+        {loading ? (
+          <LoadingBlock>
+            <Skeleton className="h-8 w-48" />
+            <Skeleton className="mt-3 h-2.5 w-full" />
+          </LoadingBlock>
+        ) : failed && !portfolio ? (
+          <ErrorState title="The portfolio could not be loaded" message="Check your connection and try again." onRetry={() => void poll()} />
+        ) : !portfolio || holdings.length === 0 ? (
+          <EmptyState icon={LineChart} title="No holdings yet. Add a trade to see your portfolio." action={<Button variant="outline" nativeButton={false} render={<Link href="/portfolio" />}>Open portfolio</Button>} className="border-0 p-2" />
         ) : (
           <>
-            <p className="font-mono tabular-nums text-[28px] font-bold" style={{ letterSpacing: "-0.8px" }}>
-              <AnimatedNumber value={totals.value} format={formatCurrency} />
-            </p>
-            <p className={`text-[13px] font-semibold flex items-center gap-1 mt-2 ${up ? "text-gain" : "text-loss"}`}>
-              {up ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
-              {formatCurrency(Math.abs(totals.dayPnl))} ({formatPct(totals.dayPnlPct)}) today
-            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <Money value={totals.value} size="md" />
+              <ChangePill amount={totals.dayPnl} suffix={`(${pct(totals.dayPnlPct)}) today`} />
+            </div>
+            <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full" role="img" aria-label={`Allocation: ${holdings.slice(0, 4).map((h) => `${h.symbol} ${Math.round(h.weight_pct)}%`).join(", ")}`}>
+              {shares.map((s) => <span key={s.key} style={{ flexGrow: s.fraction, background: toneVar(toneOf(s.key)) }} />)}
+            </div>
+            <ul className="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
+              {holdings.slice(0, 2).map((h) => (
+                <li key={h.id}>
+                  <Link href={`/portfolio?holding=${encodeURIComponent(h.symbol)}`} className="flex min-h-[52px] items-center gap-3 rounded-lg py-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                    <span className="tone-chip holding-chip size-9 shrink-0 text-[9.5px] font-bold" aria-hidden="true">
+                      {h.symbol.slice(0, 4)}
+                      <span className="tone-dot" data-tone={toneOf(h.symbol)} />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[14px] font-semibold leading-tight" translate="no">{h.name || h.symbol}</span>
+                      <span className="mono type-meta text-muted-foreground">{h.symbol}</span>
+                    </span>
+                    <span className="flex flex-col items-end">
+                      <span className="text-[14.5px] font-[640] tabular-nums">{amount(h.market_value)}</span>
+                      <ChangeText fraction={(livePrices[h.symbol]?.change_pct ?? h.change_pct) / 100} className="text-[12.5px]" />
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
           </>
         )}
-      </div>
-    </GlassCard>
+      </CardContent>
+    </Card>
   );
 }

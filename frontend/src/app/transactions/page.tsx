@@ -1,137 +1,186 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
-import { api, Category, Overview, TransactionItem } from "@/lib/api";
-import { GlassCard } from "@/components/glass-card";
-import { ImportOverlay } from "@/components/transactions/import-overlay";
+import Link from "next/link";
+import { ArrowLeftRight, FilePlus2, SearchX } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { ActivityList } from "@/components/activity/activity-list";
+import { DetailSheet } from "@/components/activity/detail-sheet";
+import { FilterBar } from "@/components/activity/filter-bar";
+import { MonthCard, ReviewCard } from "@/components/activity/month-card";
+import { useActivityParams } from "@/components/activity/use-activity-params";
+import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
 import { AddTransactionDialog } from "@/components/transactions/add-transaction-dialog";
-import { UncategorizedPanel } from "@/components/transactions/uncategorized-panel";
-import { TransactionFilters } from "@/components/transactions/transaction-filters";
-import { TransactionsTable } from "@/components/transactions/transactions-table";
-import {
-  useTransactionsQuery, useCategoriesQuery, useOverviewQuery,
-  useUpdateTransaction, useDeleteTransaction, useBulkDeleteTransactions,
-} from "@/hooks/queries";
+import { ImportOverlay } from "@/components/transactions/import-overlay";
+import { chipCounts, filterActivity, groupActivity, monthTotals, monthsIn } from "@/lib/activity";
+import { zurichDay } from "@/lib/format";
+import { useOverviewQuery } from "@/hooks/queries";
+import { useReviewCount } from "@/hooks/use-review-count";
+import { invalidateMoney, useActivityQuery, useToneCategoriesQuery } from "@/hooks/use-screen-data";
+import type { ActivityItem, ToneCategory } from "@/lib/types";
 
-// Stable empty-array references so useMemo/useEffect deps below don't see a
-// "new array" on every render while a query is still loading.
-const EMPTY_TRANSACTIONS: TransactionItem[] = [];
-const EMPTY_CATEGORIES: Category[] = [];
-const EMPTY_ACCOUNTS: Overview["accounts"] = [];
+const PAGE = 120;
+const NONE: ActivityItem[] = [];
+const NO_CATEGORIES: ToneCategory[] = [];
 
-function TransactionsInner() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const queryClient = useQueryClient();
+function ActivityInner() {
+  const qc = useQueryClient();
+  const { params, set } = useActivityParams();
+  const activity = useActivityQuery();
+  const categoriesQuery = useToneCategoriesQuery();
+  const overview = useOverviewQuery();
+  const reviewCount = useReviewCount();
+  const remove = useDeleteWithUndo();
 
-  const urlSearch = searchParams.get("search") ?? "";
-  const urlHighlight = searchParams.get("highlight") ?? "";
+  const items = activity.data ?? NONE;
+  const categories = categoriesQuery.data ?? NO_CATEGORIES;
+  const accountList = useMemo(() => (overview.data?.accounts ?? []).map((a) => ({ id: a.id, name: a.name })), [overview.data]);
+  const accountMap = useMemo(() => new Map(accountList.map((a) => [a.id, a.name])), [accountList]);
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
-  const [search, setSearch] = useState(urlSearch);
-  const [debouncedSearch, setDebouncedSearch] = useState(urlSearch);
-
-  const transactionsQuery = useTransactionsQuery({ limit: 2000 });
-  const categoriesQuery = useCategoriesQuery();
-  const overviewQuery = useOverviewQuery();
-
-  const updateTransaction = useUpdateTransaction();
-  const deleteTransaction = useDeleteTransaction();
-  const bulkDeleteTransactions = useBulkDeleteTransactions();
-
-  const transactions = transactionsQuery.data ?? EMPTY_TRANSACTIONS;
-  const categories = categoriesQuery.data ?? EMPTY_CATEGORIES;
-  const accounts = overviewQuery.data?.accounts ?? EMPTY_ACCOUNTS;
-
-  // Debounce search into the URL (shareable/bookmarkable + survives refresh)
+  // Search is typed locally and written to the URL after a pause.
+  const [searchText, setSearchText] = useState(params.search);
   useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedSearch(search);
-      const params = new URLSearchParams(searchParams.toString());
-      if (search) params.set("search", search);
-      else params.delete("search");
-      if (urlHighlight) params.set("highlight", urlHighlight);
-      const qs = params.toString();
-      router.replace(qs ? `?${qs}` : "?", { scroll: false });
-    }, 300);
+    if (searchText === params.search) return;
+    const t = setTimeout(() => set({ search: searchText }), 300);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
+  }, [searchText, params.search, set]);
 
-  const filtered = useMemo(() => {
-    if (!debouncedSearch) return transactions;
-    const q = debouncedSearch.toLowerCase();
-    return transactions.filter(
-      (t) =>
-        t.merchant.toLowerCase().includes(q) ||
-        (t.notes ?? "").toLowerCase().includes(q) ||
-        (t.category_name ?? "").toLowerCase().includes(q) ||
-        (t.parent_category_name ?? "").toLowerCase().includes(q),
-    );
-  }, [transactions, debouncedSearch]);
+  const [shown, setShown] = useState(PAGE);
+  const filter = useMemo(
+    () => ({ chip: params.chip, search: params.search, accountId: params.accountId, month: params.month }),
+    [params.chip, params.search, params.accountId, params.month],
+  );
+  const filtered = useMemo(() => filterActivity(items, filter), [items, filter]);
+  // A highlighted row (?highlight=ID) is always inside the shown part.
+  const highlightAt = params.highlight ? filtered.findIndex((t) => t.id === params.highlight) : -1;
+  const limit = Math.max(shown, highlightAt >= 0 ? highlightAt + 20 : 0);
+  const visible = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
+  const grouped = useMemo(() => groupActivity(visible), [visible]);
+  const counts = useMemo(() => chipCounts(items), [items]);
+  const months = useMemo(() => monthsIn(items), [items]);
+  const cardMonth = params.month ?? (months.includes(zurichDay(new Date()).slice(0, 7)) ? zurichDay(new Date()).slice(0, 7) : months[0]);
+  const totals = useMemo(() => (cardMonth ? monthTotals(items, cardMonth) : null), [items, cardMonth]);
 
-  const uncategorized = useMemo(() => transactions.filter((t) => !t.category_id), [transactions]);
+  // ?highlight=ID (from Statistics) scrolls to the row and pulses it once.
+  useEffect(() => {
+    if (!params.highlight || highlightAt < 0) return;
+    const el = document.querySelector<HTMLElement>(`[data-tx="${CSS.escape(params.highlight)}"]`);
+    el?.scrollIntoView({ block: "center" });
+    el?.classList.add("animate-highlight-pulse");
+  }, [params.highlight, highlightAt]);
 
-  const refreshAll = () => {
-    queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    queryClient.invalidateQueries({ queryKey: ["categories"] });
-    queryClient.invalidateQueries({ queryKey: ["overview"] });
+  const refresh = () => invalidateMoney(qc);
+  const open = (id: string) => set({ tx: id, view: null, focus: null }, "push");
+  const openCategory = (id: string) => set({ tx: id, view: null, focus: "category" }, "push");
+  const openSplit = (id: string) => set({ tx: id, view: "split", focus: null }, "push");
+  const close = () => set({ tx: null, view: null, focus: null });
+  const onDelete = (id: string) => {
+    const t = items.find((x) => x.id === id);
+    if (t) void remove.run(id, t.merchant);
   };
 
-  const handleCategorize = async (txnId: string, categoryId: string) => {
-    await api.manualCategorize(txnId, categoryId);
-    refreshAll();
-  };
-
-  const loading = transactionsQuery.isLoading || categoriesQuery.isLoading;
+  const loading = activity.isLoading || categoriesQuery.isLoading;
+  const filtersOn = params.chip !== "all" || params.search !== "" || params.accountId !== null || params.month !== null;
 
   return (
-    <div className="space-y-6">
-      {/* Action bar */}
-      <div className="flex items-center justify-end gap-3">
-        <ImportOverlay onImported={refreshAll} />
-        <AddTransactionDialog accounts={accounts} categories={categories} onCreated={refreshAll} />
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+      <div className="flex min-w-0 flex-col gap-5">
+        <div className="flex items-center justify-between gap-3">
+          <p className="type-meta text-muted-foreground">All accounts, newest first</p>
+          <ImportOverlay onImported={refresh} />
+        </div>
+        <AddTransactionDialog accounts={overview.data?.accounts ?? []} categories={categories} onCreated={refresh} />
+
+        <FilterBar
+          search={searchText}
+          onSearch={setSearchText}
+          chip={params.chip}
+          onChip={(c) => set({ chip: c })}
+          counts={counts}
+          accountId={params.accountId}
+          accounts={accountList}
+          onAccount={(a) => set({ account: a })}
+          month={params.month}
+          months={months}
+          onMonth={(m) => set({ month: m })}
+        />
+
+        {activity.isError && (
+          <ErrorState
+            title="Activity could not be loaded"
+            message={items.length ? "Showing what was loaded before." : "Check your connection and try again."}
+            onRetry={() => activity.refetch()}
+          />
+        )}
+
+        {loading ? (
+          <LoadingBlock className="min-h-[360px]">
+            <Skeleton className="mb-3 h-4 w-40" />
+            <SkeletonRows count={6} />
+          </LoadingBlock>
+        ) : filtered.length === 0 && !activity.isError ? (
+          items.length === 0 ? (
+            <EmptyState
+              icon={ArrowLeftRight}
+              title="Nothing here yet. Import a statement to see your activity."
+              action={<Button nativeButton={false} render={<Link href="/transactions?import=1" />}><FilePlus2 aria-hidden="true" />Import a statement</Button>}
+              secondaryAction={<Button variant="ghost" nativeButton={false} render={<Link href="/transactions?add=1" />}>Add by hand</Button>}
+            />
+          ) : (
+            <EmptyState
+              icon={SearchX}
+              title="Nothing matches these filters."
+              action={filtersOn ? <Button variant="outline" onClick={() => { setSearchText(""); set({ chip: null, search: null, account: null, month: null }); }}>Clear filters</Button> : undefined}
+            />
+          )
+        ) : (
+          <>
+            <ActivityList
+              pending={grouped.pending}
+              days={grouped.days}
+              accounts={accountMap}
+              categories={categoryMap}
+              onOpen={open}
+              onCategory={openCategory}
+              onSplit={openSplit}
+              onDelete={onDelete}
+            />
+            {filtered.length > limit && (
+              <Button variant="outline" className="self-center" onClick={() => setShown(limit + PAGE)}>
+                Show more ({filtered.length - limit} left)
+              </Button>
+            )}
+          </>
+        )}
       </div>
 
-      {uncategorized.length > 0 && (
-        <UncategorizedPanel uncategorized={uncategorized} categories={categories} onDone={refreshAll} />
-      )}
+      <aside className="hidden min-w-0 flex-col gap-4 lg:flex" aria-label="Month and review">
+        {totals && cardMonth && <MonthCard month={cardMonth} totals={totals} />}
+        <ReviewCard count={reviewCount} />
+      </aside>
 
-      <GlassCard className="space-y-4">
-        <TransactionFilters value={search} onChange={setSearch} />
-
-        <TransactionsTable
-          transactions={filtered}
-          categories={categories}
-          loading={loading}
-          hasAnyTransactions={transactions.length > 0}
-          searchActive={!!debouncedSearch}
-          highlightId={urlHighlight || undefined}
-          onUpdate={async (id, data) => { await updateTransaction.mutateAsync({ id, data }); }}
-          onCategorize={handleCategorize}
-          onDeleteOne={async (id) => { await deleteTransaction.mutateAsync(id); }}
-          onBulkDelete={async (ids) => {
-            const res = await bulkDeleteTransactions.mutateAsync(ids);
-            return res.deleted;
-          }}
-        />
-      </GlassCard>
+      <DetailSheet
+        id={params.tx}
+        view={params.view}
+        focusCategory={params.focusCategory}
+        accounts={accountMap}
+        categories={categories}
+        onClose={close}
+        onView={(v) => set({ view: v === "split" ? "split" : null })}
+      />
     </div>
   );
 }
 
 export default function TransactionsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex items-center justify-center py-32">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
-      }
-    >
-      <TransactionsInner />
+    <Suspense fallback={<div role="status" className="min-h-[360px]"><span className="sr-only">Loading…</span></div>}>
+      <ActivityInner />
     </Suspense>
   );
 }
