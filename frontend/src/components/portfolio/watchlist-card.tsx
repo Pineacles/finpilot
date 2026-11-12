@@ -2,7 +2,11 @@
 
 import { useCallback, useState } from "react";
 import { Eye, Plus, X, Loader2 } from "lucide-react";
-import { GlassCard } from "@/components/glass-card";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { CardHeading } from "@/components/fp/card-heading";
+import { ChangeText } from "@/components/fp/change-pill";
+import { amount } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { LivePill } from "@/components/live-pill";
 import { api, ApiError } from "@/lib/api";
@@ -57,70 +61,69 @@ export function WatchlistCard() {
   };
 
   return (
-    <GlassCard delay={0.35} className="!p-4">
-      <div className="flex items-center gap-2 mb-3">
-        <Eye className="h-4 w-4 text-muted-foreground" />
-        <p className="text-[14px] font-semibold text-muted-foreground">Watchlist</p>
-        <span className="text-[11px] text-muted-foreground">tracking only, no recommendations</span>
-        <LivePill live={live} className="ml-auto" />
-      </div>
-
-      <div className="flex gap-2 mb-3">
-        <Input
-          value={symbolInput}
-          onChange={(e) => setSymbolInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-          placeholder="Add ticker, e.g. NVDA"
-          className="h-9 rounded-xl text-[13px]"
-        />
-        <button
-          onClick={handleAdd}
-          disabled={adding || !symbolInput.trim()}
-          className="h-9 w-9 shrink-0 rounded-xl bg-primary text-primary-foreground flex items-center justify-center hover:brightness-110 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+    <Card>
+      <CardHeading
+        icon={Eye}
+        title="Watchlist"
+        description="Tracking only, no recommendations."
+        action={<LivePill live={live} />}
+      />
+      <CardContent className="flex flex-col gap-3">
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleAdd();
+          }}
         >
-          {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-        </button>
-      </div>
-      {error && <p className="text-[12px] text-loss mb-2">{error}</p>}
-
-      {!loaded ? (
-        <p className="text-[12px] text-muted-foreground py-2">Loading...</p>
-      ) : items.length === 0 ? (
-        <p className="text-[12px] text-muted-foreground py-4 text-center">No tickers watched yet.</p>
-      ) : (
-        <div className="space-y-1 max-h-[220px] overflow-y-auto pr-1">
-          {items.map((item) => (
-            <div key={item.id} className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-accent transition-colors group">
-              <div className="min-w-0">
-                <p className="font-bold text-[13px]">{item.symbol}</p>
-                <p className="text-[11px] text-muted-foreground truncate max-w-[140px]">{item.name || "-"}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {item.quote_unavailable ? (
-                  <span className="text-[11px] text-muted-foreground">no quote</span>
-                ) : (
-                  <div className="text-right">
-                    <p className="font-mono tabular-nums text-[13px] font-semibold">
-                      {item.price?.toFixed(2)} <span className="text-[10px] text-muted-foreground">{item.currency}</span>
-                    </p>
-                    <p className={`text-[11px] tabular-nums font-medium ${(item.change_pct ?? 0) >= 0 ? "text-gain" : "text-loss"}`}>
-                      {(item.change_pct ?? 0) >= 0 ? "+" : ""}
-                      {(item.change_pct ?? 0).toFixed(2)}%
-                    </p>
-                  </div>
-                )}
-                <button
-                  onClick={() => handleRemove(item.symbol)}
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded-lg hover:bg-background transition-opacity cursor-pointer"
-                  aria-label={`Remove ${item.symbol}`}
-                >
-                  <X className="h-3.5 w-3.5 text-muted-foreground" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </GlassCard>
+          <Input
+            value={symbolInput}
+            onChange={(e) => setSymbolInput(e.target.value)}
+            placeholder="Add a ticker, for example NVDA…"
+            aria-label="Ticker to watch"
+            autoCapitalize="characters"
+          />
+          <Button type="submit" size="icon" aria-label="Add to watchlist" disabled={adding || !symbolInput.trim()}>
+            {adding ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
+          </Button>
+        </form>
+        {error && (
+          <p role="alert" className="type-meta text-destructive">
+            {error}
+          </p>
+        )}
+        {!loaded ? (
+          <p className="type-meta text-muted-foreground" role="status">Loading…</p>
+        ) : items.length === 0 ? (
+          <p className="type-meta py-3 text-center text-muted-foreground">Nothing watched yet. Add a ticker above.</p>
+        ) : (
+          <ul className="flex max-h-[260px] flex-col overflow-y-auto">
+            {items.map((item) => (
+              <li key={item.id} className="group flex min-h-[52px] items-center justify-between gap-3 border-t border-border/60 first:border-t-0">
+                <div className="min-w-0">
+                  <p className="mono text-[13.5px] font-semibold">{item.symbol}</p>
+                  <p className="type-caption max-w-[220px] truncate text-muted-foreground" translate="no">{item.name || "-"}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {item.quote_unavailable || item.price == null ? (
+                    <span className="type-caption text-muted-foreground">No quote</span>
+                  ) : (
+                    <div className="flex flex-col items-end">
+                      <p className="text-[14px] font-[640] tabular-nums">
+                        {amount(item.price)} <span className="type-caption text-muted-foreground">{item.currency}</span>
+                      </p>
+                      <ChangeText fraction={(item.change_pct ?? 0) / 100} className="text-[12px]" />
+                    </div>
+                  )}
+                  <Button variant="ghost" size="icon" aria-label={`Remove ${item.symbol}`} onClick={() => handleRemove(item.symbol)}>
+                    <X aria-hidden="true" />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }

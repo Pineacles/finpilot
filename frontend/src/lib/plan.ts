@@ -1,0 +1,205 @@
+// Pure logic for Budgets and goals and Statistics: budget status and bars, the one suggestion
+// line, goal pace, stacked month rows and sorted category bars. No imports, so node --test runs it.
+
+export type BudgetState = "on-track" | "close" | "over";
+
+/** From this share of the amount a budget is Close; above 100 percent it is Over. */
+export const CLOSE_AT = 0.85;
+
+export function budgetState(spent: number, amount: number): BudgetState {
+  if (!(amount > 0)) return spent > 0 ? "over" : "on-track";
+  const used = spent / amount;
+  if (used > 1) return "over";
+  if (used >= CLOSE_AT) return "close";
+  return "on-track";
+}
+
+export interface BudgetBar {
+  /** Width of the whole bar as a share of the track (0 to 1). */
+  fill: number;
+  /** Where the hatched over part starts inside the bar (0 to 1), or null when not over. */
+  overFrom: number | null;
+}
+
+/** An Over bar spans the whole track: solid up to the budget, hatched for the part above it. */
+export function budgetBar(spent: number, amount: number): BudgetBar {
+  if (!(amount > 0)) return { fill: spent > 0 ? 1 : 0, overFrom: spent > 0 ? 0 : null };
+  if (spent > amount) return { fill: 1, overFrom: amount / spent };
+  return { fill: Math.max(0, spent) / amount, overFrom: null };
+}
+
+export interface BudgetLike {
+  id: string;
+  name: string;
+  amount: number;
+  spent: number;
+  remaining: number;
+  period: string;
+}
+
+export interface Suggestion {
+  name: string;
+  /** Used share of the amount, 0 to more than 1. */
+  used: number;
+  daysLeft: number;
+  /** A budget with room to give, and how much to move (a multiple of 10, within its room). */
+  donor: { name: string; remaining: number } | null;
+  move: number;
+}
+
+/** One line at most: the monthly budget furthest into Close or Over, and where room can come from.
+ *  `day` is the day of the month (1-based), `daysInMonth` its length. */
+export function suggest(budgets: ReadonlyArray<BudgetLike>, day: number, daysInMonth: number): Suggestion | null {
+  const monthly = budgets.filter((b) => b.period === "monthly" && b.amount > 0);
+  const hot = monthly
+    .filter((b) => budgetState(b.spent, b.amount) !== "on-track")
+    .sort((a, b) => b.spent / b.amount - a.spent / a.amount)[0];
+  if (!hot) return null;
+  const daysLeft = Math.max(0, daysInMonth - day);
+  const projected = day > 0 ? (hot.spent / day) * daysInMonth : hot.spent;
+  const short = Math.max(projected - hot.amount, hot.spent - hot.amount, 0);
+  const donor = monthly
+    .filter((b) => b.id !== hot.id && budgetState(b.spent, b.amount) === "on-track" && b.remaining >= 10)
+    .sort((a, b) => b.remaining - a.remaining)[0];
+  let move = 0;
+  if (donor) {
+    const wanted = Math.max(10, Math.ceil(short / 10) * 10);
+    move = Math.min(wanted, Math.floor(donor.remaining / 2 / 10) * 10);
+  }
+  return {
+    name: hot.name,
+    used: hot.spent / hot.amount,
+    daysLeft,
+    donor: donor && move >= 10 ? { name: donor.name, remaining: donor.remaining } : null,
+    move: donor && move >= 10 ? move : 0,
+  };
+}
+
+export interface GoalLike {
+  target_amount: number;
+  current_amount: number;
+  target_date: string | null;
+}
+
+/** Percent complete, whole number, capped for the bar at 100. */
+export function goalPercent(g: GoalLike): number {
+  if (!(g.target_amount > 0)) return 0;
+  return Math.max(0, Math.round((g.current_amount / g.target_amount) * 100));
+}
+
+/** What to put aside each month to reach the target by its date. Null without a date, when the goal
+ *  is reached or when the date has passed. `today` is YYYY-MM-DD. */
+export function goalMonthly(g: GoalLike, today: string): number | null {
+  if (!g.target_date) return null;
+  const left = g.target_amount - g.current_amount;
+  if (left <= 0) return null;
+  const [ty, tm] = g.target_date.split("-").map(Number);
+  const [ny, nm] = today.split("-").map(Number);
+  const months = (ty - ny) * 12 + (tm - nm);
+  if (months < 1) return null;
+  return Math.ceil((left / months) * 100) / 100;
+}
+
+// ---- Statistics ---------------------------------------------------------------------------------
+
+export interface MonthLike {
+  month: string;
+  running: boolean;
+  total: number;
+  categories: ReadonlyArray<{ category_id: string | null; name: string; color_index: number | null; total: number }>;
+}
+
+export interface StackSeries {
+  key: string;
+  label: string;
+  /** Data hue slot 0 to 5, or null for the muted "Other" tone. */
+  tone: number | null;
+}
+
+export interface StackRow {
+  month: string;
+  running: boolean;
+  total: number;
+  [seriesKey: string]: number | string | boolean;
+}
+
+/** Stacks months by category: the `top` largest categories over the window keep their own colour,
+ *  the rest fold into Other. Colours belong to the category (its color_index), never to its rank. */
+export function stackMonths(months: ReadonlyArray<MonthLike>, top = 5): { series: StackSeries[]; rows: StackRow[] } {
+  const totals = new Map<string, { label: string; tone: number | null; total: number }>();
+  for (const m of months) {
+    for (const c of m.categories) {
+      const key = c.category_id ?? "uncategorized";
+      const cur = totals.get(key) ?? { label: c.name, tone: c.color_index, total: 0 };
+      cur.total += c.total;
+      totals.set(key, cur);
+    }
+  }
+  const ranked = [...totals.entries()].sort((a, b) => b[1].total - a[1].total);
+  const kept = ranked.slice(0, top);
+  const keptKeys = new Set(kept.map(([k]) => k));
+  const series: StackSeries[] = kept.map(([key, v]) => ({ key, label: v.label, tone: v.tone }));
+  if (ranked.length > top) series.push({ key: "other", label: "Other", tone: null });
+  const rows = months.map((m) => {
+    const row: StackRow = { month: m.month, running: m.running, total: m.total };
+    for (const s of series) row[s.key] = 0;
+    for (const c of m.categories) {
+      const key = c.category_id ?? "uncategorized";
+      const target = keptKeys.has(key) ? key : "other";
+      row[target] = (row[target] as number) + c.total;
+    }
+    return row;
+  });
+  return { series, rows };
+}
+
+export interface CategoryBar {
+  key: string;
+  name: string;
+  tone: number | null;
+  total: number;
+  previous: number;
+  /** current minus previous month, in money. */
+  change: number;
+}
+
+/** Sorted bars for the running month with the previous month as the tick. Categories that only
+ *  appear last month are left out: nothing is spent on them now. */
+export function categoryBars(
+  current: MonthLike | undefined,
+  previous: MonthLike | undefined,
+): CategoryBar[] {
+  if (!current) return [];
+  const prev = new Map<string, number>();
+  for (const c of previous?.categories ?? []) prev.set(c.category_id ?? "uncategorized", c.total);
+  return current.categories
+    .filter((c) => c.total > 0)
+    .map((c) => {
+      const key = c.category_id ?? "uncategorized";
+      const before = prev.get(key) ?? 0;
+      return { key, name: c.name, tone: c.color_index, total: c.total, previous: before, change: c.total - before };
+    })
+    .sort((a, b) => b.total - a.total);
+}
+
+/** "2026-11" to a short month name, in English, without touching Intl time zones. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LONG_MONTHS = [
+  "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+];
+export function monthShort(ym: string): string {
+  return MONTHS[Number(ym.slice(5, 7)) - 1] ?? ym;
+}
+export function monthLong(ym: string): string {
+  return LONG_MONTHS[Number(ym.slice(5, 7)) - 1] ?? ym;
+}
+
+/** Monthly cost of a recurring item. */
+export function monthlyEquivalent(amountValue: number, frequency: string): number {
+  switch (frequency) {
+    case "weekly": return (amountValue * 52) / 12;
+    case "quarterly": return amountValue / 3;
+    case "yearly": return amountValue / 12;
+    default: return amountValue;
+  }
+}

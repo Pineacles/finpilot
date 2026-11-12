@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  byWeight, dayTotals, inRange, latestTrades, liveTotal, niceDomain, niceScale, placeMarkers, rangeStart, selectHolding,
+  tickerShort, totalReturn,
+} from "./portfolio.ts";
+
+const pos = [
+  { symbol: "B", quantity: 10, avg_cost_price: 10, last_price: 12, market_value: 120, weight_pct: 30 },
+  { symbol: "A", quantity: 20, avg_cost_price: 10, last_price: 14, market_value: 280, weight_pct: 70 },
+];
+
+test("holdings sort by weight and the selection falls back to the heaviest", () => {
+  assert.deepEqual(byWeight(pos).map((p) => p.symbol), ["A", "B"]);
+  assert.equal(selectHolding(pos, null), "A");
+  assert.equal(selectHolding(pos, "B"), "B");
+  assert.equal(selectHolding(pos, "GONE"), "A");
+  assert.equal(selectHolding([], "B"), null);
+});
+
+test("day totals and live total use the implied exchange rate", () => {
+  const live = { A: { price: 15, change: 1, change_pct: 7 }, B: { price: 12, change: 0, change_pct: 0 } };
+  const d = dayTotals(pos, live);
+  assert.equal(d.amount, 20);
+  assert.ok(Math.abs(d.fraction - 20 / 400) < 1e-9);
+  assert.equal(liveTotal(pos, live, 5), 20 * 15 + 10 * 12 + 5);
+  assert.equal(dayTotals([], {}).fraction, 0);
+});
+
+test("total return prefers deposits and falls back to the cost basis", () => {
+  assert.deepEqual(totalReturn(110, 100, 90), { amount: 10, fraction: 0.1, basis: "deposits" });
+  assert.deepEqual(totalReturn(110, 0, 100), { amount: 10, fraction: 0.1, basis: "cost" });
+  assert.equal(totalReturn(10, 0, 0).fraction, 0);
+});
+
+test("range starts, clamping the day to the shorter month", () => {
+  assert.equal(rangeStart("ALL", "2026-11-12"), null);
+  assert.equal(rangeStart("1M", "2026-11-12"), "2026-10-12");
+  assert.equal(rangeStart("6M", "2026-11-12"), "2026-05-12");
+  assert.equal(rangeStart("1Y", "2026-11-12"), "2025-11-12");
+  assert.equal(rangeStart("1M", "2026-03-31"), "2026-02-28");
+  const pts = [{ date: "2025-01-01" }, { date: "2026-10-20" }, { date: "2026-11-11" }];
+  assert.equal(inRange(pts, "1M", "2026-11-12").length, 2);
+  assert.equal(inRange(pts, "ALL", "2026-11-12").length, 3);
+});
+
+test("nice domain pads and rounds, and survives a flat series", () => {
+  const [lo, hi] = niceDomain([40100, 50272]);
+  assert.ok(lo <= 40100 && hi >= 50272 && lo > 0);
+  const { ticks } = niceScale([40100, 50272]);
+  assert.ok(ticks.length >= 3 && ticks.length <= 5);
+  assert.equal(ticks[0], lo);
+  assert.equal(ticks[ticks.length - 1], hi);
+  const step = ticks[1] - ticks[0];
+  assert.ok(ticks.every((t, i) => i === 0 || Math.abs(t - ticks[i - 1] - step) < 1e-6));
+  assert.deepEqual(niceScale([100.2, 121.4]).ticks.every((t) => t === Math.round(t * 100) / 100), true);
+  const [a, b] = niceDomain([100, 100]);
+  assert.ok(a < 100 && b > 100);
+  assert.deepEqual(niceDomain([]), [0, 1]);
+});
+
+test("markers sit on the chart day, intraday on the closest time, outside the window none", () => {
+  const trades = [
+    { id: "1", type: "buy", executed_at: "2026-10-14T00:00:00Z", date: "2026-10-14" },
+    { id: "2", type: "deposit", executed_at: "2026-10-14T00:00:00Z", date: "2026-10-14" },
+    { id: "3", type: "dividend", executed_at: "2025-01-01T00:00:00Z", date: "2025-01-01" },
+  ];
+  const daily = [{ date: "2026-10-10" }, { date: "2026-10-13" }, { date: "2026-10-15" }];
+  const m = placeMarkers(daily, trades);
+  assert.equal(m.length, 1);
+  assert.equal(m[0].at, "2026-10-13");
+  const intraday = [{ date: "2026-10-14 08:00" }, { date: "2026-10-14 09:00" }];
+  const t2 = [{ id: "9", type: "sell", executed_at: "2026-10-14T08:50:00Z", date: "2026-10-14" }];
+  assert.equal(placeMarkers(intraday, t2)[0].at, "2026-10-14 09:00");
+  assert.deepEqual(placeMarkers([], trades), []);
+});
+
+test("latest trades are newest first and leave cash movements out", () => {
+  const t = [
+    { type: "buy", executed_at: "2026-01-01T00:00:00Z" },
+    { type: "deposit", executed_at: "2026-03-01T00:00:00Z" },
+    { type: "dividend", executed_at: "2026-02-01T00:00:00Z" },
+  ];
+  assert.deepEqual(latestTrades(t, 5).map((x) => x.type), ["dividend", "buy"]);
+  assert.equal(latestTrades(t, 1).length, 1);
+});
+
+test("ticker chip text", () => {
+  assert.equal(tickerShort("VWRL.SW"), "VWRL");
+  assert.equal(tickerShort("brk-b"), "BRK-B");
+  assert.equal(tickerShort("ABCDEFGH"), "ABCDE");
+});
+
+import { allocation } from "./portfolio.ts";
+
+test("allocation keeps the heaviest holdings with their colour and folds the rest into Other", () => {
+  const ps = Array.from({ length: 8 }, (_, i) => ({ symbol: `S${i}`, name: `N${i}`, weight_pct: 30 - i * 3, color_index: i % 6 }));
+  const seg = allocation(ps, 6);
+  assert.equal(seg.length, 7);
+  assert.equal(seg[0].key, "S0");
+  assert.equal(seg[6].key, "other");
+  assert.equal(seg[6].tone, null);
+  assert.equal(seg[6].weight, 30 - 18 + (30 - 21));
+  assert.equal(allocation(ps.slice(0, 3), 6).some((s) => s.key === "other"), false);
+  assert.deepEqual(allocation([{ symbol: "Z", name: "Z", weight_pct: 0, color_index: 1 }]), []);
+});

@@ -346,3 +346,32 @@ export * from "@/lib/types";
 
 // The request helper, for API modules that live next to their screen.
 export { request as apiRequest };
+
+// ---- Accounts, portfolio detail, plan and statistics (refined screens) ------------------------
+import type {
+  AccountRow, AccountReconcile, TxRow, MonthSummary, HoldingDetail, HoldingRange, TradeUpdate,
+  PortfolioView, ColoredCategory, SpendingByMonth, NetWorthSeries,
+} from "@/lib/finance-types";
+import type { Trade as PortfolioTrade } from "@/lib/types";
+
+export const screensApi = {
+  accounts: () => request<AccountRow[]>("/api/dashboard/accounts"),
+  transactionsFull: (limit: number) => request<TxRow[]>(`/api/dashboard/transactions?limit=${limit}`),
+  monthSummary: () => request<MonthSummary>("/api/dashboard/month-summary"),
+  reconcileStatus: (limit = 6) => request<AccountReconcile[]>(`/api/dashboard/accounts/reconcile-status?limit=${limit}`),
+  portfolioView: () => request<PortfolioView>("/api/dashboard/portfolio"),
+  holding: (symbol: string, range: HoldingRange) =>
+    request<HoldingDetail>(`/api/dashboard/portfolio/holdings/${encodeURIComponent(symbol)}?range=${range}`),
+  setCardSettlement: (cardId: string, bankAccountId: string | null) =>
+    request<{ id: string; settlement_account_id: string | null }>(`/api/cards/${encodeURIComponent(cardId)}/settlement`, {
+      method: "PUT", body: JSON.stringify({ settlement_account_id: bankAccountId }),
+    }),
+  updateTrade: (id: string, data: TradeUpdate) =>
+    request<PortfolioTrade>(`/api/dashboard/portfolio/trades/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteTrade: (id: string) =>
+    request<{ status: string; id: string }>(`/api/dashboard/portfolio/trades/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  coloredCategories: () => request<ColoredCategory[]>("/api/dashboard/categories"),
+  spendingByMonth: (months: number, level: "category" | "parent" = "category") =>
+    request<SpendingByMonth>(`/api/dashboard/stats/spending-by-month?months=${months}&level=${level}`),
+  netWorth: (days: number) => request<NetWorthSeries>(`/api/dashboard/stats/net-worth?days=${days}`),
+};
