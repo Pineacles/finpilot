@@ -147,3 +147,39 @@ async def test_forged_forwarded_header_does_not_dodge_the_pair_lock(client, user
                 headers={**ORIGIN, "X-Forwarded-For": f"8.8.8.{i}"},
             )
     assert (await pair_state(db, owner.id, ATTACKER))[1] is not None
+
+
+async def test_ipv6_addresses_in_one_slash_64_share_a_lock(client, user, db):
+    owner = await user()
+    prefix = "2001:db8:aaaa:1::"
+    for i in range(1, 7):
+        async with at(f"{prefix}{i:x}") as c:
+            resp = await post_login(c, owner.email, WRONG)
+            assert resp.status_code == 401
+        count, locked = await pair_state(db, owner.id, f"{prefix}{i:x}")
+        assert count == min(i, 5) or i == 6
+        assert (locked is not None) == (i >= 5)
+    # Another /64 and an IPv4 address are unaffected.
+    async with at("2001:db8:aaaa:2::1") as other, at(OWNER) as v4:
+        assert (await post_login(other, owner.email, owner.raw_password)).status_code == 200
+        assert (await post_login(v4, owner.email, owner.raw_password)).status_code == 200
+    assert await pair_state(db, owner.id, "2001:db8:aaaa:2::1") == (0, None)
+
+
+async def test_ipv4_mapped_address_shares_the_bucket_of_its_ipv4_form(client, user, db):
+    owner = await user()
+    async with at(f"::ffff:{ATTACKER}") as mapped:
+        await post_login(mapped, owner.email, WRONG)
+    async with at(ATTACKER) as plain:
+        await post_login(plain, owner.email, WRONG)
+    assert (await pair_state(db, owner.id, ATTACKER))[0] == 2
+    assert login_svc.ip_digest(f"::ffff:{ATTACKER}") == login_svc.ip_digest(ATTACKER)
+
+
+def test_normalize_client():
+    from app.core.client_ip import normalize_client
+
+    assert normalize_client("203.0.113.5") == "203.0.113.5"
+    assert normalize_client("::ffff:203.0.113.5") == "203.0.113.5"
+    assert normalize_client("2001:db8:1:2:3:4:5:6") == "2001:db8:1:2::/64"
+    assert normalize_client("unknown") == "unknown"

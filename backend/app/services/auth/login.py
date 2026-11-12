@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import totp
+from app.core.client_ip import normalize_client
 from app.core.config import settings
 from app.core.passwords import DUMMY_HASH, hash_password_async, needs_rehash, verify_password_async
 from app.core.tokens import keyed_ip_digest, recovery_code_digest
@@ -67,7 +68,7 @@ def lock_duration(failed_count: int) -> dt.timedelta | None:
 
 def ip_digest(ip: str) -> str:
     key = settings.TOKEN_ENCRYPTION_KEY.split(",")[0].strip() or "finpilot-no-key"
-    return keyed_ip_digest(ip, key)
+    return keyed_ip_digest(normalize_client(ip), key)
 
 
 def is_locked(user: User, now: dt.datetime) -> bool:
