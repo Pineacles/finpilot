@@ -1,24 +1,29 @@
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+
 interface LivePillProps {
   className?: string;
-  // false = polling is paused (e.g. tab hidden), shown as a dim "PAUSED"
-  // pill instead of the pinging green "LIVE" one. Never silently keep
-  // showing "LIVE" once we've actually stopped refreshing.
+  /** false = polling is paused (tab hidden) or the prices are stale: grey dot, no pulse. */
   live?: boolean;
+  /** When stale, the time of the last good prices ("13:02"). Shown as "Prices from 13:02". */
+  since?: string;
 }
 
-export function LivePill({ className = "", live = true }: LivePillProps) {
+/** Neutral pill with a gain dot while fresh; a grey dot and "Prices from 13:02" when stale.
+ *  Never keeps saying "Live" once refreshing has stopped. */
+export function LivePill({ className, live = true, since }: LivePillProps) {
   if (!live) {
     return (
-      <span className={`live-pill paused ${className}`} title="Paused: tab is in the background">
-        <span className="dot" />
-        PAUSED
-      </span>
+      <Badge variant="stale" role="status" className={cn(className)} title="Not refreshing">
+        <span className="live-dot" data-stale="true" aria-hidden="true" />
+        {since ? `Prices from ${since}` : "Paused"}
+      </Badge>
     );
   }
   return (
-    <span className={`live-pill ${className}`}>
-      <span className="dot" />
-      LIVE
-    </span>
+    <Badge variant="live" role="status" className={cn(className)}>
+      <span className="live-dot" aria-hidden="true" />
+      Live
+    </Badge>
   );
 }

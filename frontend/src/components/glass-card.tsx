@@ -1,22 +1,14 @@
-"use client";
-
-import { motion } from "motion/react";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
 interface GlassCardProps {
   children: React.ReactNode;
   className?: string;
+  /** Ignored. Kept so screens that still pass it compile; cards no longer animate in one by one. */
   delay?: number;
 }
 
-export function GlassCard({ children, className = "", delay = 0 }: GlassCardProps) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.52, delay, ease: [0.25, 0.46, 0.45, 0.94] }}
-      className={`glass bg-card rounded-[20px] p-[22px] ${className}`}
-    >
-      {children}
-    </motion.div>
-  );
+/** Legacy wrapper for the screens that are not redesigned yet. New code uses Card directly. */
+export function GlassCard({ children, className }: GlassCardProps) {
+  return <Card className={cn("block p-[22px]", className)}>{children}</Card>;
 }
