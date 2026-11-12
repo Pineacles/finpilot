@@ -6,7 +6,6 @@ calls the service, and shapes HTTP responses/errors.
 """
 
 import secrets
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -15,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
-from app.core.money import ZERO, MoneyIn, PriceIn, QtyIn, quantize_to
+from app.core.money import ZERO, MoneyIn, PriceIn, QtyIn
 from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.portfolio import (
@@ -167,24 +166,7 @@ async def get_trades(
     trades = await trade_log.list_stock_transactions(db, user.id, symbol=symbol, limit=limit)
     base = await get_base_currency(db, user.id)
     fx = await trade_log.get_fx_rates_for_trades(trades, base)
-    one = Decimal(1)
-
-    return [
-        {
-            "id": t.id,
-            "symbol": t.symbol,
-            "type": t.type,
-            "quantity": t.quantity,
-            "price": t.price,
-            "fees": t.fees,
-            "currency": t.currency,
-            "date": t.executed_at.isoformat(),
-            "total": t.quantity * t.price,
-            "total_chf": quantize_to((t.quantity * t.price) * fx.get(t.currency, one), "0.01"),
-            "fees_chf": quantize_to(t.fees * fx.get(t.currency, one), "0.01"),
-        }
-        for t in trades
-    ]
+    return [trade_log.trade_view(t, fx) for t in trades]
 
 
 # ── CRUD (direct edit, no trade log) ────────────────────────────
