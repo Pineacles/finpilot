@@ -1,8 +1,7 @@
 """Watchlist: selective stock tracking with NO analysis or recommendations.
 
-Shared between the JWT-authenticated dashboard router (watchlist.py) and the
-API-key agent router (agent_portfolio_router.py) so both surfaces stay in
-sync. Just live price + day change; nothing predictive.
+Shared between the dashboard router (watchlist.py) and the agent API
+(api/endpoints/agent/portfolio.py) so both surfaces stay in sync. Just live price + day change; nothing predictive.
 """
 
 from typing import Any

@@ -344,6 +344,30 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_table(
+        "agent_idempotency",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("agent_key_id", sa.Uuid(), nullable=False),
+        sa.Column("key_hash", sa.CHAR(length=64), nullable=False),
+        sa.Column("request_hash", sa.CHAR(length=64), nullable=False),
+        sa.Column("response", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["agent_key_id"],
+            ["agent_keys.id"],
+            name=op.f("fk_agent_idempotency_agent_key_id_agent_keys"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["users.id"], name=op.f("fk_agent_idempotency_user_id_users"), ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_idempotency")),
+    )
+    op.create_index("ix_agent_idempotency_created", "agent_idempotency", ["created_at"], unique=False)
+    op.create_index(
+        "uq_agent_idempotency_key", "agent_idempotency", ["agent_key_id", "key_hash"], unique=True
+    )
+    op.create_table(
         "budgets",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
@@ -1079,6 +1103,9 @@ def downgrade() -> None:
     op.drop_table("import_batches")
     op.drop_index("ix_budgets_user_id", table_name="budgets")
     op.drop_table("budgets")
+    op.drop_index("uq_agent_idempotency_key", table_name="agent_idempotency")
+    op.drop_index("ix_agent_idempotency_created", table_name="agent_idempotency")
+    op.drop_table("agent_idempotency")
     op.drop_index("ix_audit_log_user_created", table_name="audit_log")
     op.drop_index("ix_audit_log_entity", table_name="audit_log")
     op.drop_table("audit_log")

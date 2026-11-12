@@ -1,7 +1,6 @@
-"""Budget CRUD + status: shared between the JWT dashboard router
-(api/endpoints/finance.py) and the API-key agent router
-(api/endpoints/agent_finance_router.py) so "spent/remaining/pct_used" is
-computed identically on both surfaces.
+"""Budget CRUD + status: shared between the dashboard router
+(api/endpoints/finance.py) and the agent API (api/endpoints/agent/planning.py)
+so "spent/remaining/pct_used" is computed identically on both surfaces.
 """
 
 from __future__ import annotations
@@ -46,6 +45,7 @@ async def list_budgets(db: AsyncSession, user_id: str) -> list[BudgetResponse]:
         select(Budget, Category)
         .outerjoin(Category, Budget.category_id == Category.id)
         .where(Budget.user_id == user_id)
+        .order_by(Budget.name, Budget.id)
     )
 
     responses = []
@@ -84,6 +84,12 @@ async def list_budgets(db: AsyncSession, user_id: str) -> list[BudgetResponse]:
             )
         )
     return responses
+
+
+async def currency_map(db: AsyncSession, user_id: str) -> dict[str, str]:
+    """Budget id -> currency (the dashboard's response has no currency field)."""
+    rows = await db.execute(select(Budget.id, Budget.currency).where(Budget.user_id == user_id))
+    return {budget_id: currency for budget_id, currency in rows.all()}
 
 
 async def create_budget(db: AsyncSession, user_id: str, body: BudgetCreate) -> BudgetResponse:

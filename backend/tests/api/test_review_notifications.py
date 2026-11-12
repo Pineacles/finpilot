@@ -55,14 +55,16 @@ async def test_assign_over_http(db, auth_client):
 
 async def test_foreign_ids_are_404(db, auth_client, agent_client):
     one, _two, note = await setup(db, auth_client.user.id)
-    other = await agent_client("write")
-    mine = await other.get("/api/review")
+    other = await agent_client("write")  # someone else's assistant (a key never reaches /api/review)
+    mine = await other.get("/api/agent/review")
     assert [i for i in mine.json()["items"] if i["kind"] == "notification"] == []
-    assert (await other.post(f"/api/review/notifications/{note.id}/dismiss")).status_code == 404
-    assert (await other.post(f"/api/review/notifications/{note.id}/reparse")).status_code == 404
-    assert (
-        await other.post(f"/api/review/notifications/{note.id}/assign", json={"account_id": one.id})
-    ).status_code == 404
+    for action in ("dismiss", "assign_account"):
+        resolved = await other.post(
+            f"/api/agent/review/{note.id}/resolve",
+            json={"kind": "notification", "action": action, "account_id": one.id},
+        )
+        assert resolved.status_code == 404
+    assert (await other.post(f"/api/review/notifications/{note.id}/dismiss")).status_code == 401
     # and my own account id is not usable by someone else's notification
     theirs = Account(user_id=other.user.id, name="Theirs", kind="bank", currency="CHF")
     db.add(theirs)

@@ -9,7 +9,7 @@
 - balances a notification reported that differ from the ledger (something is missing),
 - pending rows that expired in the last 14 days (they can still be revived by a late statement).
 
-Reminders and the monthly review come with the agent package.
+The monthly review and the statement reminders (`review_reports`) are re-exported here.
 """
 
 from __future__ import annotations
@@ -43,6 +43,17 @@ DISMISSIBLE = (POSSIBLE_DUPLICATE, AMBIGUOUS_MATCH)
 TWIN_WINDOW_DAYS = 7  # a booked row this many days after a pending row's date may be the same payment
 RESTORED_TTL_DAYS = 10  # a restored pending row gets a fresh time to live
 MAX_ITEMS = 500
+KIND_ORDER = (
+    "batch",
+    "card_statement",
+    "transaction",
+    "notification",
+    "balance_observation",
+    "expired_pending",
+    "mail_connection",
+    "deleted_transaction",
+    "rule",
+)
 ADJUSTMENT_REASON_MAX = 255
 
 
@@ -66,7 +77,7 @@ async def _batch_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
                         ImportBatch.reconciliation.in_(("mismatch", "gap")),
                     ),
                 )
-                .order_by(desc(ImportBatch.created_at))
+                .order_by(desc(ImportBatch.created_at), ImportBatch.id)
                 .limit(MAX_ITEMS)
             )
         )
@@ -125,7 +136,7 @@ async def _transaction_items(db: AsyncSession, user_id: str) -> list[ReviewItem]
             await db.execute(
                 select(Transaction)
                 .where(Transaction.user_id == user_id, Transaction.needs_review)
-                .order_by(desc(Transaction.date))
+                .order_by(desc(Transaction.date), Transaction.id)
                 .limit(MAX_ITEMS)
             )
         )
@@ -171,7 +182,7 @@ async def _deleted_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
                     Transaction.void_reason == DELETED_BY_USER,
                     Transaction.updated_at >= since,
                 )
-                .order_by(desc(Transaction.updated_at))
+                .order_by(desc(Transaction.updated_at), Transaction.id)
                 .limit(MAX_ITEMS)
             )
         )
@@ -196,9 +207,13 @@ async def _rule_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
     rows = (
         (
             await db.execute(
-                select(CategorizationRule).where(
-                    CategorizationRule.user_id == user_id, CategorizationRule.enabled.is_(False)
+                select(CategorizationRule)
+                .where(
+                    CategorizationRule.user_id == user_id,
+                    CategorizationRule.enabled.is_(False),
+                    func.coalesce(CategorizationRule.disabled_reason, "") != "deleted_by_agent",
                 )
+                .order_by(CategorizationRule.created_at, CategorizationRule.id)
             )
         )
         .scalars()
@@ -223,7 +238,7 @@ async def _notification_items(db: AsyncSession, user_id: str) -> list[ReviewItem
                         (NotificationStatus.UNROUTED.value, NotificationStatus.UNPARSED.value)
                     ),
                 )
-                .order_by(desc(Notification.event_at))
+                .order_by(desc(Notification.event_at), Notification.id)
                 .limit(MAX_ITEMS)
             )
         )
@@ -291,7 +306,7 @@ async def _observation_items(db: AsyncSession, user_id: str) -> list[ReviewItem]
                     BalanceObservation.difference.is_not(None),
                     BalanceObservation.difference != 0,
                 )
-                .order_by(desc(BalanceObservation.observed_at))
+                .order_by(desc(BalanceObservation.observed_at), BalanceObservation.id)
                 .limit(MAX_ITEMS)
             )
         )
@@ -324,7 +339,7 @@ async def _expired_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
                     Transaction.void_reason == "expired",
                     Transaction.updated_at >= since,
                 )
-                .order_by(desc(Transaction.updated_at))
+                .order_by(desc(Transaction.updated_at), Transaction.id)
                 .limit(MAX_ITEMS)
             )
         )
@@ -352,9 +367,9 @@ async def _mail_items(db: AsyncSession, user_id: str) -> list[ReviewItem]:
     rows = (
         (
             await db.execute(
-                select(MailCursor).where(
-                    MailCursor.user_id == user_id, MailCursor.failure_count >= MAIL_FAILING_AFTER
-                )
+                select(MailCursor)
+                .where(MailCursor.user_id == user_id, MailCursor.failure_count >= MAIL_FAILING_AFTER)
+                .order_by(MailCursor.mailbox, MailCursor.id)
             )
         )
         .scalars()
@@ -388,10 +403,22 @@ async def get_queue(db: AsyncSession, user_id: str) -> ReviewQueue:
         *await _deleted_items(db, user_id),
         *await _rule_items(db, user_id),
     ]
+    order = {kind: n for n, kind in enumerate(KIND_ORDER)}
+    items.sort(key=lambda i: order.get(i.kind, len(order)))  # stable: the order inside a kind is kept
     counts: dict[str, int] = {}
     for item in items:
         counts[item.kind] = counts.get(item.kind, 0) + 1
     return ReviewQueue(items=items, counts=counts)
+
+
+async def get_queue_page(
+    db: AsyncSession, user_id: str, *, kind: str | None, limit: int, offset: int
+) -> tuple[list[ReviewItem], dict[str, int], int]:
+    """A page of the queue (same order as `get_queue`), the counts per kind, and the total of the
+    selected kind (or of all)."""
+    queue = await get_queue(db, user_id)
+    selected = [i for i in queue.items if kind is None or i.kind == kind]
+    return selected[offset : offset + limit], queue.counts, len(selected)
 
 
 async def count_open(db: AsyncSession, user_id: str) -> int:
@@ -447,7 +474,12 @@ async def find_live_twins(db: AsyncSession, row: Transaction) -> list[Transactio
 
 
 async def restore_transaction(
-    db: AsyncSession, user_id: str, transaction_id: str, *, confirm_duplicate: bool = False
+    db: AsyncSession,
+    user_id: str,
+    transaction_id: str,
+    *,
+    confirm_duplicate: bool = False,
+    commit: bool = True,
 ) -> Transaction:
     """Bring a void row back (a pending row a statement did not contain, an expired one, or a row the
     user deleted): booked again if it had a booking date, else pending with a fresh time to live.
@@ -481,11 +513,14 @@ async def restore_transaction(
     await settle.on_restored(db, user_id, row)  # re-link a bill, adopt a payment credit
     await db.flush()
     await reconcile.refresh_accounts(db, user_id, [row.account_id])  # both sides of a settlement pair
-    await db.commit()
+    if commit:
+        await db.commit()
     return row
 
 
-async def dismiss_flag(db: AsyncSession, actor: Actor, transaction_id: str) -> Transaction:
+async def dismiss_flag(
+    db: AsyncSession, actor: Actor, transaction_id: str, *, commit: bool = True
+) -> Transaction:
     """Review action: the user looked at a `possible_duplicate` or `ambiguous_match` flag and says it
     is fine. Only the flag goes; the row and its merge log stay. Audited."""
     row = await _lock_row(db, actor.user_id, transaction_id)
@@ -503,12 +538,13 @@ async def dismiss_flag(db: AsyncSession, actor: Actor, transaction_id: str) -> T
         before=before,
         after={"needs_review": False},
     )
-    await db.commit()
+    if commit:
+        await db.commit()
     return row
 
 
 async def move_to_booked(
-    db: AsyncSession, actor: Actor, transaction_id: str
+    db: AsyncSession, actor: Actor, transaction_id: str, *, commit: bool = True
 ) -> tuple[Transaction, Transaction]:
     """Review action for an edited pending row a balanced statement voided (`not_in_statement`): move
     its notes and category onto the booked row of the same payment, when exactly one exists. A
@@ -557,7 +593,8 @@ async def move_to_booked(
         entity_id=row.id,
         after={"target": target.id, "moved": sorted(moved)},
     )
-    await db.commit()
+    if commit:
+        await db.commit()
     return row, target
 
 
@@ -653,7 +690,7 @@ async def _partner(db: AsyncSession, user_id: str, a: Transaction, with_id: str 
 
 
 async def swap_match(
-    db: AsyncSession, user_id: str, transaction_id: str, with_id: str | None = None
+    db: AsyncSession, user_id: str, transaction_id: str, with_id: str | None = None, *, commit: bool = True
 ) -> tuple[Transaction, Transaction]:
     """B.3.4 review action for `ambiguous_match`: give the statement line to the competing row.
 
@@ -690,7 +727,8 @@ async def swap_match(
         a.merge_log = [*a.merge_log, _entry("voided", reason=expire.NOT_IN_STATEMENT)]
     await db.flush()
     await reconcile.refresh_accounts(db, user_id, [a.account_id])
-    await db.commit()
+    if commit:
+        await db.commit()
     return a, b
 
 
@@ -727,3 +765,27 @@ async def _exchange(db: AsyncSession, a: Transaction, b: Transaction) -> None:
     a.merge_log = [*a.merge_log, _entry("swapped", transaction_id=b.id, applied=facts_b, batch_id=batch_id)]
     b.merge_log = [*b.merge_log, _entry("swapped", transaction_id=a.id, applied=facts_a, batch_id=batch_id)]
     await db.flush()
+
+
+from app.services.review_reports import (
+    monthly_review,
+    reminder_day,
+    statement_reminders,
+    valid_reminder_day,
+)
+
+__all__ = [
+    "accept_difference",
+    "count_open",
+    "dismiss_flag",
+    "find_live_twins",
+    "get_queue",
+    "get_queue_page",
+    "monthly_review",
+    "move_to_booked",
+    "reminder_day",
+    "restore_transaction",
+    "statement_reminders",
+    "swap_match",
+    "valid_reminder_day",
+]

@@ -786,7 +786,7 @@ async def _owned_notification(db: AsyncSession, user_id: str, notification_id: s
 
 
 async def assign_account(
-    db: AsyncSession, user_id: str, notification_id: str, account_id: str
+    db: AsyncSession, user_id: str, notification_id: str, account_id: str, *, commit: bool = True
 ) -> Notification:
     """Review action for an `unrouted` notification: the user names the account. Both must belong to
     the caller. The notification is then booked like a routed one (booked row, other channel, or a
@@ -806,18 +806,29 @@ async def assign_account(
             raise Invalid("No exchange rate is available for this purchase; try again later")
         raise Invalid("The account is in another currency than the notification")
     await _settle(db, user_id, note, connector, event, account=account, rate=rate)
-    await db.commit()
+    if commit:
+        await db.commit()
     return note
 
 
-async def dismiss(db: AsyncSession, user_id: str, notification_id: str) -> Notification:
+async def dismiss(
+    db: AsyncSession, user_id: str, notification_id: str, *, commit: bool = True
+) -> Notification:
     """Review action: nothing to book (not a payment, or not mine). The row stays as `ignored`."""
     note = await _owned_notification(db, user_id, notification_id)
     if note.status not in (Status.UNROUTED.value, Status.UNPARSED.value):
         raise Invalid("Only an unparsed or unrouted notification can be dismissed")
     note.status = Status.IGNORED.value
-    await db.commit()
+    if commit:
+        await db.commit()
     return note
+
+
+async def reparse_one(db: AsyncSession, user_id: str, notification_id: str) -> Notification:
+    """Reparse one unparsed notification of the caller (404 for another's) and return it with its new status."""
+    await _owned_notification(db, user_id, notification_id)
+    await reparse_unparsed(db, user_id, [notification_id])
+    return await _owned_notification(db, user_id, notification_id)
 
 
 async def reparse_unparsed(

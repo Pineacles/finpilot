@@ -1,8 +1,8 @@
 """Business logic for recurring expenses (bills/subscriptions).
 
-Shared between the JWT-authenticated dashboard router (finance.py) and the
-API-key agent router (agent_finance_router.py) so the two surfaces can't
-drift out of sync, same pattern as transaction_service.py.
+Shared between the dashboard router (finance.py) and the agent API
+(api/endpoints/agent/planning.py) so the two surfaces can't drift out of
+sync, same pattern as transaction_service.py.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ async def list_recurring(db: AsyncSession, user_id: str) -> list[RecurringExpens
         select(RecurringExpense, Category)
         .outerjoin(Category, RecurringExpense.category_id == Category.id)
         .where(RecurringExpense.user_id == user_id)
-        .order_by(RecurringExpense.next_due_date)
+        .order_by(RecurringExpense.next_due_date, RecurringExpense.id)
     )
     responses = []
     for rec, cat in result.all():

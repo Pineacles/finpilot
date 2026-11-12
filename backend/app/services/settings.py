@@ -52,6 +52,8 @@ SETTING_KEYS = {
     "mail_poll_minutes": None,  # default 5, 0 = off
     "mail_sender_overrides": None,  # JSON: {"<connector code>": "sender, other.example", ...}
     "mail_trusted_authserv": None,  # authserv-id(s) of the mailbox provider, comma separated
+    # Day of the month (1 to 28) from which a missing statement of the previous month is reminded; empty = 5.
+    "statement_reminder_day": None,
     # Percent a card issuer adds on foreign purchases; used ONLY to estimate the amount of a live
     # notification in a foreign currency (the statement replaces it). Empty = 1.75.
     "fx_estimate_markup_percent": None,

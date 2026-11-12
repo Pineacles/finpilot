@@ -119,9 +119,6 @@ no_implicit_reexport = true
 # later package that rewrites a module removes it from this list.
 [[tool.mypy.overrides]]
 module = [
-    "app.api.endpoints.agent_finance_router",
-    "app.api.endpoints.agent_portfolio_router",
-    "app.api.endpoints.dashboard",
     "app.api.endpoints.portfolio_sharing",
     "app.core.client_ip",
     "app.core.database",
@@ -129,6 +126,5 @@ module = [
     "app.services.defaults",
     "app.services.seed_merchants",
     "app.services.stats",
-    "app.services.transaction_service",
 ]
 ignore_errors = true

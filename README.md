@@ -39,8 +39,12 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
   payment detection with an upcoming-payments view, and a watchlist.
 - **Customizable dashboard**: widget registry with per-user visibility and order.
 - **Agent API**: `X-API-Key` authenticated routes under `/api/agent/*` over the same service
-  layer as the UI (summaries, transactions, categorization, budgets, goals, merchants, trades,
-  watchlist), plus self-describing docs at `/api/docs/agent`.
+  layer as the UI: a financial summary, a monthly review (every number reproducible from the
+  transactions behind it), statement reminders, transactions, categorization with rules, the review
+  queue, card bills, planning reads, the portfolio and the watchlist, statement and broker imports.
+  `read` keys read, `write` keys also change things (audited, all or nothing, soft deletes, optional
+  `Idempotency-Key`, per-key rate limits). `GET /api/agent/docs` is the machine-readable reference;
+  the same text is at `/api/docs/agent`.
 
 ## Stack
 

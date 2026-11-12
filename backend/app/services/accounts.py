@@ -86,8 +86,16 @@ async def card_owed(db: AsyncSession, user_id: str, account: Account) -> dict[st
 
 
 async def get_accounts(db: AsyncSession, user_id: str) -> list[Account]:
-    result = await db.execute(select(Account).where(Account.user_id == user_id))
+    result = await db.execute(
+        select(Account).where(Account.user_id == user_id).order_by(Account.name, Account.id)
+    )
     return list(result.scalars().all())
+
+
+async def currency_map(db: AsyncSession, user_id: str) -> dict[str, str]:
+    """Account id -> currency, for lists whose rows name an account but not its currency."""
+    rows = await db.execute(select(Account.id, Account.currency).where(Account.user_id == user_id))
+    return {account_id: currency for account_id, currency in rows.all()}
 
 
 async def get_credit_card_accounts(db: AsyncSession, user_id: str) -> list[Account]:

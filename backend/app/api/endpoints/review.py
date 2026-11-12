@@ -8,11 +8,9 @@ from app.api.deps.auth import current_actor
 from app.core.database import get_db
 from app.core.money import MoneyIn
 from app.ingest import live
-from app.models.ledger import Notification
 from app.schemas.imports import ReviewQueue
 from app.services import review
 from app.services.actor import Actor
-from app.services.ownership import get_owned
 
 router = APIRouter(prefix="/api/review", tags=["review"])
 
@@ -130,9 +128,7 @@ async def reparse_notification(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     """Reparse one unparsed notification. Answers its new status."""
-    await get_owned(db, Notification, actor.user_id, notification_id)
-    await live.reparse_unparsed(db, actor.user_id, [notification_id])
-    note = await get_owned(db, Notification, actor.user_id, notification_id)
+    note = await live.reparse_one(db, actor.user_id, notification_id)
     return {"id": note.id, "status": note.status}
 
 

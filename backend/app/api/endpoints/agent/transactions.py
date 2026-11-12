@@ -1,0 +1,143 @@
+"""Agent API: transactions (list, read, change, add a cash entry, categorize, delete)."""
+
+from datetime import date
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Query, status
+
+from app.api.endpoints.agent._common import Db, Paging, Read, Write
+from app.schemas.agent import (
+    AgentCategorize,
+    AgentIds,
+    AgentTransactionCreate,
+    AgentTransactionUpdate,
+    CategorizeResult,
+    DeleteResult,
+    Page,
+    TransactionWrite,
+)
+from app.schemas.finance import TransactionResponse
+from app.services import transaction_service
+from app.services.agent import transactions as agent_transactions
+from app.services.agent.idempotency import run_once
+from app.services.transaction_service import TransactionFilter
+
+router = APIRouter(tags=["agent-transactions"])
+
+
+@router.get("/transactions", response_model=Page[TransactionResponse], summary="List transactions")
+async def list_transactions(
+    ctx: Read,
+    db: Db,
+    page: Paging,
+    category_id: str | None = None,
+    category: Annotated[str | None, Query(description="Category name")] = None,
+    account_id: str | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    search: Annotated[str | None, Query(description="Part of the merchant name")] = None,
+    status: Literal["pending", "booked", "void"] | None = None,
+    kind: Literal["regular", "transfer", "settlement", "adjustment"] | None = None,
+    uncategorized: bool = False,
+    needs_review: bool | None = None,
+    counted: Annotated[
+        bool, Query(description="Only rows that count as income or spending (the monthly review's filter)")
+    ] = False,
+    direction: Literal["spending", "income"] | None = None,
+    include_void: Annotated[bool, Query(description="Also deleted and expired rows")] = False,
+) -> Page[TransactionResponse]:
+    """Transactions newest first (date, then id: stable). Void rows (deleted, expired) are hidden
+    unless `include_void` or `status=void`. The same filters give the same rows as the dashboard list
+    (`GET /api/dashboard/transactions`)."""
+    flt = TransactionFilter(
+        category_id=category_id,
+        category_name=category,
+        account_id=account_id,
+        from_date=from_date,
+        to_date=to_date,
+        search=search,
+        status=status,
+        kind=kind,
+        uncategorized=uncategorized,
+        needs_review=needs_review,
+        counted=counted,
+        direction=direction,
+        include_void=include_void,
+    )
+    items = await transaction_service.list_transactions(
+        db, ctx.user_id, flt=flt, limit=page.limit, offset=page.offset
+    )
+    total = await transaction_service.count_transactions(db, ctx.user_id, flt)
+    return Page.of(items, total, page.limit, page.offset)
+
+
+@router.get("/transactions/{transaction_id}", response_model=TransactionResponse, summary="One transaction")
+async def get_transaction(transaction_id: str, ctx: Read, db: Db) -> TransactionResponse:
+    """One transaction, including deleted ones. 404 for an unknown id or another user's."""
+    return await transaction_service.get_transaction(db, ctx.user_id, transaction_id)
+
+
+@router.patch(
+    "/transactions/{transaction_id}", response_model=TransactionWrite, summary="Change one transaction"
+)
+async def update_transaction(
+    transaction_id: str, body: AgentTransactionUpdate, ctx: Write, db: Db
+) -> dict[str, object]:
+    """Set the category, notes or merchant of ONE transaction (never of "all with the same
+    merchant"). A category or notes the user set stay unless `override_user` is true (409 otherwise).
+    The category is stored as `category_source=agent`. `create_rule` also stores a rule from the
+    correction. Audited; honours `Idempotency-Key`."""
+    return await run_once(
+        db,
+        ctx,
+        ctx.fingerprint(body),
+        lambda: agent_transactions.update_transaction(db, ctx.actor, transaction_id, body),
+    )
+
+
+@router.post(
+    "/transactions",
+    response_model=TransactionWrite,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a manual cash entry",
+)
+async def create_transaction(body: AgentTransactionCreate, ctx: Write, db: Db) -> dict[str, object]:
+    """Add a transaction to a CASH account (negative amount = money out). Other accounts are filled
+    from statements and notifications and are refused (400). Audited; honours `Idempotency-Key`."""
+    return await run_once(
+        db, ctx, ctx.fingerprint(body), lambda: agent_transactions.create_transaction(db, ctx.actor, body)
+    )
+
+
+@router.post("/transactions/categorize", response_model=CategorizeResult, summary="Categorize many")
+async def categorize_transactions(body: AgentCategorize, ctx: Write, db: Db) -> dict[str, object]:
+    """Set one category on up to 100 transactions, ALL OR NOTHING: an unknown id, a deleted row, or a
+    category the user set (without `override_user`) refuses the whole call. Stored as
+    `category_source=agent`. `create_rule` also stores a rule (`true` derives it from the shared raw
+    merchant text). Audited per transaction; honours `Idempotency-Key`."""
+    return await run_once(
+        db, ctx, ctx.fingerprint(body), lambda: agent_transactions.categorize(db, ctx.actor, body)
+    )
+
+
+@router.post("/transactions/bulk-delete", response_model=DeleteResult, summary="Delete many (soft)")
+async def bulk_delete_transactions(body: AgentIds, ctx: Write, db: Db) -> dict[str, object]:
+    """Soft-delete up to 100 transactions, all or nothing. They are hidden from lists and stats and
+    can be restored with `POST /review/{id}/resolve` (kind `deleted_transaction`, action `restore`)."""
+    return await run_once(
+        db,
+        ctx,
+        ctx.fingerprint(body),
+        lambda: agent_transactions.delete_transactions(db, ctx.actor, body.transaction_ids),
+    )
+
+
+@router.delete("/transactions/{transaction_id}", response_model=DeleteResult, summary="Delete one (soft)")
+async def delete_transaction(transaction_id: str, ctx: Write, db: Db) -> dict[str, object]:
+    """Soft-delete one transaction (restorable, see `bulk-delete`)."""
+    return await run_once(
+        db,
+        ctx,
+        ctx.fingerprint({"id": transaction_id}),
+        lambda: agent_transactions.delete_transactions(db, ctx.actor, [transaction_id]),
+    )

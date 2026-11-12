@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors import generic_csv
@@ -53,6 +53,24 @@ async def import_file(
     )
 
 
+def parse_mapping(raw: str | None) -> ColumnMapping | None:
+    """The JSON column mapping of an upload form (generic CSV only); `Invalid` when it does not fit."""
+    if not raw:
+        return None
+    try:
+        return ColumnMapping(**ColumnMappingSchema.model_validate_json(raw).model_dump())
+    except ValueError as exc:
+        raise Invalid(f"Invalid mapping: {exc}") from exc
+
+
+async def count_batches(db: AsyncSession, user_id: str) -> int:
+    return int(
+        (
+            await db.execute(select(func.count(ImportBatch.id)).where(ImportBatch.user_id == user_id))
+        ).scalar_one()
+    )
+
+
 async def list_batches(
     db: AsyncSession, user_id: str, *, limit: int = 50, offset: int = 0
 ) -> list[BatchSummary]:
@@ -61,7 +79,7 @@ async def list_batches(
             await db.execute(
                 select(ImportBatch)
                 .where(ImportBatch.user_id == user_id)
-                .order_by(desc(ImportBatch.created_at), ImportBatch.part_index)
+                .order_by(desc(ImportBatch.created_at), ImportBatch.part_index, ImportBatch.id)
                 .limit(min(limit, MAX_LIST))
                 .offset(offset)
             )

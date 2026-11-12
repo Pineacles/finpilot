@@ -1,7 +1,8 @@
 import datetime as dt
+from typing import Any
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String
-from sqlalchemy.dialects.postgresql import CHAR
+from sqlalchemy.dialects.postgresql import CHAR, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -31,6 +32,33 @@ class AgentKey(Base):
     last_used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     revoked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
+    )
+
+
+class AgentIdempotency(Base):
+    """What an agent write answered for an `Idempotency-Key`, kept for 24 hours.
+
+    Only sha256 hashes are stored: of the key the caller chose and of the request (method, path and
+    canonical body). The same key with the same request returns `response` again; the same key
+    with another request is refused. The row is written in the same transaction as the change.
+    """
+
+    __tablename__ = "agent_idempotency"
+    __table_args__ = (
+        Index("uq_agent_idempotency_key", "agent_key_id", "key_hash", unique=True),
+        Index("ix_agent_idempotency_created", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    agent_key_id: Mapped[str] = mapped_column(
+        UUID, ForeignKey("agent_keys.id", ondelete="CASCADE"), nullable=False
+    )
+    key_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    request_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    response: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )

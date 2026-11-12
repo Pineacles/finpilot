@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.endpoints import (
-    agent,
     agent_keys,
     auth,
     cards,
@@ -28,6 +27,7 @@ from app.api.endpoints import (
     user_settings,
     watchlist,
 )
+from app.api.endpoints.agent import router as agent_router
 from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.headers import SecurityHeadersMiddleware
@@ -83,7 +83,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(sync.router)
     app.include_router(transactions.router)
     app.include_router(finance.router)
-    app.include_router(agent.router)
+    app.include_router(agent_router)
     app.include_router(user_settings.router)
     app.include_router(stats.router)
     app.include_router(csv_import.router)

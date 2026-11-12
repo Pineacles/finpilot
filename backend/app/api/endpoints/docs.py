@@ -1,25 +1,17 @@
 """API documentation endpoints: the agent API reference, generated live.
 
-Available at (paths kept stable across the docs regeneration redesign):
-  (all need an agent key or a session)
-  GET /api/docs/agent          → Markdown (full agent API reference)
-  GET /api/docs/agent/json     → Structured JSON (grouped endpoint listing)
-  GET /api/docs/agent/summary  → Quick one-line-per-endpoint summary
+Available at (paths kept stable; all need an agent key or a session):
+  GET /api/docs/agent          -> Markdown view of the reference
+  GET /api/docs/agent/json     -> the machine-readable reference (same document as GET /api/agent/docs)
+  GET /api/docs/agent/summary  -> one line per endpoint
 
-Unlike the old hand-maintained AGENT_API.md, everything served here is
-introspected from the running app's routes at request time (cached) by
-app.services.docs_service, so the docs cannot drift from the actual
-routing table. GET /openapi.json remains the authoritative schema for
-exact request/response fields.
+Everything served here is introspected from the running app's routes (cached) by
+app.services.docs_service, so the docs cannot drift from the routing table.
 
-Deliberately excluded from the agent (X-API-Key) surface, and therefore
-absent from these docs:
-  - /api/settings/*: user settings + API-key regeneration. The agent must
-    never be able to rotate (or read) its own credentials; key management
-    is a human-only action in the dashboard.
-  - /api/dashboard/portfolio/public/toggle|status: public-share control.
-    The agent must not be able to widen what is publicly exposed.
-These exclusions are intentional security boundaries, not gaps.
+Deliberately outside the agent (X-API-Key) surface, and therefore absent from these docs: settings and
+key management, login and TOTP, card settlement setup, accepting a statement difference, balances,
+portfolio trades, public-share control, backup and job control. These exclusions are security
+boundaries, not gaps.
 """
 
 from fastapi import APIRouter, Depends, Request

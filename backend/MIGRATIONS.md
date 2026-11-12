@@ -54,6 +54,8 @@ schema must match the models (`compare_metadata` with type comparison), and
   `import_batches`, `notifications` and `card_statements` have `UNIQUE (id, user_id)`, and every
   reference to them is a composite FK `(x_id, user_id)`. Nullable references that use SET NULL are
   declared `ON DELETE SET NULL (x_id)` (Postgres 15+) so `user_id` is never cleared.
+- `agent_idempotency` keeps what an agent write answered for an `Idempotency-Key` (hashes of the key and
+  of the request, 24 hours); it is part of the baseline because no data exists to migrate.
 - `audit_log.user_id` is nullable with `ON DELETE SET NULL`; `actor_email` keeps who a row was about.
 - Every user-owned table cascades from `users`, so deleting a user is one
   `DELETE FROM users` (see `tests/models/test_constraints.py`).

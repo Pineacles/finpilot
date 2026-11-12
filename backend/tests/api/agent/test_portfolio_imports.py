@@ -1,4 +1,4 @@
-"""Broker export import endpoints: dashboard and agent surfaces, scopes, ownership, caps."""
+"""Broker export import on the agent API: scopes, ownership, caps, audit."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ import zipfile
 
 from sqlalchemy import select
 
-from app.api.endpoints import portfolio_import
 from app.models.account import Account
 from app.models.audit import AuditLog
 from app.models.portfolio import StockTransaction
+from app.services.portfolio import import_flow
 from tests.fixtures.broker import ROWS, make_xlsx
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -53,11 +53,11 @@ async def test_agent_write_key_commits_is_idempotent_and_undoes(db, agent_client
     assert batch_id and first.json()["counts"]["add"] == 5
     again = (await write.post(f"{AGENT}/commit", files=_files(), data=form)).json()
     assert again["batch_id"] is None and again["counts"]["duplicate"] == 5
-    listing = (await write.get(AGENT)).json()
+    listing = (await write.get(AGENT)).json()["items"]
     assert [b["id"] for b in listing] == [batch_id] and listing[0]["rows_inserted"] == 5
     undone = await write.delete(f"{AGENT}/{batch_id}")
     assert undone.status_code == 200 and undone.json()["removed"] == 5
-    assert (await write.get(AGENT)).json() == []
+    assert (await write.get(AGENT)).json()["items"] == []
     actions = [a.action for a in (await db.execute(select(AuditLog))).scalars().all()]
     assert "portfolio.import.commit" in actions and "portfolio.import.undo" in actions
     audit = (
@@ -108,7 +108,7 @@ async def test_bad_files_are_400_with_a_useful_message(db, agent_client):
 async def test_upload_cap_is_413(db, agent_client, monkeypatch):
     write = await agent_client("write")
     acct = await _account(db, write.user.id)
-    monkeypatch.setattr(portfolio_import, "MAX_IMPORT_BYTES", 1000)
+    monkeypatch.setattr(import_flow, "MAX_IMPORT_BYTES", 1000)
     resp = await write.post(f"{AGENT}/preview", files=_files(), data={"account_id": acct.id})
     assert resp.status_code == 413
 
