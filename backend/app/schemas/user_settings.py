@@ -20,6 +20,8 @@ class SettingsUpdate(BaseModel):
 class SettingsUpdateResponse(BaseModel):
     status: str
     updated: list[str]
+    # Stored secrets removed because their destination changed in the same request.
+    cleared: list[str] = []
 
 
 class AiTestResult(BaseModel):

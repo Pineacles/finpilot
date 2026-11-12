@@ -5,6 +5,8 @@ Hermetic: no network, the SSRF guard's DNS lookup is skipped and transports are 
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -12,9 +14,10 @@ import pytest
 # attribute this file's `httpx` sees): the mock-transport factories need the *real* class.
 _RealAsyncClient = httpx.AsyncClient
 
-from app.services import ai_categorize
+from app.services import ai_categorize, outbound
 from app.services.ai_categorize import batch_categorize_with_ai
-from app.services.url_guard import assert_public_http_url as _real_guard
+
+_real_resolve = outbound.resolve_pinned
 
 
 @pytest.fixture(autouse=True)
@@ -22,10 +25,10 @@ def _no_dns_in_url_guard(monkeypatch):
     """The SSRF guard resolves hostnames; these tests use fake hosts and a mocked transport, so skip
     the DNS lookup (the guard itself is tested in test_security_hardening.py)."""
 
-    async def _ok(url, *, field):
-        return None
+    async def _no_dns(url, *, field):
+        return outbound.PinnedTarget(url, httpx.URL(url).netloc.decode(), None)
 
-    monkeypatch.setattr(ai_categorize, "assert_public_http_url", _ok)
+    monkeypatch.setattr(outbound, "resolve_pinned", _no_dns)
 
 
 async def test_batch_categorize_with_ai_short_circuits_without_backend(db, user_id, monkeypatch):
@@ -33,7 +36,7 @@ async def test_batch_categorize_with_ai_short_circuits_without_backend(db, user_
     network call. Proves the function never reaches _call_ai when no AI
     backend is configured, regardless of the real environment's settings."""
 
-    async def _no_setting(db_arg, user_id_arg, key):
+    async def _no_setting(db_arg, user_id_arg, key, **kw):
         return None
 
     async def _must_not_be_called(*args, **kwargs):
@@ -56,7 +59,7 @@ async def test_batch_categorize_with_ai_short_circuits_when_disabled(db, user_id
     """ai_enabled="0" disables the AI fallback even if a provider is otherwise
     fully configured, and never reaches _call_ai."""
 
-    async def _fake_setting(db_arg, user_id_arg, key):
+    async def _fake_setting(db_arg, user_id_arg, key, **kw):
         return {"ai_enabled": "0", "ai_api_key": "sk-test"}.get(key, "")
 
     async def _must_not_be_called(*args, **kwargs):
@@ -79,7 +82,7 @@ async def test_batch_categorize_with_ai_short_circuits_when_disabled(db, user_id
 
 
 async def test_load_ai_config_infers_anthropic_when_api_key_set(db, user_id, monkeypatch):
-    async def _fake_setting(db_arg, user_id_arg, key):
+    async def _fake_setting(db_arg, user_id_arg, key, **kw):
         return {"ai_api_key": "sk-test"}.get(key, "")
 
     monkeypatch.setattr(ai_categorize, "get_setting", _fake_setting)
@@ -90,7 +93,7 @@ async def test_load_ai_config_infers_anthropic_when_api_key_set(db, user_id, mon
 
 
 async def test_load_ai_config_infers_custom_when_endpoint_set(db, user_id, monkeypatch):
-    async def _fake_setting(db_arg, user_id_arg, key):
+    async def _fake_setting(db_arg, user_id_arg, key, **kw):
         return {"ai_endpoint": "https://agent.example.com/categorize"}.get(key, "")
 
     monkeypatch.setattr(ai_categorize, "get_setting", _fake_setting)
@@ -101,7 +104,7 @@ async def test_load_ai_config_infers_custom_when_endpoint_set(db, user_id, monke
 
 
 async def test_load_ai_config_openai_disabled_without_base_url(db, user_id, monkeypatch):
-    async def _fake_setting(db_arg, user_id_arg, key):
+    async def _fake_setting(db_arg, user_id_arg, key, **kw):
         return {"ai_provider": "openai"}.get(key, "")
 
     monkeypatch.setattr(ai_categorize, "get_setting", _fake_setting)
@@ -114,43 +117,23 @@ async def test_load_ai_config_openai_disabled_without_base_url(db, user_id, monk
 # ── _call_ai: provider dispatch ──────────────────────────────────────────
 
 
-class _FakeAsyncClient:
-    """Minimal async-context-manager stand-in for httpx.AsyncClient."""
+def _client_with_transport(transport: httpx.MockTransport):
+    def _factory(*args, **kwargs):
+        kwargs["transport"] = transport
+        return _RealAsyncClient(*args, **kwargs)
 
-    def __init__(self, captured: list, response_json):
-        self._captured = captured
-        self._response_json = response_json
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def post(self, url, headers=None, json=None):
-        self._captured.append({"url": url, "headers": headers, "json": json})
-        return _FakeResponse(self._response_json)
-
-
-class _FakeResponse:
-    def __init__(self, data):
-        self._data = data
-
-    def raise_for_status(self):
-        pass
-
-    def json(self):
-        return self._data
+    return _factory
 
 
 async def test_call_ai_openai_provider_parses_chat_completions_response(monkeypatch):
     captured: list = []
     response_json = {"choices": [{"message": {"content": '[{"m":"Migros","c":"Supermarket","s":0.9}]'}}]}
-    monkeypatch.setattr(
-        ai_categorize.httpx,
-        "AsyncClient",
-        lambda *a, **k: _FakeAsyncClient(captured, response_json),
-    )
+
+    def handler(request):
+        captured.append(request)
+        return httpx.Response(200, json=response_json)
+
+    monkeypatch.setattr(outbound.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     config = ai_categorize.AiConfig(
         enabled=True,
@@ -165,19 +148,21 @@ async def test_call_ai_openai_provider_parses_chat_completions_response(monkeypa
 
     assert error is None
     assert results == [{"m": "Migros", "c": "Supermarket", "s": 0.9}]
-    assert captured[0]["url"] == "http://localhost:11434/v1/chat/completions"
-    assert captured[0]["headers"]["Authorization"] == "Bearer sk-openai"
-    assert captured[0]["json"]["model"] == "gpt-4o-mini"
+    request = captured[0]
+    assert str(request.url) == "http://localhost:11434/v1/chat/completions"
+    assert request.headers["Authorization"] == "Bearer sk-openai"
+    assert json.loads(request.content)["model"] == "gpt-4o-mini"
 
 
 async def test_call_ai_custom_provider_sends_configured_model(monkeypatch):
     captured: list = []
     response_json = [{"m": "Migros", "c": "Supermarket", "s": 0.8}]
-    monkeypatch.setattr(
-        ai_categorize.httpx,
-        "AsyncClient",
-        lambda *a, **k: _FakeAsyncClient(captured, response_json),
-    )
+
+    def handler(request):
+        captured.append(request)
+        return httpx.Response(200, json=response_json)
+
+    monkeypatch.setattr(outbound.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     config = ai_categorize.AiConfig(
         enabled=True,
@@ -192,9 +177,10 @@ async def test_call_ai_custom_provider_sends_configured_model(monkeypatch):
 
     assert error is None
     assert results == response_json
-    assert captured[0]["url"] == "https://agent.example.com/categorize"
-    assert captured[0]["json"]["model"] == "claude-opus-4"  # not the old hardcoded default
-    assert captured[0]["headers"]["Authorization"] == "Bearer secret"
+    request = captured[0]
+    assert str(request.url) == "https://agent.example.com/categorize"
+    assert json.loads(request.content)["model"] == "claude-opus-4"  # not the old hardcoded default
+    assert request.headers["Authorization"] == "Bearer secret"
 
 
 async def test_call_ai_anthropic_provider_uses_async_client(monkeypatch):
@@ -214,8 +200,9 @@ async def test_call_ai_anthropic_provider_uses_async_client(monkeypatch):
             return _FakeAnthropicResponse('[{"m":"Migros","c":"Supermarket","s":0.7}]')
 
     class _FakeAsyncAnthropic:
-        def __init__(self, api_key=None, timeout=None):
+        def __init__(self, api_key=None, timeout=None, base_url=None):
             assert timeout and timeout > 0  # every outbound client has a timeout
+            assert base_url == ai_categorize.ANTHROPIC_API_URL  # never a user-supplied host
             self.api_key = api_key
             self.messages = _FakeMessages()
 
@@ -299,14 +286,6 @@ def test_build_prompt_omits_merchant_context_section_when_empty():
 # ── _search_merchant_context: SearXNG enrichment, best-effort only ───────
 
 
-def _client_with_transport(transport: httpx.MockTransport):
-    def _factory(*args, **kwargs):
-        kwargs["transport"] = transport
-        return _RealAsyncClient(*args, **kwargs)
-
-    return _factory
-
-
 async def test_search_merchant_context_happy_path(monkeypatch):
     def handler(request):
         merchant = request.url.params.get("q")
@@ -321,9 +300,7 @@ async def test_search_merchant_context_happy_path(monkeypatch):
             },
         )
 
-    monkeypatch.setattr(
-        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(outbound.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await ai_categorize._search_merchant_context(
         "http://searxng.local:8080", ["Starbucks", "Starbucks"]
@@ -339,9 +316,7 @@ async def test_search_merchant_context_failure_yields_no_entry(monkeypatch):
     def handler(request):
         return httpx.Response(500)
 
-    monkeypatch.setattr(
-        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(outbound.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await ai_categorize._search_merchant_context("http://searxng.local:8080", ["Unknown Merchant"])
 
@@ -352,9 +327,7 @@ async def test_search_merchant_context_empty_results_yields_no_entry(monkeypatch
     def handler(request):
         return httpx.Response(200, json={"results": []})
 
-    monkeypatch.setattr(
-        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(outbound.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await ai_categorize._search_merchant_context("http://searxng.local:8080", ["Nobody Knows This"])
 
@@ -365,9 +338,7 @@ async def test_search_merchant_context_no_merchants_returns_empty_without_reques
     def handler(request):
         raise AssertionError("should not be called")
 
-    monkeypatch.setattr(
-        ai_categorize.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler))
-    )
+    monkeypatch.setattr(outbound.httpx, "AsyncClient", _client_with_transport(httpx.MockTransport(handler)))
 
     result = await ai_categorize._search_merchant_context("http://searxng.local:8080", [])
 
@@ -467,13 +438,13 @@ async def test_apply_results_respects_the_confidence_floor_and_parent_rule(db, u
 
 async def test_outbound_ai_urls_go_through_the_url_guard(db, user_id, monkeypatch):
     """No DNS monkeypatch here: a loopback endpoint is refused before any request is made."""
-    monkeypatch.setattr(ai_categorize, "assert_public_http_url", _real_guard)
+    monkeypatch.setattr(outbound, "resolve_pinned", _real_resolve)
 
     class _Boom:
         def __init__(self, *a, **k):
             raise AssertionError("no HTTP client may be created for a refused URL")
 
-    monkeypatch.setattr(ai_categorize.httpx, "AsyncClient", _Boom)
+    monkeypatch.setattr(outbound.httpx, "AsyncClient", _Boom)
     config = ai_categorize.AiConfig(True, "custom", "", "m", "http://127.0.0.1:9/categorize", "", "")
     results, error = await ai_categorize._call_ai(config, "prompt", [{"id": "x"}])
     assert results == [] and error is not None

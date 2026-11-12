@@ -17,20 +17,22 @@ from decimal import Decimal
 from typing import Any
 
 import anthropic
-import httpx
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings as env_settings
 from app.core.money import default_currency
 from app.models.categorization import Category
 from app.models.ledger import Transaction
+from app.services import outbound
 from app.services.settings import get_setting
-from app.services.url_guard import UnsafeURLError, assert_public_http_url
+from app.services.url_guard import UnsafeURLError
 
 logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 20  # Max merchants per AI call
 DEFAULT_AI_MODEL = "claude-haiku-4-5-20251001"
+ANTHROPIC_API_URL = "https://api.anthropic.com"
 
 
 @dataclass
@@ -59,7 +61,7 @@ async def load_ai_config(db: AsyncSession, user_id: str) -> AiConfig:
     """
     ai_enabled = await get_setting(db, user_id, "ai_enabled")
     provider = await get_setting(db, user_id, "ai_provider")
-    api_key = await get_setting(db, user_id, "ai_api_key")
+    api_key = await get_setting(db, user_id, "ai_api_key", env_fallback=False)
     model = await get_setting(db, user_id, "ai_model") or DEFAULT_AI_MODEL
     endpoint = await get_setting(db, user_id, "ai_endpoint")
     auth_header = await get_setting(db, user_id, "ai_auth_header")
@@ -68,6 +70,11 @@ async def load_ai_config(db: AsyncSession, user_id: str) -> AiConfig:
 
     if not provider:
         provider = "custom" if endpoint else "anthropic"
+
+    if provider == "anthropic" and not api_key:
+        # The server's own ANTHROPIC_API_KEY belongs to the official API only: it is never
+        # offered to an OpenAI-style base URL or a custom endpoint the user typed in.
+        api_key = env_settings.ANTHROPIC_API_KEY
 
     if provider == "custom":
         usable = bool(endpoint)
@@ -133,31 +140,27 @@ async def _search_merchant_context(search_url: str, merchants: list[str]) -> dic
 
     base = search_url.rstrip("/")
     contexts: dict[str, str] = {}
-    try:
-        await assert_public_http_url(base, field="ai_search_url")
-    except UnsafeURLError as e:
-        logger.warning(f"SearXNG lookup skipped: {e}")
-        return {}
 
-    async def _lookup(client: httpx.AsyncClient, merchant: str) -> None:
+    async def _lookup(merchant: str) -> None:
         try:
-            resp = await client.get(
+            data = await outbound.request_json(
+                "GET",
                 f"{base}/search",
+                field="ai_search_url",
                 params={"q": merchant, "format": "json"},
+                deadline=5,
             )
-            if resp.status_code != 200:
-                return
-            data = resp.json()
-            results = data.get("results") or []
+            results = data.get("results") or [] if isinstance(data, dict) else []
             if not results:
                 return
             lines = [f"{(r.get('title') or '')[:160]}: {(r.get('content') or '')[:160]}" for r in results[:2]]
             contexts[merchant] = " | ".join(lines)
+        except UnsafeURLError:
+            logger.warning("SearXNG lookup skipped: the search URL is not allowed")
         except Exception as e:
-            logger.warning(f"SearXNG lookup failed for merchant '{merchant}': {e}")
+            logger.warning("SearXNG lookup failed (%s)", type(e).__name__)
 
-    async with httpx.AsyncClient(timeout=5) as client:
-        await asyncio.gather(*(_lookup(client, m) for m in unique_merchants))
+    await asyncio.gather(*(_lookup(m) for m in unique_merchants))
 
     return contexts
 
@@ -304,7 +307,7 @@ async def batch_categorize_with_ai(
         chunk = transactions[chunk_start : chunk_start + CHUNK_SIZE]
         chunk_num = chunk_start // CHUNK_SIZE + 1
         total_chunks = (len(transactions) + CHUNK_SIZE - 1) // CHUNK_SIZE
-        logger.info(f"AI categorize chunk {chunk_num}/{total_chunks} ({len(chunk)} merchants)")
+        logger.info("AI categorize chunk %d/%d (%d merchants)", chunk_num, total_chunks, len(chunk))
 
         merchant_context = None
         if config.search_url:
@@ -334,7 +337,9 @@ async def _call_ai(
     """
     try:
         if config.provider == "anthropic":
-            ai_client = anthropic.AsyncAnthropic(api_key=config.api_key, timeout=60.0)
+            ai_client = anthropic.AsyncAnthropic(
+                api_key=config.api_key, base_url=ANTHROPIC_API_URL, timeout=60.0
+            )
             response = await ai_client.messages.create(
                 model=config.model,
                 max_tokens=2048,
@@ -344,51 +349,52 @@ async def _call_ai(
             return _parse_json_text(text), None
 
         if config.provider == "openai":
-            await assert_public_http_url(config.base_url, field="ai_base_url")
             headers: dict[str, str] = {}
             if config.api_key:
                 headers["Authorization"] = f"Bearer {config.api_key}"
-            async with httpx.AsyncClient(timeout=60) as http:
-                resp = await http.post(
-                    f"{config.base_url.rstrip('/')}/chat/completions",
-                    headers=headers,
-                    json={
-                        "model": config.model,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "temperature": 0,
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                content = data["choices"][0]["message"]["content"]
-                return _parse_json_text(content), None
+            data = await outbound.request_json(
+                "POST",
+                f"{config.base_url.rstrip('/')}/chat/completions",
+                field="ai_base_url",
+                headers=headers,
+                json_body={
+                    "model": config.model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0,
+                },
+            )
+            content = data["choices"][0]["message"]["content"]
+            return _parse_json_text(content), None
 
         # custom
-        await assert_public_http_url(config.endpoint, field="ai_endpoint")
         headers = {"Content-Type": "application/json"}
         if config.auth_header:
             headers["Authorization"] = config.auth_header
-        async with httpx.AsyncClient(timeout=60) as http:
-            resp = await http.post(
-                config.endpoint,
-                headers=headers,
-                json={
-                    "analysis_type": "categorize",
-                    "model": config.model,
-                    "system_prompt": "You are a Swiss personal finance assistant. Return ONLY valid JSON.",
-                    "user_prompt": prompt,
-                    "transactions": transactions,
-                },
-            )
-            resp.raise_for_status()
-            result_data = resp.json()
-            return _parse_ai_response(result_data), None
-    except httpx.HTTPStatusError as e:
-        logger.error(f"AI categorization chunk failed: {e}", exc_info=True)
-        return [], f"{config.provider} endpoint returned {e.response.status_code} {e.response.reason_phrase}"
+        result_data = await outbound.request_json(
+            "POST",
+            config.endpoint,
+            field="ai_endpoint",
+            headers=headers,
+            json_body={
+                "analysis_type": "categorize",
+                "model": config.model,
+                "system_prompt": "You are a Swiss personal finance assistant. Return ONLY valid JSON.",
+                "user_prompt": prompt,
+                "transactions": transactions,
+            },
+        )
+        return _parse_ai_response(result_data), None
+    except outbound.OutboundStatusError as e:
+        logger.error("AI categorization chunk failed: %s endpoint answered %s", config.provider, e.status)
+        return [], f"{config.provider} endpoint returned HTTP {e.status}"
+    except UnsafeURLError as e:
+        # The message names the setting and the rule, never a response.
+        logger.error("AI categorization chunk refused: %s", e)
+        return [], f"{config.provider} call refused: {e}"
     except Exception as e:
-        logger.error(f"AI categorization chunk failed: {e}", exc_info=True)
-        return [], f"{config.provider} call failed: {e}"
+        # Only the class of the failure: provider and model output must not reach the log.
+        logger.error("AI categorization chunk failed: %s", type(e).__name__)
+        return [], f"{config.provider} call failed ({type(e).__name__})"
 
 
 def _parse_ai_response(result_data: dict | list) -> list[dict]:
@@ -407,7 +413,7 @@ def _parse_ai_response(result_data: dict | list) -> list[dict]:
         if isinstance(val, dict):
             return [val]
 
-    logger.warning(f"Could not parse AI response: {str(result_data)[:200]}")
+    logger.warning("Could not parse the AI response (%d keys)", len(result_data))
     return []
 
 
@@ -426,7 +432,7 @@ def _parse_json_text(text: str) -> list[dict]:
         result = json.loads(text)
         return result if isinstance(result, list) else [result]
     except json.JSONDecodeError as e:
-        logger.error(f"Failed to parse AI JSON: {e}, text: {text[:200]}")
+        logger.error("Failed to parse AI JSON (%d characters, at position %d)", len(text), e.pos)
         return []
 
 
