@@ -7,6 +7,7 @@ import { Category } from "@/lib/api";
 import { groupCategories } from "@/lib/categories";
 import { useCreateTransaction } from "@/hooks/queries";
 import { Plus } from "lucide-react";
+import { useQueryFlag } from "@/hooks/use-query-flag";
 
 interface AccountOption {
   id: string;
@@ -38,6 +39,8 @@ const emptyForm = (accounts: AccountOption[]) => ({
  * transaction that never came through a bank file. */
 export function AddTransactionDialog({ accounts, categories, onCreated }: AddTransactionDialogProps) {
   const [open, setOpen] = useState(false);
+  // The shell's Add or import sheet links here with ?add=1.
+  useQueryFlag("add", () => setOpen(true));
   const [form, setForm] = useState(emptyForm(accounts));
   const [error, setError] = useState("");
   const createTransaction = useCreateTransaction();

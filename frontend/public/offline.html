@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Offline - FinPilot</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f1f2f6; --fg: #16171e; --muted: #595a64; --primary: #6050b3; --on: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0a0b0f; --fg: #f3f3f6; --muted: #aaacb5; --primary: #aca7f1; --on: #0a0b0f; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--fg); font: 400 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 360px; text-align: center; }
+  h1 { margin: 0 0 8px; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; text-wrap: balance; }
+  p { margin: 0 0 20px; color: var(--muted); text-wrap: pretty; }
+  a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border-radius: 12px; background: var(--primary); color: var(--on); font-weight: 500; text-decoration: none; }
+  a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>You are offline</h1>
+  <p>FinPilot needs a connection to show your accounts. Nothing is lost. Check your connection and try again.</p>
+  <a href="/">Try again</a>
+</main>
+</body>
+</html>

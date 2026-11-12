@@ -10,7 +10,19 @@ import { NextRequest, NextResponse } from "next/server";
 // with COOKIE_SECURE=false, `fp_session`.
 const SESSION_COOKIES = ["__Host-fp_session", "fp_session"];
 
-const PUBLIC_PREFIXES = ["/login", "/p/", "/healthz", "/api/", "/favicon"];
+// The PWA files (manifest, service worker, offline page, icons) are static and must load without
+// a session: browsers fetch the manifest without credentials and the worker before any login.
+const PUBLIC_PREFIXES = [
+  "/login",
+  "/p/",
+  "/healthz",
+  "/api/",
+  "/favicon",
+  "/manifest.webmanifest",
+  "/sw.js",
+  "/offline.html",
+  "/icons/",
+];
 
 const isDev = process.env.NODE_ENV !== "production";
 const hstsEnabled = ["1", "true", "yes"].includes((process.env.HSTS_ENABLED || "").toLowerCase());
@@ -24,6 +36,9 @@ function pageCsp(nonce: string): string {
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self'",
+    // 'strict-dynamic' ignores 'self' for scripts, so the service worker needs its own source.
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
