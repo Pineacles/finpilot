@@ -232,3 +232,26 @@ async def test_holding_colors_survive_a_concurrent_insert(db, auth_client):
     assert got == {"RACE": 4}
     rows = (await db.execute(select(HoldingColor).where(HoldingColor.symbol == "RACE"))).scalars().all()
     assert len(rows) == 1
+
+
+async def test_category_icon_and_color_are_bounded(auth_client):
+    created = (await auth_client.post("/api/dashboard/categories", json={"name": "Bounds"})).json()
+    url = f"/api/dashboard/categories/{created['id']}"
+    ok = await auth_client.patch(url, json={"icon": "shopping-cart", "color": "#1a2B3c"})
+    assert ok.status_code == 200 and ok.json()["color"] == "#1a2B3c"
+    for bad in (
+        {"icon": "x" * 51},
+        {"color": "red"},
+        {"color": "#12345"},
+        {"color": "#1234567"},
+        {"color": "#12345g"},
+        {"color": "1a2b3c"},
+    ):
+        assert (await auth_client.patch(url, json=bad)).status_code == 422, bad
+    assert (await auth_client.patch(url, json={"icon": "x" * 50})).status_code == 200
+    assert (
+        await auth_client.post("/api/dashboard/categories", json={"name": "Long", "icon": "x" * 51})
+    ).status_code == 422
+    assert (
+        await auth_client.post("/api/dashboard/categories", json={"name": "Hex", "color": "nothex"})
+    ).status_code == 422

@@ -8,11 +8,14 @@ from app.core.money import MoneyIn, MoneyOut, default_currency
 
 
 # --- Categories ---
+HEX_COLOR = r"^#[0-9a-fA-F]{6}$"  # the column is CHAR(7)
+
+
 class CategoryCreate(BaseModel):
     name: str
     type: Literal["income", "expense", "transfer"] = "expense"
-    icon: str | None = None
-    color: str | None = None
+    icon: str | None = Field(default=None, max_length=50)
+    color: str | None = Field(default=None, pattern=HEX_COLOR)
     color_index: int | None = Field(default=None, ge=0, le=5)  # data hue; left out = least used
     parent_id: str | None = None
 
@@ -21,8 +24,8 @@ class CategoryUpdate(BaseModel):
     """Fields left out stay as they are."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    icon: str | None = None
-    color: str | None = None
+    icon: str | None = Field(default=None, max_length=50)
+    color: str | None = Field(default=None, pattern=HEX_COLOR)
     color_index: int | None = Field(default=None, ge=0, le=5)
 
 
