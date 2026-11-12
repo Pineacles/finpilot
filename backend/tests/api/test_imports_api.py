@@ -230,3 +230,24 @@ async def test_legacy_import_into_an_explicit_account(db, auth_client):
     assert (
         await db.execute(select(Account).where(Account.user_id == auth_client.user.id))
     ).scalars().all() == [account]
+
+
+async def test_session_preview_writes_nothing(db, auth_client):
+    data = (FIXTURES / "camt053" / "minimal.xml").read_bytes()
+    preview = await auth_client.post("/api/imports/preview", files=xml_upload(data))
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["dry_run"] is True and body["duplicate_file"] is False
+    assert body["statements"][0]["would_add"] == 3
+    assert (await auth_client.get("/api/dashboard/accounts")).json() == []
+    assert (await auth_client.get("/api/imports")).json() == []
+
+    done = await auth_client.post("/api/imports", files=xml_upload(data))
+    assert done.status_code == 200
+    again = await auth_client.post("/api/imports/preview", files=xml_upload(data))
+    assert again.json()["duplicate_file"] is True
+
+
+async def test_session_preview_needs_a_session(db, client):
+    resp = await client.post("/api/imports/preview", files=xml_upload(b"<x/>"))
+    assert resp.status_code == 401

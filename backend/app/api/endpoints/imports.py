@@ -11,6 +11,7 @@ from app.api.deps.auth import current_actor
 from app.core.database import get_db
 from app.core.uploads import read_upload
 from app.ingest.report import ImportReport
+from app.schemas.agent import StatementPreview
 from app.schemas.imports import BatchDetail, BatchSummary
 from app.services import imports
 from app.services.actor import Actor
@@ -39,6 +40,28 @@ async def upload_statement(
         account_id=account_id or None,
         connector_code=connector or None,
         use_ai=use_ai,
+        mapping=imports.parse_mapping(mapping),
+    )
+
+
+@router.post("/preview", response_model=StatementPreview)
+async def preview_statement(
+    file: UploadFile = File(...),
+    account_id: str | None = Form(default=None),
+    connector: str | None = Form(default=None),
+    mapping: str | None = Form(default=None, description="JSON column mapping, generic CSV only"),
+    actor: Actor = Depends(current_actor),
+    db: AsyncSession = Depends(get_db),
+) -> StatementPreview:
+    """What importing the file would do (dry run for the import screen): nothing is stored."""
+    raw = await read_upload(file)
+    return await imports.preview_file(
+        db,
+        actor,
+        filename=file.filename or "",
+        data=raw,
+        account_id=account_id or None,
+        connector_code=connector or None,
         mapping=imports.parse_mapping(mapping),
     )
 

@@ -70,6 +70,7 @@ export const PAGE_TITLES: Record<string, string> = {
   "/categories": "Settings",
   "/merchants": "Settings",
   "/share": "Shared file",
+  "/import": "Import a statement",
   "/move": "Move money",
 };
 

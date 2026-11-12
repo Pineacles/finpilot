@@ -10,7 +10,7 @@ import { IconChip } from "@/components/fp/card-heading";
 
 // The "Add or import" sheet (DESIGN.md sections 6 and 7): Dialog on desktop, Drawer on the phone.
 // Each row is a link. Add by hand and Import a statement open the existing flows on
-// /transactions through ?add=1 and ?import=1 (see useQueryFlag); Move money goes to /move, a
+// /transactions through ?add=1 (see useQueryFlag); Import a statement opens /import; Move money goes to /move, a
 // placeholder the money-movement package fills.
 
 export interface AddOption {
@@ -22,7 +22,7 @@ export interface AddOption {
 
 export const ADD_OPTIONS: readonly AddOption[] = [
   { href: "/transactions?add=1", title: "Add by hand", description: "Record one transaction", icon: PenLine },
-  { href: "/transactions?import=1", title: "Import a statement", description: "CSV, XML or PDF from your bank or card", icon: FilePlus2 },
+  { href: "/import", title: "Import a statement", description: "CSV, XML or PDF from your bank or card", icon: FilePlus2 },
   { href: "/move", title: "Move money", description: "Between your own accounts", icon: ArrowLeftRight },
 ];
 

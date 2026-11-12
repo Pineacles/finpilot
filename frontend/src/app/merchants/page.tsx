@@ -1,267 +1,193 @@
 "use client";
 
-import { useState } from "react";
-import { Loader2, Pencil, Plus, Store, Trash2, Check, X } from "lucide-react";
-import { GlassCard } from "@/components/glass-card";
-import { CategoryPill } from "@/components/category-pill";
-import { cn } from "@/lib/format";
-import { groupCategories } from "@/lib/categories";
+import { useMemo, useState } from "react";
+import { Check, Pencil, Plus, Store, Trash2, X } from "lucide-react";
 import {
-  useMerchantsQuery, useCategoriesQuery, useCreateMerchant, useUpdateMerchant, useDeleteMerchant,
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { CardHeading, ToneDot } from "@/components/fp/card-heading";
+import { EmptyState } from "@/components/fp/empty-state";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { Field, selectClass } from "@/components/settings/fields";
+import { groupCategories } from "@/lib/categories";
+import { toneSlot } from "@/lib/tone";
+import type { MerchantRule } from "@/lib/api";
+import {
+  useMerchantsQuery, useCreateMerchant, useUpdateMerchant, useDeleteMerchant,
 } from "@/hooks/queries";
-import { MerchantRule } from "@/lib/api";
+import { useToneCategoriesQuery } from "@/hooks/use-screen-data";
+import type { ToneCategory } from "@/lib/types";
 
-function formatCreated(iso: string | null): string {
-  if (!iso) return "-";
-  return new Date(iso).toLocaleDateString("de-CH");
+const emptyForm = { name: "", patterns: "", default_category_id: "" };
+
+function CategoryOptions({ categories }: { categories: ToneCategory[] }) {
+  const groups = groupCategories(categories);
+  return (
+    <>
+      <option value="">No default category</option>
+      {groups.map((g) => (
+        <optgroup key={g.id} label={g.name}>
+          <option value={g.id}>{g.name}</option>
+          {g.children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </optgroup>
+      ))}
+    </>
+  );
 }
 
-const emptyNewForm = { name: "", patterns: "", default_category_id: "" };
-
 export default function MerchantsPage() {
-  const merchantsQuery = useMerchantsQuery();
-  const categoriesQuery = useCategoriesQuery();
-  const createMerchant = useCreateMerchant();
-  const updateMerchant = useUpdateMerchant();
-  const deleteMerchant = useDeleteMerchant();
+  const merchants = useMerchantsQuery();
+  const categoriesQuery = useToneCategoriesQuery();
+  const create = useCreateMerchant();
+  const update = useUpdateMerchant();
+  const remove = useDeleteMerchant();
+  const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
+  const byId = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
-  const merchants = merchantsQuery.data ?? [];
-  const categories = categoriesQuery.data ?? [];
-  const groupedCategories = groupCategories(categories);
-
-  const [newForm, setNewForm] = useState(emptyNewForm);
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState("");
-
+  const [form, setForm] = useState(emptyForm);
+  const [formError, setFormError] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ name: "", patterns: "", default_category_id: "" });
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [edit, setEdit] = useState(emptyForm);
+  const [deleting, setDeleting] = useState<MerchantRule | null>(null);
 
-  const categoryName = (id: string | null) => categories.find((c) => c.id === id)?.name ?? null;
-
-  const startEdit = (m: MerchantRule) => {
-    setEditingId(m.id);
-    setEditForm({ name: m.name, patterns: m.patterns, default_category_id: m.default_category_id ?? "" });
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!form.name.trim() || !form.patterns.trim()) { setFormError("A name and at least one pattern are needed."); return; }
+    try {
+      await create.mutateAsync({ name: form.name.trim(), patterns: form.patterns.trim(), default_category_id: form.default_category_id || undefined });
+      setForm(emptyForm);
+      toast.add({ title: "Rule added", type: "success", timeout: 3000 });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "The rule could not be added.");
+    }
   };
-
-  const cancelEdit = () => setEditingId(null);
 
   const saveEdit = async (id: string) => {
-    await updateMerchant.mutateAsync({
-      id,
-      data: {
-        name: editForm.name,
-        patterns: editForm.patterns,
-        default_category_id: editForm.default_category_id || undefined,
-      },
-    });
-    setEditingId(null);
-  };
-
-  const handleDelete = async (m: MerchantRule) => {
-    if (!confirm(`Delete the rule for "${m.name}"? Future imports won't auto-categorize it via this rule anymore.`)) return;
-    setDeletingId(m.id);
     try {
-      await deleteMerchant.mutateAsync(m.id);
-    } finally {
-      setDeletingId(null);
+      await update.mutateAsync({ id, data: { name: edit.name, patterns: edit.patterns, default_category_id: edit.default_category_id || undefined } });
+      setEditingId(null);
+    } catch (err) {
+      toast.add({ title: "Could not save the rule", description: err instanceof Error ? err.message : undefined, type: "error" });
     }
   };
 
-  const handleCreate = async () => {
-    setCreateError("");
-    if (!newForm.name.trim() || !newForm.patterns.trim()) {
-      setCreateError("Name and at least one pattern are required.");
-      return;
-    }
-    setCreating(true);
+  const confirmDelete = async () => {
+    const m = deleting;
+    setDeleting(null);
+    if (!m) return;
     try {
-      await createMerchant.mutateAsync({
-        name: newForm.name.trim(),
-        patterns: newForm.patterns.trim(),
-        default_category_id: newForm.default_category_id || undefined,
-      });
-      setNewForm(emptyNewForm);
-    } catch (e) {
-      setCreateError(e instanceof Error ? e.message : "Failed to create rule");
-    } finally {
-      setCreating(false);
+      await remove.mutateAsync(m.id);
+      toast.add({ title: `Rule for ${m.name} deleted`, type: "success", timeout: 3000 });
+    } catch (err) {
+      toast.add({ title: "Could not delete the rule", description: err instanceof Error ? err.message : undefined, type: "error" });
     }
   };
 
-  const loading = merchantsQuery.isLoading || categoriesQuery.isLoading;
+  const list = merchants.data ?? [];
 
   return (
-    <div className="space-y-6">
-      <p className="text-[14px] text-muted-foreground">
-        These rules steer future auto-categorization: when a transaction&apos;s merchant matches a pattern below, it gets the default category automatically on import.
+    <div className="flex max-w-[860px] flex-col gap-4">
+      <p className="type-body text-muted-foreground">
+        When a transaction&apos;s merchant matches one of a rule&apos;s patterns, it gets the rule&apos;s category on import.
       </p>
 
-      {/* Create form */}
-      <GlassCard className="space-y-4">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center justify-center h-8 w-8 rounded-xl bg-primary/10">
-            <Plus className="h-4 w-4 text-primary" />
-          </div>
-          <h3 className="text-[15px] font-semibold">New rule</h3>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_1fr_auto] gap-3">
-          <input
-            placeholder="Merchant name (e.g. Netflix)"
-            value={newForm.name}
-            onChange={(e) => setNewForm({ ...newForm, name: e.target.value })}
-            className="h-11 rounded-xl bg-accent px-3 text-[14px] outline-none focus:ring-2 focus:ring-primary/30"
-          />
-          <input
-            placeholder="Patterns, pipe-separated (e.g. netflix|nflx)"
-            value={newForm.patterns}
-            onChange={(e) => setNewForm({ ...newForm, patterns: e.target.value })}
-            className="h-11 rounded-xl bg-accent px-3 text-[14px] outline-none focus:ring-2 focus:ring-primary/30"
-          />
-          <select
-            value={newForm.default_category_id}
-            onChange={(e) => setNewForm({ ...newForm, default_category_id: e.target.value })}
-            className="h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer"
-          >
-            <option value="">No default category</option>
-            {groupedCategories.map((g) => (
-              <optgroup key={g.id} label={g.name}>
-                {g.children.length > 0 ? (
-                  g.children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)
-                ) : (
-                  <option value={g.id}>{g.name}</option>
-                )}
-              </optgroup>
-            ))}
-          </select>
-          <button
-            onClick={handleCreate}
-            disabled={creating}
-            className="h-11 px-5 rounded-xl bg-primary text-primary-foreground font-medium text-[14px] hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
-          >
-            {creating ? <Loader2 className="h-4 w-4 animate-spin mx-auto" /> : "Add rule"}
-          </button>
-        </div>
-        {createError && <p className="text-[13px] text-loss">{createError}</p>}
-      </GlassCard>
+      <Card>
+        <CardHeading icon={Plus} title="New rule" description="Separate patterns with a pipe, for example netflix|nflx." />
+        <CardContent>
+          <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+            <Field label="Merchant name">{(p) => <Input {...p} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Netflix" />}</Field>
+            <Field label="Patterns">{(p) => <Input {...p} value={form.patterns} onChange={(e) => setForm({ ...form, patterns: e.target.value })} placeholder="netflix|nflx" className="font-mono" />}</Field>
+            <Field label="Default category" className="sm:col-span-2">
+              {(p) => (
+                <select {...p} className={selectClass} value={form.default_category_id} onChange={(e) => setForm({ ...form, default_category_id: e.target.value })}>
+                  <CategoryOptions categories={categories} />
+                </select>
+              )}
+            </Field>
+            {formError && <p role="alert" className="text-[13px] text-loss sm:col-span-2">{formError}</p>}
+            <div className="sm:col-span-2"><Button type="submit" disabled={create.isPending}>{create.isPending ? "Adding…" : "Add rule"}</Button></div>
+          </form>
+        </CardContent>
+      </Card>
 
-      {/* Table */}
-      <GlassCard>
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : merchants.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <Store className="h-16 w-16 text-muted-foreground/20 mb-4" />
-            <p className="text-[15px] font-medium text-muted-foreground">No merchant rules yet</p>
-            <p className="text-[13px] text-muted-foreground/60 mt-1">Add one above, or categorize a transaction to create one automatically</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto -mx-6 px-6">
-            <table className="w-full text-[13px]">
-              <thead>
-                <tr className="border-b border-border text-[11px] text-muted-foreground uppercase tracking-[0.3px]">
-                  <th className="text-left font-semibold pb-3 pr-4">Name</th>
-                  <th className="text-left font-semibold pb-3 pr-4">Patterns</th>
-                  <th className="text-left font-semibold pb-3 pr-4">Default category</th>
-                  <th className="text-left font-semibold pb-3 pr-4">Created</th>
-                  <th className="pb-3 w-20" />
-                </tr>
-              </thead>
-              <tbody>
-                {merchants.map((m) => {
-                  const isEditing = editingId === m.id;
+      <Card>
+        <CardHeading icon={Store} title="All rules" description={list.length ? `${list.length} rules` : undefined} />
+        <CardContent>
+          {merchants.isError ? (
+            <ErrorState title="Rules could not be loaded" message="Check your connection and try again." onRetry={() => void merchants.refetch()} />
+          ) : merchants.isPending ? (
+            <LoadingBlock><Skeleton className="h-48" /></LoadingBlock>
+          ) : list.length === 0 ? (
+            <EmptyState icon={Store} title="No rules yet" description="Add one above, or change a transaction's category and apply it to all of that merchant." />
+          ) : (
+            <ul className="flex flex-col divide-y divide-border">
+              {list.map((m) => {
+                const cat = m.default_category_id ? byId.get(m.default_category_id) : undefined;
+                if (editingId === m.id) {
                   return (
-                    <tr key={m.id} className="group border-b border-border/50 transition-colors hover:bg-accent/50">
-                      <td className="py-3 pr-4">
-                        {isEditing ? (
-                          <input
-                            value={editForm.name}
-                            onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                            className="h-9 w-full rounded-xl bg-accent px-3 text-[14px] outline-none focus:ring-2 focus:ring-primary/30"
-                            autoFocus
-                          />
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium">{m.name}</span>
-                            {m.is_system && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground uppercase tracking-wide">System</span>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 pr-4">
-                        {isEditing ? (
-                          <input
-                            value={editForm.patterns}
-                            onChange={(e) => setEditForm({ ...editForm, patterns: e.target.value })}
-                            className="h-9 w-full rounded-xl bg-accent px-3 text-[13px] outline-none focus:ring-2 focus:ring-primary/30 font-mono"
-                          />
-                        ) : (
-                          <span className="text-muted-foreground font-mono text-[12px] truncate block max-w-[280px]">{m.patterns}</span>
-                        )}
-                      </td>
-                      <td className="py-3 pr-4">
-                        {isEditing ? (
-                          <select
-                            value={editForm.default_category_id}
-                            onChange={(e) => setEditForm({ ...editForm, default_category_id: e.target.value })}
-                            className="h-9 rounded-xl bg-accent px-3 text-[13px] border-0 outline-none cursor-pointer"
-                          >
-                            <option value="">No default category</option>
-                            {groupedCategories.map((g) => (
-                              <optgroup key={g.id} label={g.name}>
-                                {g.children.length > 0 ? (
-                                  g.children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)
-                                ) : (
-                                  <option value={g.id}>{g.name}</option>
-                                )}
-                              </optgroup>
-                            ))}
+                    <li key={m.id} className="grid gap-3 py-3 first:pt-0 last:pb-0 sm:grid-cols-2">
+                      <Field label="Merchant name">{(p) => <Input {...p} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} autoFocus />}</Field>
+                      <Field label="Patterns">{(p) => <Input {...p} value={edit.patterns} onChange={(e) => setEdit({ ...edit, patterns: e.target.value })} className="font-mono" />}</Field>
+                      <Field label="Default category" className="sm:col-span-2">
+                        {(p) => (
+                          <select {...p} className={selectClass} value={edit.default_category_id} onChange={(e) => setEdit({ ...edit, default_category_id: e.target.value })}>
+                            <CategoryOptions categories={categories} />
                           </select>
-                        ) : m.default_category_id ? (
-                          <CategoryPill name={m.category_name ?? categoryName(m.default_category_id) ?? "-"} />
-                        ) : (
-                          <span className="text-muted-foreground">-</span>
                         )}
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-muted-foreground tabular-nums">
-                        {formatCreated(m.created_at)}
-                      </td>
-                      <td className="py-3 text-right">
-                        {isEditing ? (
-                          <div className="flex items-center gap-1 justify-end">
-                            <button onClick={() => saveEdit(m.id)} className="rounded-lg p-1.5 hover:bg-accent active:scale-[0.98] cursor-pointer transition-all text-gain">
-                              <Check className="h-4 w-4" />
-                            </button>
-                            <button onClick={cancelEdit} className="rounded-lg p-1.5 hover:bg-accent active:scale-[0.98] cursor-pointer transition-all text-loss">
-                              <X className="h-4 w-4" />
-                            </button>
-                          </div>
-                        ) : (
-                          <div className={cn("flex items-center gap-0.5 justify-end opacity-0 group-hover:opacity-100 transition-opacity")}>
-                            <button onClick={() => startEdit(m)} className="rounded-lg p-1.5 hover:bg-accent active:scale-[0.98] cursor-pointer transition-all text-muted-foreground">
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDelete(m)}
-                              disabled={deletingId === m.id}
-                              className="rounded-lg p-1.5 hover:bg-accent active:scale-[0.98] cursor-pointer transition-all text-muted-foreground hover:text-loss"
-                            >
-                              {deletingId === m.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
+                      </Field>
+                      <div className="flex gap-2 sm:col-span-2">
+                        <Button size="sm" disabled={update.isPending} onClick={() => void saveEdit(m.id)}><Check data-icon="inline-start" aria-hidden="true" />Save</Button>
+                        <Button size="sm" variant="outline" onClick={() => setEditingId(null)}><X data-icon="inline-start" aria-hidden="true" />Cancel</Button>
+                      </div>
+                    </li>
                   );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </GlassCard>
+                }
+                return (
+                  <li key={m.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-center gap-2 text-[14px] font-[600]">
+                        <span className="truncate">{m.name}</span>
+                        {m.is_system && <Badge variant="secondary">System</Badge>}
+                      </p>
+                      <p className="truncate font-mono type-meta text-muted-foreground">{m.patterns}</p>
+                      <p className="mt-0.5 flex items-center gap-1.5 type-meta text-muted-foreground">
+                        {cat ? <><ToneDot tone={toneSlot(cat.color_index ?? -1)} />{cat.name}</> : m.category_name ?? "No default category"}
+                      </p>
+                    </div>
+                    <Button variant="ghost" size="icon" aria-label={`Edit the rule for ${m.name}`} onClick={() => { setEditingId(m.id); setEdit({ name: m.name, patterns: m.patterns, default_category_id: m.default_category_id ?? "" }); }}>
+                      <Pencil aria-hidden="true" />
+                    </Button>
+                    <Button variant="ghost" size="icon" aria-label={`Delete the rule for ${m.name}`} onClick={() => setDeleting(m)}>
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <AlertDialog open={deleting !== null} onOpenChange={(o) => { if (!o) setDeleting(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete the rule for {deleting?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>Future imports no longer categorize this merchant through this rule. Past transactions stay as they are.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => void confirmDelete()}>Delete rule</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
