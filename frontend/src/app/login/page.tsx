@@ -5,14 +5,17 @@ import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { motion } from "motion/react";
 import { useAuth } from "@/lib/auth";
-import { TrendingUp, Loader2, Sun, Moon } from "lucide-react";
+import { useTheme } from "@/lib/theme";
+import { BrandMark } from "@/components/fp/brand-mark";
+import { Loader2, Sun, Moon } from "lucide-react";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [dark, setDark] = useState(false);
+  const { resolved, setMode } = useTheme();
+  const dark = resolved === "dark";
   const [step, setStep] = useState<"password" | "totp">("password");
   const [code, setCode] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
@@ -48,21 +51,7 @@ export default function LoginPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const stored = localStorage.getItem("theme");
-    const isDark =
-      stored === "dark" ||
-      (!stored && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    setDark(isDark);
-    document.documentElement.classList.toggle("dark", isDark);
-  }, []);
-
-  const toggleTheme = () => {
-    const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("theme", next ? "dark" : "light");
-  };
+  const toggleTheme = () => setMode(dark ? "light" : "dark");
 
   const failureMessage = (err: unknown, generic: string) => {
     if (err instanceof ApiError && err.status === 429) {
@@ -119,20 +108,12 @@ export default function LoginPage() {
         transition={{ duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] }}
         className="w-full max-w-[420px]"
       >
-        <div className="glass bg-card rounded-[28px] p-9">
+        <div className="glass glass-strong rounded-3xl p-9">
           {/* Brand row */}
           <div className="flex items-center gap-[14px] mb-7">
-            <div
-              className="w-[52px] h-[52px] rounded-2xl flex items-center justify-center shrink-0"
-              style={{
-                background: "linear-gradient(135deg, #2f5bff, #8b5cf6)",
-                boxShadow: "0 12px 30px -10px rgba(47,91,255,0.5)",
-              }}
-            >
-              <TrendingUp className="h-6 w-6 text-white" strokeWidth={2.4} />
-            </div>
+            <BrandMark size={52} className="rounded-2xl" />
             <div>
-              <h1 className="text-[22px] font-bold tracking-[-0.6px] leading-tight">
+              <h1 translate="no" className="type-card-title text-[22px]">
                 FinPilot
               </h1>
               <p className="text-[12px] text-muted-foreground">

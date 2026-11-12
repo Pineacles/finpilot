@@ -4,32 +4,9 @@ import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/lib/auth";
-import { Sidebar } from "@/components/sidebar";
-
-const PAGE_META: Record<string, { eyebrow: string; subtitle: string }> = {
-  "/": { eyebrow: "Dashboard", subtitle: "Overview" },
-  "/portfolio": { eyebrow: "Investments", subtitle: "Investments & Holdings" },
-  "/transactions": { eyebrow: "Money in & out", subtitle: "Transactions" },
-  "/budgets": { eyebrow: "Budgets", subtitle: "Budgets" },
-  "/goals": { eyebrow: "Goals & Milestones", subtitle: "Goals & Milestones" },
-  "/stats": { eyebrow: "Financial Insights", subtitle: "Statistics" },
-  "/categories": { eyebrow: "Categories", subtitle: "Categories" },
-  "/merchants": { eyebrow: "Auto-categorization", subtitle: "Rules" },
-  "/settings": { eyebrow: "Settings", subtitle: "Settings" },
-};
-
-function Topbar({ pathname }: { pathname: string }) {
-  const meta = PAGE_META[pathname] ?? { eyebrow: "", subtitle: "" };
-  if (!meta.eyebrow) return null;
-  return (
-    <div className="px-7 pt-[22px]">
-      <div className="text-[12px] font-semibold text-primary uppercase mb-1" style={{ letterSpacing: '0.4px' }}>
-        {meta.eyebrow}
-      </div>
-      <h1 className="text-[28px] font-bold tracking-[-0.6px]">{meta.subtitle}</h1>
-    </div>
-  );
-}
+import { ThemeProvider } from "@/lib/theme";
+import { AppShell } from "@/components/shell/app-shell";
+import { PwaRegister } from "@/components/pwa-register";
 
 export function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -50,33 +27,31 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
       }),
   );
 
-  if (isLogin) {
-    return (
+  let body: React.ReactNode;
+  if (isPublic) {
+    body = <main className="min-h-screen">{children}</main>;
+  } else if (isLogin) {
+    body = (
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <main className="flex min-h-screen items-center justify-center">
-            {children}
-          </main>
+          <main className="flex min-h-screen items-center justify-center">{children}</main>
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+  } else {
+    body = (
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AppShell>{children}</AppShell>
         </AuthProvider>
       </QueryClientProvider>
     );
   }
 
-  if (isPublic) {
-    return <main className="min-h-screen">{children}</main>;
-  }
-
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <div className="flex h-screen overflow-hidden">
-          <Sidebar />
-          <main className="flex-1 overflow-y-auto">
-            <Topbar pathname={pathname} />
-            <div className="px-7 py-6">{children}</div>
-          </main>
-        </div>
-      </AuthProvider>
-    </QueryClientProvider>
+    <ThemeProvider>
+      {body}
+      <PwaRegister />
+    </ThemeProvider>
   );
 }

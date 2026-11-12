@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { api, ImportResult } from "@/lib/api";
 import { cn } from "@/lib/format";
+import { useQueryFlag } from "@/hooks/use-query-flag";
 import { CsvMapperModal } from "@/components/csv-mapper-modal";
 import {
   Upload, X, FileText, AlertCircle, CheckCircle2, Loader2,
@@ -23,6 +24,8 @@ interface ImportOverlayProps {
  * transaction list. */
 export function ImportOverlay({ onImported }: ImportOverlayProps) {
   const [showImportPage, setShowImportPage] = useState(false);
+  // The shell's Add or import sheet links here with ?import=1.
+  useQueryFlag("import", () => setShowImportPage(true));
   const [importFiles, setImportFiles] = useState<File[]>([]);
   const [importResults, setImportResults] = useState<{ file: string; status: "pending" | "importing" | "done" | "error"; result?: ImportResult; error?: string; fileObj?: File }[]>([]);
   const [isDragging, setIsDragging] = useState(false);
