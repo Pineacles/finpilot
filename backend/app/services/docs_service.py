@@ -54,6 +54,13 @@ SEMANTICS: dict[str, Any] = {
         "transfer": "Money between the user's own accounts. Not income, not spending.",
         "adjustment": "A correction row. Not income, not spending.",
     },
+    "overview": (
+        "`GET /overview` is the first call: month spending with its pace against the previous three "
+        "months, last year and the budgets (ok, watch, over), what each card owes as booked + pending "
+        "(`owed_estimated` is the estimated part of pending), review items by kind, missing statements, a "
+        "failing mail connection, the latest transactions, net worth and `complete_through` per account. "
+        "Every number carries the filter that lists its rows."
+    ),
     "what_counts": (
         "Totals, budgets and reviews use `counted=true` rows: kind `regular`, not void, not in a category "
         "of type `transfer`. Pending rows count on their event date. Refunds on a card reduce spending."
@@ -106,6 +113,20 @@ SEMANTICS: dict[str, Any] = {
         ),
         "all_or_nothing": "A write that fails changes nothing. Bulk calls take at most the documented number of ids.",
         "soft_delete": "Deleting a transaction voids it (restorable); rules are switched off and hidden (restorable).",
+        "undo": (
+            "A categorize, a transaction edit (`PATCH /transactions/{id}`) and a rule create, change or delete "
+            "return an `undo_token`. `POST /undo` with it puts back the exact earlier category and its "
+            'source (also "no category"), notes, merchant or rule fields, for the rows still as the change '
+            "left them; a row changed since is refused and reported per row. A token works once, for 24 hours, "
+            "for its own user. `category_id: null` clears a category (the user's own choice stays unless "
+            "`override_user`)."
+        ),
+        "preview": (
+            "`POST /imports/preview` shows what an import would add, merge into pending rows, skip or flag "
+            "for review, and the balance check, for every statement format. It runs the real pipeline in a "
+            "transaction that is always rolled back: nothing is stored. It needs a `write` key because it "
+            "parses an untrusted file."
+        ),
         "idempotency": (
             "Send `Idempotency-Key: <1 to 128 printable characters>` on a write. The same key with the "
             "same request within 24 hours returns the first answer without changing anything; the same "

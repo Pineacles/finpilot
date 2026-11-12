@@ -35,6 +35,7 @@ from app.schemas.agent import (
 from app.schemas.finance import TransactionCreate
 from app.services import audit, rules, transaction_service
 from app.services.actor import Actor
+from app.services.agent import undo
 from app.services.ownership import get_owned, get_owned_many
 
 USER = CategorySource.USER.value
@@ -61,10 +62,11 @@ async def _derived_spec(rows: Sequence[Transaction]) -> RuleSpec:
 
 async def _create_rule(
     db: AsyncSession, actor: Actor, spec: bool | RuleSpec, rows: Sequence[Transaction], category_id: str
-) -> str | None:
-    """The rule an agent correction may leave behind (so later imports file the same way)."""
+) -> tuple[str | None, dict[str, object] | None]:
+    """The rule an agent correction may leave behind (so later imports file the same way), with the
+    undo entry that switches it off again."""
     if spec is False:
-        return None
+        return None, None
     resolved = await _derived_spec(rows) if spec is True else spec
     rule = await rules.create_rule(
         db,
@@ -89,18 +91,16 @@ async def _create_rule(
             "from": "correction",
         },
     )
-    return rule.id
+    return rule.id, undo.entry(undo.RULE, rule.id, None, undo.state_of(undo.RULE, rule))
 
 
 def _refuse_user_set(row: Transaction, body: AgentTransactionUpdate) -> None:
     if body.override_user:
         return
-    if (
-        body.category_id is not None
-        and body.category_id != row.category_id
-        and row.category_id is not None
-        and row.category_source == USER
-    ):
+    changes_category = body.clears_category or (
+        body.category_id is not None and body.category_id != row.category_id
+    )
+    if changes_category and row.category_id is not None and row.category_source == USER:
         raise Conflict(
             "The category of this transaction was set by the user; pass override_user=true to change it"
         )
@@ -118,12 +118,17 @@ async def update_transaction(
         await get_owned(db, Category, actor.user_id, body.category_id)
     _refuse_user_set(row, body)
     before = audit.snapshot(row, EDIT_FIELDS)
+    undo_before = undo.state_of(undo.TRANSACTION, row)
     if body.merchant is not None:
         row.merchant = body.merchant
     if body.notes is not None:
         row.notes = body.notes or None
         row.notes_source = NotesSource.AGENT.value if body.notes else None
-    if body.category_id is not None and body.category_id != row.category_id:
+    if body.clears_category:
+        row.category_id = None
+        row.category_source = None
+        row.category_confidence = None
+    elif body.category_id is not None and body.category_id != row.category_id:
         row.category_id = body.category_id
         row.category_source = AGENT
         row.category_confidence = None
@@ -143,13 +148,21 @@ async def update_transaction(
             after=diff_after,
         )
         audit_id = entry.id
-    rule_id = await _create_rule(db, actor, body.create_rule, [row], body.category_id or "")
+    rule_id, rule_entry = await _create_rule(db, actor, body.create_rule, [row], body.category_id or "")
     await db.flush()
+    steps: list[dict[str, object]] = []
+    if diff_after:
+        steps.append(
+            undo.changed_entry(undo.TRANSACTION, row.id, undo_before, undo.state_of(undo.TRANSACTION, row))
+        )
+    if rule_entry is not None:
+        steps.append(rule_entry)
     return TransactionWrite(
         transaction=await transaction_service.get_transaction(db, actor.user_id, row.id),
         changed=sorted(diff_after),
         rule_id=rule_id,
         audit_id=audit_id,
+        undo_token=await undo.record(db, actor, "transaction.update", steps),
     )
 
 
@@ -206,7 +219,8 @@ async def create_transaction(
 async def categorize(db: AsyncSession, actor: Actor, body: AgentCategorize) -> CategorizeResult:
     """Set one category on up to `MAX_BULK_IDS` rows, all or nothing: one unknown id, one deleted row or one
     category a person set (without `override_user`) refuses the whole call and changes nothing."""
-    category = await get_owned(db, Category, actor.user_id, body.category_id)
+    category = await get_owned(db, Category, actor.user_id, body.category_id) if body.category_id else None
+    target_id = category.id if category is not None else None
     wanted = list(dict.fromkeys(body.transaction_ids))
     rows = await get_owned_many(db, Transaction, actor.user_id, wanted)
     gone = [r.id for r in rows if r.status == "void"]
@@ -215,7 +229,7 @@ async def categorize(db: AsyncSession, actor: Actor, body: AgentCategorize) -> C
     user_set = [
         r.id
         for r in rows
-        if r.category_source == USER and r.category_id not in (None, category.id) and not body.override_user
+        if r.category_source == USER and r.category_id not in (None, target_id) and not body.override_user
     ]
     if user_set:
         raise Conflict(
@@ -223,15 +237,29 @@ async def categorize(db: AsyncSession, actor: Actor, body: AgentCategorize) -> C
             "pass override_user=true to change them, or leave them out"
         )
     audit_ids: list[int] = []
+    steps: list[dict[str, object]] = []
     unchanged = 0
     for row in sorted(rows, key=lambda r: r.id):
-        if row.category_id == category.id and row.category_source in (USER, AGENT):
+        if target_id is None:
+            if row.category_id is None:
+                unchanged += 1
+                continue
+        elif row.category_id == target_id and row.category_source in (USER, AGENT):
             unchanged += 1
             continue
         before = audit.snapshot(row, ("category_id", "category_source"))
-        row.category_id = category.id
-        row.category_source = AGENT
+        undo_before = undo.state_of(undo.TRANSACTION, row, undo.CATEGORY_FIELDS)
+        row.category_id = target_id
+        row.category_source = AGENT if target_id else None
         row.category_confidence = None
+        steps.append(
+            undo.changed_entry(
+                undo.TRANSACTION,
+                row.id,
+                undo_before,
+                undo.state_of(undo.TRANSACTION, row, undo.CATEGORY_FIELDS),
+            )
+        )
         diff_before, diff_after = audit.changed(
             before, audit.snapshot(row, ("category_id", "category_source"))
         )
@@ -245,16 +273,19 @@ async def categorize(db: AsyncSession, actor: Actor, body: AgentCategorize) -> C
             after=diff_after,
         )
         audit_ids.append(entry.id)
-    rule_id = await _create_rule(db, actor, body.create_rule, rows, category.id)
+    rule_id, rule_entry = await _create_rule(db, actor, body.create_rule, rows, target_id or "")
+    if rule_entry is not None:
+        steps.append(rule_entry)
     await db.flush()
     return CategorizeResult(
         updated=len(audit_ids),
         unchanged=unchanged,
-        category_id=category.id,
-        category_name=category.name,
+        category_id=target_id,
+        category_name=category.name if category is not None else None,
         transaction_ids=[r.id for r in sorted(rows, key=lambda r: r.id)],
         rule_id=rule_id,
         audit_ids=audit_ids,
+        undo_token=await undo.record(db, actor, "transaction.categorize", steps),
     )
 
 

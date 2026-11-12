@@ -10,11 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.connectors import generic_csv
 from app.connectors.base import ColumnMapping, ParseError, ParseOptions
 from app.core.errors import Invalid
-from app.ingest.pipeline import ingest_statement_file
+from app.ingest.pipeline import UnsupportedFormat, ingest_statement_file, preview_statement_file
 from app.ingest.report import ImportReport, StatementReport
 from app.models.account import Account
 from app.models.ledger import ImportBatch
-from app.schemas.import_profile import ColumnMappingSchema
+from app.schemas.agent import StatementPreview
+from app.schemas.import_profile import ColumnMappingSchema, CsvPreviewResponse
 from app.schemas.imports import BatchDetail, BatchSummary
 from app.services import import_profile_service
 from app.services.actor import Actor
@@ -51,6 +52,49 @@ async def import_file(
         use_ai=use_ai,
         mapping=mapping,
     )
+
+
+async def preview_file(
+    db: AsyncSession,
+    actor: Actor,
+    *,
+    filename: str,
+    data: bytes,
+    account_id: str | None = None,
+    connector_code: str | None = None,
+    mapping: ColumnMapping | None = None,
+) -> StatementPreview:
+    """What importing this file would do (any statement format), with nothing written. A CSV that no
+    connector recognises is not an error here: its layout is returned to build a `mapping` from."""
+    if not filename:
+        raise Invalid("No file provided")
+    try:
+        return await preview_statement_file(
+            db,
+            actor,
+            data=data,
+            filename=filename,
+            account_id=account_id,
+            connector_code=connector_code,
+            mapping=mapping,
+        )
+    except UnsupportedFormat:
+        if (
+            connector_code is not None
+            or mapping is not None
+            or not filename.lower().endswith((".csv", ".tsv"))
+        ):
+            raise
+        layout = CsvPreviewResponse.model_validate(preview_csv(data))
+        return StatementPreview(
+            filename=filename,
+            connector="",
+            format="unknown",
+            duplicate_file=False,
+            recognized=False,
+            csv_layout=layout,
+            statements=[],
+        )
 
 
 def parse_mapping(raw: str | None) -> ColumnMapping | None:

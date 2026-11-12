@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -16,7 +16,7 @@ from app.schemas.finance import (
     TransactionUpdate,
 )
 from app.services import transaction_service
-from app.services.transaction_service import TransactionNotFoundError
+from app.services.transaction_service import TransactionFilter, TransactionNotFoundError
 
 router = APIRouter(prefix="/api/dashboard", tags=["transactions"])
 
@@ -27,21 +27,29 @@ async def list_transactions(
     from_date: date | None = None,
     to_date: date | None = None,
     search: str | None = None,
+    status: Literal["pending", "booked", "void"] | None = None,
+    kind: Literal["regular", "transfer", "settlement", "adjustment"] | None = None,
+    category_source: Literal["rule", "merchant", "history", "classifier", "ai", "agent", "user"]
+    | None = None,
+    needs_review: bool | None = None,
+    estimated: bool | None = None,
     limit: int = Query(default=50, ge=1, le=5000),
     offset: int = Query(default=0, ge=0, le=1_000_000),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await transaction_service.list_transactions(
-        db,
-        user.id,
+    flt = TransactionFilter(
         category_id=category_id,
         from_date=from_date,
         to_date=to_date,
         search=search,
-        limit=limit,
-        offset=offset,
+        status=status,
+        kind=kind,
+        category_source=category_source,
+        needs_review=needs_review,
+        estimated=estimated,
     )
+    return await transaction_service.list_transactions(db, user.id, flt=flt, limit=limit, offset=offset)
 
 
 @router.post("/transactions", response_model=TransactionResponse)

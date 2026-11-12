@@ -1,4 +1,4 @@
-"""Statement imports, the CSV preview and the mail poll on the agent API."""
+"""Statement imports, the preview and the mail poll on the agent API."""
 
 from __future__ import annotations
 
@@ -57,7 +57,9 @@ async def test_a_read_key_cannot_import_or_preview_but_a_write_key_can_preview(a
     assert (await reader.post("/api/agent/imports/preview", files=files)).status_code == 403
     writer = await agent_client("write")
     preview = await writer.post("/api/agent/imports/preview", files=files)
-    assert preview.status_code == 200 and preview.json()["columns"] == ["Date", "Text", "Amount"]
+    body = preview.json()
+    assert preview.status_code == 200 and body["recognized"] is False
+    assert body["csv_layout"]["columns"] == ["Date", "Text", "Amount"]
 
 
 async def test_import_into_a_foreign_account_is_404(db, agent_client, user):

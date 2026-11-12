@@ -12,7 +12,7 @@ from alembic import command
 from app.core.database import Base
 from tests.conftest import alembic_config
 
-EXPECTED_TABLE_COUNT = 30
+EXPECTED_TABLE_COUNT = 31
 
 
 def _diff(connection: Connection) -> list:

@@ -5,10 +5,24 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 
 from app.api.endpoints.agent._common import Db, Paging, Read
-from app.schemas.agent import CardBill, Page
+from app.schemas.agent import AgentCard, CardBill, Page
 from app.services import card_statements
+from app.services.agent import overview
+from app.services.agent.paging import slice_page
+from app.services.user_time import user_today
 
 router = APIRouter(tags=["agent-cards"])
+
+
+@router.get("/cards", response_model=Page[AgentCard], summary="Cards with what is owed")
+async def list_cards(ctx: Read, db: Db, page: Paging) -> Page[AgentCard]:
+    """Active card accounts by name (then id). `owed` = `owed_booked` + `owed_pending`; `owed_estimated`
+    is the part of the pending amount that is only an estimate (a foreign-currency notification waiting
+    for its statement line). `pending_filter` and `estimated_filter` are query parameters for
+    `GET /transactions` that list the rows behind the pending and estimated amounts. `next_bill_date` is
+    the last bill's day one month on (null before the first bill)."""
+    cards = await overview.card_lines(db, ctx.user_id, await user_today(db, ctx.user_id))
+    return slice_page(cards, page.limit, page.offset)
 
 
 @router.get("/cards/statements", response_model=Page[CardBill], summary="Card bills with their check")

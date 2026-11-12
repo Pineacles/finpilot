@@ -104,6 +104,7 @@ class CardOwedLine(BaseModel):
     owed: MoneyOut
     owed_pending: MoneyOut
     owed_confirmed: MoneyOut
+    owed_estimated: MoneyOut  # the part of owed_pending whose amount is an estimate
 
 
 class BillCheckLine(BaseModel):

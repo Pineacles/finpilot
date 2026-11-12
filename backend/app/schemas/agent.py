@@ -11,7 +11,9 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.core.money import MoneyIn, MoneyOut
 from app.schemas.finance import BudgetResponse, MilestoneResponse, TransactionResponse
+from app.schemas.import_profile import CsvPreviewResponse
 from app.schemas.imports import BatchSummary, ReviewItem
+from app.schemas.monthly_review import Comparison, Filter, Reminder
 from app.services.agent import limits
 
 
@@ -85,6 +87,12 @@ class RuleOut(BaseModel):
     created_at: dt.datetime
 
 
+class RuleWrite(RuleOut):
+    """A rule after a write: the rule plus the token that takes the change back."""
+
+    undo_token: str | None = None
+
+
 # --- Transactions -----------------------------------------------------------------------------
 
 
@@ -100,9 +108,19 @@ class AgentTransactionUpdate(BaseModel):
     override_user: bool = False
     create_rule: bool | RuleSpec = False
 
+    @property
+    def clears_category(self) -> bool:
+        """`category_id` sent as an explicit null: the row ends up without a category."""
+        return "category_id" in self.model_fields_set and self.category_id is None
+
     @model_validator(mode="after")
     def _something_to_change(self) -> "AgentTransactionUpdate":
-        if self.category_id is None and self.notes is None and self.merchant is None:
+        if (
+            self.category_id is None
+            and not self.clears_category
+            and self.notes is None
+            and self.merchant is None
+        ):
             raise ValueError("Give a category_id, notes or merchant to change")
         if self.create_rule and self.category_id is None:
             raise ValueError("create_rule needs a category_id")
@@ -128,10 +146,18 @@ class AgentTransactionCreate(BaseModel):
 
 
 class AgentCategorize(BaseModel):
+    """`category_id: null` clears the category of the rows (they end up uncategorized)."""
+
     transaction_ids: list[str] = Field(min_length=1, max_length=limits.MAX_BULK_IDS)
-    category_id: str
+    category_id: str | None
     override_user: bool = False
     create_rule: bool | RuleSpec = False
+
+    @model_validator(mode="after")
+    def _rule_needs_category(self) -> "AgentCategorize":
+        if self.category_id is None and self.create_rule:
+            raise ValueError("create_rule needs a category_id")
+        return self
 
 
 class AgentIds(BaseModel):
@@ -143,16 +169,18 @@ class TransactionWrite(BaseModel):
     changed: list[str]
     rule_id: str | None = None
     audit_id: int | None = None
+    undo_token: str | None = None  # `POST /undo` with it takes the change back (24 hours, once)
 
 
 class CategorizeResult(BaseModel):
     updated: int
     unchanged: int  # already in that category
-    category_id: str
-    category_name: str
+    category_id: str | None  # null when the call cleared the category
+    category_name: str | None
     transaction_ids: list[str]
     rule_id: str | None = None
     audit_ids: list[int]
+    undo_token: str | None = None  # null when nothing changed
 
 
 class DeleteResult(BaseModel):
@@ -237,3 +265,239 @@ class AgentBatchSummary(BatchSummary):
 
 class AgentReviewItem(ReviewItem):
     currency: str | None = None  # of the item's account, when it has one
+
+
+# --- Undo -------------------------------------------------------------------------------------
+
+
+class UndoRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=80)
+
+
+class UndoRow(BaseModel):
+    entity_type: Literal["transaction", "rule"]
+    id: str
+    # restored: back to its earlier state; removed: a rule the change created is switched off;
+    # changed_since: touched after the change, left as it is; gone: no longer exists
+    status: Literal["restored", "removed", "changed_since", "gone"]
+    fields: list[str] = Field(
+        default_factory=list
+    )  # restored: what was put back; changed_since: what differs
+
+
+class UndoResult(BaseModel):
+    action: str  # what the undone change was (transaction.categorize, rule.update, ...)
+    restored: int
+    refused: int
+    rows: list[UndoRow]
+
+
+# --- Transaction provenance and bulk lookup -----------------------------------------------------
+
+
+class ProvenanceBatch(BaseModel):
+    id: str
+    file_name: str  # sanitized: letters, digits and . _ - only
+    connector: str
+    period_start: dt.date | None
+    period_end: dt.date | None
+    reconciliation: str
+
+
+class ProvenanceNotification(BaseModel):
+    id: str
+    source: str
+    received_at: dt.datetime
+    status: str  # never the raw text
+
+
+class MergeEvent(BaseModel):
+    """One time a statement line (or a review action) changed this row."""
+
+    at: dt.datetime | None
+    event: str  # merged | stand_in_replaced | voided | reverted | swapped | ...
+    batch_id: str | None = None
+    replaced: dict[str, dict[str, Any]] = Field(
+        default_factory=dict
+    )  # field -> {"was": ..., "now": ...}, only fields that differ
+    why: dict[str, Any] = Field(default_factory=dict)  # match score, reasons and review reason
+    estimate_replaced: dict[str, Any] | None = None
+
+
+class Provenance(BaseModel):
+    source: str
+    source_refs: dict[str, str]
+    external_ref: str | None
+    category_source: str | None
+    notes_source: str | None
+    amount_estimated: bool
+    original_amount: MoneyOut | None
+    original_currency: str | None
+    fx_rate: MoneyOut | None
+    import_batch: ProvenanceBatch | None
+    notifications: list[ProvenanceNotification]
+    merge_history: list[MergeEvent]
+    card_statement_id: str | None
+    transfer_peer_id: str | None
+    review_reason: str | None
+
+
+class AgentTransactionDetail(TransactionResponse):
+    """A transaction as the lists show it plus where it came from."""
+
+    provenance: Provenance
+
+
+class TransactionLookup(BaseModel):
+    transaction_ids: list[str] = Field(min_length=1, max_length=limits.MAX_BULK_IDS)
+
+
+class LookupResult(BaseModel):
+    items: list[TransactionResponse]
+    missing: list[str]  # ids that are unknown or belong to someone else (never told apart)
+
+
+# --- Overview ---------------------------------------------------------------------------------
+
+
+class OverviewSpending(BaseModel):
+    month: str
+    from_date: dt.date
+    to_date: dt.date
+    as_of: dt.date
+    in_progress: bool
+    currency: str
+    income: MoneyOut
+    spending: MoneyOut
+    net: MoneyOut
+    estimated_spending: MoneyOut
+    transaction_count: int
+    income_filter: Filter
+    spending_filter: Filter
+    pace_vs_trailing_3m: Comparison  # the same elapsed days of each of the previous three months, averaged
+    pace_vs_last_year: Comparison
+
+
+class OverviewBudgetPace(BaseModel):
+    """All monthly budgets in the base currency together, against how much of the month has passed."""
+
+    budget_total: MoneyOut
+    spent: MoneyOut
+    pct_used: MoneyOut
+    pct_of_month_elapsed: MoneyOut
+    status: Literal["ok", "watch", "over"]
+
+
+class OverviewBudget(BaseModel):
+    budget_id: str
+    name: str
+    currency: str
+    limit: MoneyOut
+    spent: MoneyOut
+    remaining: MoneyOut
+    pct_used: MoneyOut
+    status: Literal["ok", "watch", "over"]  # over: spent above the limit; watch: 80 % or more used
+    filter: Filter
+
+
+class OverviewCard(BaseModel):
+    account_id: str
+    name: str
+    currency: str
+    owed: MoneyOut  # = owed_booked + owed_pending
+    owed_booked: MoneyOut
+    owed_pending: MoneyOut
+    owed_estimated: MoneyOut  # the part of owed_pending whose amount is only an estimate
+    next_bill_date: dt.date | None  # the last bill's day of month, one month on; null without a bill
+    pending_filter: Filter
+    estimated_filter: Filter
+
+
+class OverviewWaiting(BaseModel):
+    review_total: int
+    review_by_kind: dict[str, int]  # `GET /review?kind=` lists them
+    missing_statements: list[Reminder]
+    mail_connection_failing: bool
+
+
+class OverviewNetWorth(BaseModel):
+    currency: str
+    net_worth: MoneyOut  # portfolio value plus bank balances minus card debt (the dashboard's number)
+    portfolio_value: MoneyOut
+    portfolio_pnl: MoneyOut  # unrealized result against cost
+    portfolio_pnl_pct: MoneyOut
+    bank_card_change_month: MoneyOut  # sum of the rows dated in the month on bank and card accounts
+    change_account_ids: list[str]  # reproduce: `GET /transactions?account_id=...&from_date=...&to_date=...`
+
+
+class OverviewAccount(BaseModel):
+    account_id: str
+    name: str
+    type: str
+    currency: str
+    complete_through: str | None  # the last day proven complete by balanced statements
+
+
+class AgentOverview(BaseModel):
+    spending: OverviewSpending
+    budget_pace: OverviewBudgetPace | None
+    budgets: list[OverviewBudget]
+    cards: list[OverviewCard]
+    waiting: OverviewWaiting
+    latest_transactions: list[TransactionResponse]
+    latest_filter: Filter
+    net_worth: OverviewNetWorth
+    accounts: list[OverviewAccount]
+    notes: list[str]
+
+
+class AgentCard(BaseModel):
+    account_id: str
+    name: str
+    currency: str
+    owed: MoneyOut
+    owed_booked: MoneyOut
+    owed_pending: MoneyOut
+    owed_estimated: MoneyOut
+    next_bill_date: dt.date | None
+    pending_filter: Filter
+    estimated_filter: Filter
+    latest_bill: CardBill | None
+
+
+# --- Statement preview ------------------------------------------------------------------------
+
+
+class PreviewStatement(BaseModel):
+    part_index: int
+    ok: bool  # false: this statement would be refused (see `error`)
+    error: str | None = None
+    account_id: str | None = None  # null when the file would create the account
+    would_create_account: bool = False
+    period_start: str | None = None
+    period_end: str | None = None
+    rows_total: int = 0
+    would_add: int = 0
+    would_merge_into_pending: int = 0
+    would_skip_duplicate: int = 0
+    would_flag_for_review: int = 0
+    would_void_pending: int = 0  # pending rows the statement does not contain (statement authority)
+    reconciliation: str = "not_applicable"  # balanced | unverified | mismatch | gap | not_applicable
+    reconciliation_diff: MoneyOut | None = None
+    review_reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class StatementPreview(BaseModel):
+    """What importing the file would do. Nothing was written: the pipeline ran in a transaction that was rolled back."""
+
+    dry_run: Literal[True] = True
+    filename: str
+    connector: str
+    format: str
+    duplicate_file: bool  # the same file was imported before: importing it again does nothing
+    recognized: bool = True  # false: no connector knows this CSV; `csv_layout` helps to build a `mapping`
+    csv_layout: CsvPreviewResponse | None = (
+        None  # delimiter, encoding, header and first rows (unrecognized CSV only)
+    )
+    statements: list[PreviewStatement]

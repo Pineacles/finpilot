@@ -61,10 +61,14 @@ def test_every_agent_route_declares_its_scope_explicitly():
     for route in docs_service.agent_routes(app):
         scopes = {s for c in calls(route.dependant) if (s := getattr(c, "agent_scope", None))}
         assert len(scopes) == 1, route.path  # exactly one scope dependency, never the method heuristic
-    # reads are GET; every other method needs write, previews included (they parse untrusted files)
+    # reads are GET; every other method needs write, previews included (they parse untrusted files).
+    # The one reviewed exception: a bulk lookup takes its ids in a body (a GET cannot), changes nothing,
+    # parses no file and so is a read.
+    read_posts = {("POST", "/api/agent/transactions/lookup")}
     for method, path, scope in table:
-        if method != "GET":
+        if method != "GET" and (method, path) not in read_posts:
             assert scope == "write", (method, path)
+    assert {(m, p) for m, p, s in table if m != "GET" and s == "read"} == read_posts
 
 
 @pytest.mark.parametrize(("method", "path", "scope"), agent_route_table())

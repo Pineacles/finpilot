@@ -24,8 +24,9 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +41,7 @@ from app.ingest.report import ImportReport, LogEntry, StatementReport
 from app.models.account import Account
 from app.models.ledger import ImportBatch, Transaction
 from app.models.user import User
+from app.schemas.agent import PreviewStatement, StatementPreview
 from app.services import audit, rules
 from app.services.actor import Actor
 from app.services.ownership import get_owned
@@ -56,6 +58,10 @@ class StatementRejected(Invalid):
     def __init__(self, check: reconcile.Check) -> None:
         super().__init__(check.reason or "The statement was rejected")
         self.check = check
+
+
+class UnsupportedFormat(Invalid):
+    """No connector recognises the file."""
 
 
 @dataclass(slots=True)
@@ -86,7 +92,9 @@ def _select_connector(filename: str, data: bytes, connector_code: str | None) ->
         raise Invalid(str(exc)) from exc
     found = registry.sniff(filename, data[: registry.SNIFF_BYTES], settings)
     if found is None:
-        raise Invalid("Unsupported file format. Use Valiant CSV, PostFinance CSV/PDF, or camt.053 XML.")
+        raise UnsupportedFormat(
+            "Unsupported file format. Use Valiant CSV, PostFinance CSV/PDF, or camt.053 XML."
+        )
     return found
 
 
@@ -520,6 +528,171 @@ async def ingest_statement_file(
     return report
 
 
+async def _count_flagged(db: AsyncSession, user_id: str, batch_id: str | None) -> int:
+    if batch_id is None:
+        return 0
+    return int(
+        (
+            await db.execute(
+                select(func.count(Transaction.id)).where(
+                    Transaction.user_id == user_id,
+                    Transaction.import_batch_id == batch_id,
+                    Transaction.needs_review.is_(True),
+                )
+            )
+        ).scalar_one()
+    )
+
+
+def _preview_of(sr: StatementReport, *, would_create: bool, flagged: int) -> PreviewStatement:
+    return PreviewStatement(
+        part_index=sr.part_index,
+        ok=sr.error is None,
+        error=sr.error,
+        account_id=None if would_create else sr.account_id,
+        would_create_account=would_create,
+        period_start=sr.period_start,
+        period_end=sr.period_end,
+        rows_total=sr.rows_total,
+        would_add=sr.rows_inserted,
+        would_merge_into_pending=sr.rows_merged,
+        would_skip_duplicate=sr.rows_duplicate,
+        would_flag_for_review=flagged,
+        would_void_pending=sr.voided,
+        reconciliation=sr.reconciliation,
+        reconciliation_diff=sr.reconciliation_diff,
+        review_reasons=list(sr.review_reasons),
+        warnings=list(sr.warnings),
+    )
+
+
+async def _preview_statement(
+    db: AsyncSession,
+    *,
+    index: int,
+    statement: ParsedStatement,
+    prepared: str | DomainError | None,
+    **common: Any,
+) -> PreviewStatement:
+    """One statement through the real row logic inside a savepoint that stays open for the next one."""
+    sr = _new_report(statement, index)
+    would_create = prepared is None
+    try:
+        if isinstance(prepared, DomainError):
+            raise prepared
+        async with db.begin_nested():
+            await _import_statement_rows(
+                db,
+                statement=statement,
+                found_id=prepared if isinstance(prepared, str) else None,
+                sr=sr,
+                part_index=index,
+                raw_token=None,
+                **common,
+            )
+            flagged = await _count_flagged(db, common["user_id"], sr.batch_id)
+        return _preview_of(sr, would_create=would_create, flagged=flagged)
+    except (ParseError, DomainError, IntegrityError) as exc:
+        sr.error = (
+            exc.message
+            if isinstance(exc, DomainError)
+            else str(exc)
+            if isinstance(exc, ParseError)
+            else "The statement conflicts with stored data"
+        )
+        if isinstance(exc, StatementRejected):
+            sr.reconciliation, sr.reconciliation_diff = exc.check.status, exc.check.diff
+            sr.review_reasons.append(exc.message)
+        sr.rows_inserted = sr.rows_merged = sr.rows_duplicate = 0
+        return _preview_of(sr, would_create=would_create, flagged=0)
+
+
+async def preview_statement_file(
+    db: AsyncSession,
+    actor: Actor,
+    *,
+    data: bytes,
+    filename: str,
+    account_id: str | None = None,
+    connector_code: str | None = None,
+    mapping: ColumnMapping | None = None,
+) -> StatementPreview:
+    """What `ingest_statement_file` would do with this file, without doing it.
+
+    The same parse, routing, dedup, pending-match, categorization and reconciliation code runs, but
+    inside one savepoint that is ALWAYS rolled back (also when anything fails), and the steps that
+    reach outside the database transaction are left out: no AI, no job request, no audit row, no
+    default categories, no rule disable carried over. The database is unchanged afterwards
+    (`tests/ingest/test_preview.py` compares every table before and after). Two things differ from a
+    real import by design: a file that creates its account is reported with `would_create_account`,
+    and categories the user has not created yet are not seeded, so `categorized` counts are not shown.
+    """
+    user_id = actor.user_id
+    explicit = await get_owned(db, Account, user_id, account_id) if account_id else None
+    explicit_id = explicit.id if explicit is not None else None
+    user = await db.get(User, user_id)
+    if user is None:
+        raise NotFound("User not found")
+    base_currency = explicit.currency if explicit is not None else user.base_currency
+    connector = _select_connector(filename, data, connector_code)
+    options = ParseOptions(today=clock.today(), currency=base_currency, mapping=mapping)
+    statements = await _parse(connector, data, options)
+    if explicit_id is not None and len(statements) > 1:
+        raise Unprocessable(
+            "An account can only be chosen for a file with a single statement; "
+            "import this file without choosing an account"
+        )
+    mark = rules.disabled_mark()
+    savepoint = await db.begin_nested()
+    try:
+        started = await batches.start(
+            db, user_id, data, mapping.model_dump_json().encode() if mapping else b""
+        )
+        report = ImportReport(
+            file_sha256=started.file_sha256, filename=filename, connector=connector.code, duplicate_file=False
+        )
+        previews: list[PreviewStatement] = []
+        if started.is_complete_duplicate:
+            previews = [
+                PreviewStatement(
+                    part_index=part, ok=True, rows_total=row.rows_total, would_skip_duplicate=row.rows_total,
+                    reconciliation=row.reconciliation, period_start=str(row.period_start) if row.period_start else None,
+                    period_end=str(row.period_end) if row.period_end else None, account_id=row.account_id,
+                )
+                for part, row in sorted(started.committed.items())
+            ]  # fmt: skip
+            return StatementPreview(
+                filename=filename, connector=connector.code, format=report.format, duplicate_file=True,
+                statements=previews,
+            )  # fmt: skip
+        prepared = await _prepare(db, user_id, statements, explicit_id)
+        for index, statement in enumerate(statements):
+            if index in started.committed:
+                continue  # imported by an earlier run of this file: a real import skips it too
+            previews.append(
+                await _preview_statement(
+                    db,
+                    index=index,
+                    statement=statement,
+                    prepared=prepared[index],
+                    user_id=user_id,
+                    base_currency=base_currency,
+                    connector=connector,
+                    parts_total=len(statements),
+                    file_sha256=started.file_sha256,
+                    filename=filename,
+                    data=data,
+                )
+            )
+        return StatementPreview(
+            filename=filename, connector=connector.code, format=report.format, duplicate_file=False,
+            statements=previews,
+        )  # fmt: skip
+    finally:
+        await savepoint.rollback()
+        rules.disabled_reset(mark)
+
+
 def _credit_ai(report: ImportReport, placed: int) -> None:
     """Move the AI's placements from `uncategorized` to `categorized` in the returned counts."""
     for statement in report.statements:
@@ -529,4 +702,10 @@ def _credit_ai(report: ImportReport, placed: int) -> None:
         placed -= take
 
 
-__all__ = ["AFTER_APPLY", "StatementContext", "StatementRejected", "ingest_statement_file"]
+__all__ = [
+    "AFTER_APPLY",
+    "StatementContext",
+    "StatementRejected",
+    "ingest_statement_file",
+    "preview_statement_file",
+]

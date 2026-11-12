@@ -382,6 +382,31 @@ def upgrade() -> None:
         "uq_agent_idempotency_key", "agent_idempotency", ["agent_key_id", "key_hash"], unique=True
     )
     op.create_table(
+        "agent_undo",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("agent_key_id", sa.Uuid(), nullable=True),
+        sa.Column("token_hash", sa.CHAR(length=64), nullable=False),
+        sa.Column("action", sa.String(length=32), nullable=False),
+        sa.Column("entries", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["agent_key_id"],
+            ["agent_keys.id"],
+            name=op.f("fk_agent_undo_agent_key_id_agent_keys"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["users.id"], name=op.f("fk_agent_undo_user_id_users"), ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_undo")),
+    )
+    op.create_index("ix_agent_undo_expires", "agent_undo", ["expires_at"], unique=False)
+    op.create_index("ix_agent_undo_user_created", "agent_undo", ["user_id", "created_at"], unique=False)
+    op.create_index("uq_agent_undo_token", "agent_undo", ["token_hash"], unique=True)
+    op.create_table(
         "budgets",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
@@ -1119,6 +1144,10 @@ def downgrade() -> None:
     op.drop_table("import_batches")
     op.drop_index("ix_budgets_user_id", table_name="budgets")
     op.drop_table("budgets")
+    op.drop_index("uq_agent_undo_token", table_name="agent_undo")
+    op.drop_index("ix_agent_undo_user_created", table_name="agent_undo")
+    op.drop_index("ix_agent_undo_expires", table_name="agent_undo")
+    op.drop_table("agent_undo")
     op.drop_index("uq_agent_idempotency_key", table_name="agent_idempotency")
     op.drop_index("ix_agent_idempotency_created", table_name="agent_idempotency")
     op.drop_table("agent_idempotency")

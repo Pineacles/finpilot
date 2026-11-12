@@ -22,7 +22,7 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.core.errors import Conflict, Invalid
+from app.core.errors import Conflict, Invalid, NotFound
 from app.ingest import apply as apply_module
 from app.ingest import batches, dedup, expire, reconcile, settle
 from app.models.account import Account, BalanceObservation
@@ -419,6 +419,16 @@ async def get_queue_page(
     queue = await get_queue(db, user_id)
     selected = [i for i in queue.items if kind is None or i.kind == kind]
     return selected[offset : offset + limit], queue.counts, len(selected)
+
+
+async def get_item(db: AsyncSession, user_id: str, item_id: str) -> ReviewItem:
+    """One open item by id (the id of the transaction, notification, statement, bill, rule or mail
+    connection it is about: random uuids, so stable and unguessable). Only this user's queue is
+    searched, so an unknown id, a resolved item and another user's item all give the same 404."""
+    for item in (await get_queue(db, user_id)).items:
+        if item.id == item_id:
+            return item
+    raise NotFound("Review item not found (it may be resolved already)")
 
 
 async def count_open(db: AsyncSession, user_id: str) -> int:

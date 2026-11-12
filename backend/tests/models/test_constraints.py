@@ -17,6 +17,7 @@ from app.models import (
     Account,
     AgentIdempotency,
     AgentKey,
+    AgentUndo,
     AuditLog,
     BalanceObservation,
     Budget,
@@ -266,6 +267,9 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
         "login_failures": LoginFailure(user_id=uid, ip_hash="f" * 64, failed_count=1, last_failed_at=NOW),
         "agent_idempotency": AgentIdempotency(
             user_id=uid, agent_key_id=ids["agent_key"], key_hash="d" * 64, request_hash="e" * 64, response={}
+        ),
+        "agent_undo": AgentUndo(
+            user_id=uid, token_hash="f" * 64, action="transaction.categorize", entries=[], expires_at=NOW
         ),
         "agent_keys": AgentKey(
             id=ids["agent_key"], user_id=uid, name="k", prefix="fp_w", key_hash="c" * 64, scope="write"

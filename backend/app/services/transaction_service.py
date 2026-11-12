@@ -58,6 +58,10 @@ class TransactionFilter:
     counted: bool = False
     direction: str | None = None
     include_void: bool = False
+    estimated: bool | None = None  # amount_estimated: only estimates (True) or only exact amounts (False)
+    category_source: str | None = (
+        None  # who set the category: rule, merchant, history, classifier, ai, agent, user
+    )
 
 
 def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement[bool]]:
@@ -84,6 +88,10 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
         conditions.append(Transaction.merchant.ilike(f"%{escape_like(f.search)}%", escape=LIKE_ESCAPE))
     if f.needs_review is not None:
         conditions.append(Transaction.needs_review.is_(f.needs_review))
+    if f.estimated is not None:
+        conditions.append(Transaction.amount_estimated.is_(f.estimated))
+    if f.category_source:
+        conditions.append(Transaction.category_source == f.category_source)
     if f.counted or f.direction:
         conditions.append(counts_in_flow())
     if f.direction == "spending":
@@ -200,6 +208,22 @@ async def get_transaction(db: AsyncSession, user_id: str, transaction_id: str) -
     if row is None:
         raise TransactionNotFoundError(transaction_id)
     return _response(*row)
+
+
+async def get_transactions(db: AsyncSession, user_id: str, ids: list[str]) -> list[TransactionResponse]:
+    """The owned rows among `ids`, as the lists show them (unknown, foreign and malformed ids are absent)."""
+    if not ids:
+        return []
+    ParentCat = aliased(Category)
+    rows = (
+        await db.execute(
+            select(Transaction, Category, ParentCat)
+            .outerjoin(Category, Transaction.category_id == Category.id)
+            .outerjoin(ParentCat, Category.parent_id == ParentCat.id)
+            .where(Transaction.id.in_(ids), Transaction.user_id == user_id)
+        )
+    ).all()
+    return [_response(*row) for row in rows]
 
 
 async def update_transaction(
