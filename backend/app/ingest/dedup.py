@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from itertools import islice
 
 from sqlalchemy import and_, or_, select
@@ -170,7 +170,78 @@ async def split_known(
         key = _key(str(account.id), line, occurrence)
         keyed = replace(line, occurrence=occurrence, dedup_key=key)
         (duplicates if key in known_keys else new).append(keyed)
-    return await _cross_source(db, account, source, new, duplicates)
+    new, merged = await _merge_manual_transfers(db, account, source, new)
+    split = await _cross_source(db, account, source, new, duplicates)
+    if not merged:
+        return split
+    return replace(
+        split,
+        duplicates=(*split.duplicates, *merged),
+        cross_source_matches=split.cross_source_matches + len(merged),
+    )
+
+
+# A manual transfer leg is dated by the person who booked it; the bank books it a few days later.
+TRANSFER_DATE_TOLERANCE_DAYS = 3
+
+
+async def _merge_manual_transfers(
+    db: AsyncSession, account: Account, source: str, new: list[NormalizedLine]
+) -> tuple[list[NormalizedLine], list[NormalizedLine]]:
+    """Statement lines that are the bank's booking of a manual transfer leg of this account.
+
+    A leg (source `manual`, kind `transfer`, booked) with the line's amount, dated within
+    `TRANSFER_DATE_TOLERANCE_DAYS` of the line's booking date, is that payment: the line's booking
+    facts are merged into the leg (its booking and value date, description, key) instead of
+    inserting a second row, and a reference the line carries is recorded in `source_refs`. Lines pair
+    with legs one to one, nearest date first. Returns (lines still new, lines merged)."""
+    from app.ingest import apply  # apply imports matching; keep the import graph acyclic
+
+    candidates = [ln for ln in new if ln.hint_kind != "settlement"]
+    if not candidates:
+        return new, []
+    days = [ln.booking_date or ln.date for ln in candidates]
+    margin = timedelta(days=TRANSFER_DATE_TOLERANCE_DAYS)
+    legs = list(
+        (
+            await db.execute(
+                select(Transaction)
+                .where(
+                    Transaction.user_id == account.user_id,
+                    Transaction.account_id == account.id,
+                    Transaction.source == "manual",
+                    Transaction.kind == "transfer",
+                    Transaction.status == "booked",
+                    Transaction.date >= min(days) - margin,
+                    Transaction.date <= max(days) + margin,
+                )
+                .order_by(Transaction.date, Transaction.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    free = [leg for leg in legs if leg.dedup_key is None and source not in (leg.source_refs or {})]
+    merged: list[NormalizedLine] = []
+    for line in sorted(candidates, key=lambda ln: ln.index):
+        day = line.booking_date or line.date
+        near = [
+            leg
+            for leg in free
+            if leg.amount == line.amount and abs((leg.date - day).days) <= TRANSFER_DATE_TOLERANCE_DAYS
+        ]
+        if not near:
+            continue
+        leg = min(near, key=lambda r: (abs((r.date - day).days), r.date, r.id))
+        free.remove(leg)
+        kept_ref = leg.external_ref  # the leg's own key (idempotency, undo), not the bank's
+        apply.apply_facts(leg, apply.line_facts(line))
+        leg.external_ref = kept_ref
+        if line.external_ref:
+            leg.source_refs = {**(leg.source_refs or {}), source: line.external_ref}
+        merged.append(line)
+    taken = {ln.index for ln in merged}
+    return [ln for ln in new if ln.index not in taken], merged
 
 
 # Similarity (percent, `strict_similarity_percent`) two texts of the same payment must reach before a
