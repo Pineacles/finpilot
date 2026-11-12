@@ -63,7 +63,7 @@ async def _world(db, user_id):
 
 @pytest.fixture(autouse=True)
 def _fresh_backfill_memory():
-    daily_closes._failed.clear()
+    daily_closes._backfilled.clear()
 
 
 @contextmanager
@@ -294,7 +294,9 @@ async def test_daily_ranges_read_stored_closes_without_a_live_call(db, auth_clie
             body = (
                 await auth_client.get("/api/dashboard/portfolio/holdings/AAA", params={"range": key})
             ).json()
-        assert calls == [], key  # the feed is never asked
+        # 13 stored points are enough for 1W, 1M and ALL; for 1Y they are sparse, the feed is asked
+        # and has fewer (one point), so the stored series stays
+        assert calls == ([("1y", "1d")] if key == "1Y" else []), key
         series = body["series"]
         assert series["source"] == "closes" and series["interval"] == "1d"
         assert series["points"][-1] == {

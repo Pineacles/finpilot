@@ -7,6 +7,7 @@ import {
   capStream,
   clientAddressHeaders,
   declaredLengthTooLarge,
+  FORWARD_REQUEST_HEADERS,
 } from "@/lib/proxy-policy";
 
 // Same-origin proxy to the backend. The browser only ever talks to this
@@ -23,19 +24,6 @@ const TRUST_PROXY_HEADERS = ["1", "true", "yes"].includes(
   (process.env.TRUST_PROXY_HEADERS || "").toLowerCase(),
 );
 
-// Request headers passed through (an allowlist, so hop-by-hop headers such as
-// connection, transfer-encoding, upgrade or host never reach the backend).
-const FORWARD_REQUEST_HEADERS = [
-  "cookie",
-  "origin",
-  "sec-fetch-site",
-  "sec-fetch-mode",
-  "content-type",
-  "content-length",
-  "accept",
-  "user-agent",
-  "x-request-id",
-];
 // The agent key is forwarded only to the phone notification endpoint (see agentKeyAllowed).
 const INGEST_ONLY_HEADERS = ["x-api-key"];
 // Set by peer-stamp.cjs (a --require preload) from the TCP socket, overwriting any client value.

@@ -18,7 +18,7 @@ import { Field, selectClass } from "@/components/settings/fields";
 import { fullDate } from "@/lib/format";
 import { fileProblem, previewTotals, reconciliationWord, reportFailure } from "@/lib/settings-logic";
 import { settingsApi, type ImportReport, type StatementPreview } from "@/lib/settings-api";
-import { clearSharedFiles, readSharedFiles } from "@/lib/share-stash";
+import { clearSharedFiles, readSharedFiles, shareNotice } from "@/lib/share-stash";
 import { invalidateMoney } from "@/hooks/use-screen-data";
 import { useSettingsAccountsQuery } from "@/hooks/use-settings-data";
 import type { ImportResult as LegacyResult } from "@/lib/types";
@@ -50,12 +50,14 @@ export function ImportFlow() {
   const [result, setResult] = useState<ResultSummary | null>(null);
   const [mapping, setMapping] = useState(false);
   const [fromShare, setFromShare] = useState(false);
+  // A shared file is only held here: nothing is read or sent to the server until the person says so.
+  const [held, setHeld] = useState<File[]>([]);
   const [shareChecked, setShareChecked] = useState(params.get("shared") !== "1");
   const token = useRef(0);
 
   const file = files[0] ?? null;
 
-  // A file shared to the installed app waits in the share stash; pick it up once.
+  // A file shared to the installed app waits in the share stash; pick it up once and ask before using it.
   useEffect(() => {
     if (params.get("shared") !== "1") return;
     let alive = true;
@@ -63,7 +65,7 @@ export function ImportFlow() {
       .then((shared) => {
         if (!alive) return;
         const ok = shared.map((s) => new File([s.blob], s.name, { type: s.type })).filter((f) => !fileProblem(f.name, f.size));
-        if (ok.length) { setFiles(ok); setFromShare(true); }
+        if (ok.length) setHeld(ok);
         else if (shared.length) setProblem("The shared file is not a statement this app can read. Use CSV, PDF or camt.053 XML.");
       })
       .catch(() => alive && setProblem("The shared file could not be read. Choose it again below."))
@@ -102,6 +104,7 @@ export function ImportFlow() {
 
   const drop = () => {
     token.current++;
+    if (fromShare && files.length <= 1) { void clearSharedFiles(); setFromShare(false); }
     setFiles((prev) => prev.slice(1));
     setState({ status: "idle" });
     setImportError(null);
@@ -153,6 +156,16 @@ export function ImportFlow() {
     await finish({ filename: f.name, accountName: accountName(report), report });
   };
 
+  const checkShared = () => {
+    setFiles(held);
+    setFromShare(true);
+    setHeld([]);
+  };
+  const discardShared = () => {
+    void clearSharedFiles();
+    setHeld([]);
+  };
+
   // Cancelling or finishing a shared file must not leave it in the stash.
   const cancelAll = () => {
     if (fromShare) void clearSharedFiles();
@@ -174,7 +187,20 @@ export function ImportFlow() {
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
-      {!file && (
+      {!file && held.length > 0 && (
+        <Card>
+          <CardContent className="flex flex-col gap-3">
+            <p role="status" className="text-[14px]" translate="no">{shareNotice(held[0].name, held[0].size)}</p>
+            {held.length > 1 && <p className="type-meta text-muted-foreground">{held.length - 1} more shared with it.</p>}
+            <p className="type-meta text-muted-foreground">Nothing is read until you check it. Only check a file you shared yourself.</p>
+            <div className="flex gap-2">
+              <Button onClick={checkShared}>Check it</Button>
+              <Button variant="ghost" onClick={discardShared}>Discard</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+      {!file && held.length === 0 && (
         <>
           <DropZone onFiles={addFiles} />
           {problem && <p role="alert" className="text-[13px] text-loss">{problem}</p>}

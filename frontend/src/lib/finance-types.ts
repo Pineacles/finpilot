@@ -114,6 +114,9 @@ export interface HoldingDetail {
   avg_cost: number | null;
   cost_basis: number;
   pnl: number;
+  /** Foreign holdings only: pnl = price_effect + currency_effect (null for the base currency). */
+  price_effect: number | null;
+  currency_effect: number | null;
   pnl_pct: number;
   today_change: number;
   today_change_pct: number;

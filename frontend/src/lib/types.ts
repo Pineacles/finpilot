@@ -21,6 +21,8 @@ export interface PortfolioSummary {
   total_pnl_pct: number;
   cash_balance: number;
   net_deposits: number;
+  /** Net deposits plus buys booked without a cash effect: the money put in. */
+  invested: number;
   positions_count: number;
   positions: Position[];
   // Never silent: populated whenever a quote or FX lookup failed this
@@ -40,6 +42,9 @@ export interface Position {
   change: number;
   change_pct: number;
   unrealized_pnl: number;
+  /** Foreign holdings only: unrealized_pnl = price_effect + currency_effect. */
+  price_effect?: number | null;
+  currency_effect?: number | null;
   pnl_pct: number;
   market_value: number;
   weight_pct: number;
@@ -282,6 +287,10 @@ export interface MonthSummary {
   cards: { account_id: string; name: string; currency: string; owed: number; owed_pending: number; owed_confirmed: number; owed_estimated: number }[];
   monthly_plan: number | null;
   payday: number | null;
+  /** The payday on or before today: the pay period's first day; null without a payday. */
+  period_start: string | null;
+  /** Spent from period_start to today: the figure safe_to_spend is built on. */
+  spent_period: { total: number; pending: number; booked: number } | null;
   next_payday: string | null;
   days_to_payday: number | null;
   still_due: { total: number; items: MonthDueItem[] } | null;

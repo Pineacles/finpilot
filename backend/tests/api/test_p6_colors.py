@@ -125,7 +125,8 @@ async def test_holding_colors_follow_first_buy_order_and_survive_a_sell(db, user
     assert await colors.ensure_holding_colors(db, user_id, ["BBB"]) == {"BBB": 1}
     await _buy(db, user_id, acct.id, "DDD", 5)
     await ledger.recompute_positions(db, user_id, acct.id, ["DDD"])
-    assert (await colors.ensure_holding_colors(db, user_id, ["DDD"]))["DDD"] == 3
+    # BBB is no longer held: its hue 1 is free, so the new holding takes it before any shared hue
+    assert (await colors.ensure_holding_colors(db, user_id, ["DDD"]))["DDD"] == 1
 
 
 async def test_portfolio_response_and_position_patch_carry_color(db, auth_client):
@@ -168,3 +169,89 @@ async def test_database_refuses_an_out_of_range_hue(db, user_id):
         except IntegrityError:
             continue
         raise AssertionError("an out-of-range color_index was accepted")
+
+
+async def test_holding_hues_of_sold_symbols_are_reused_before_shared_ones(db, auth_client):
+    uid = auth_client.user.id
+    acct = await make_account(db, uid, name="Depot", kind="broker", iban=None)
+    for symbol in ["AA", "BB", "CC", "DD", "EE", "FF"]:
+        db.add(
+            StockPosition(
+                user_id=uid,
+                account_id=acct.id,
+                symbol=symbol,
+                name=symbol,
+                quantity=Decimal(1),
+                avg_cost_price=Decimal(1),
+                currency="CHF",
+            )
+        )
+    await db.flush()
+    first = await colors.ensure_holding_colors(db, uid, ["AA", "BB", "CC", "DD", "EE", "FF"])
+    assert sorted(first.values()) == [0, 1, 2, 3, 4, 5]
+    # CC is sold (position gone, hue kept); a new holding takes its free hue, not a shared one
+    await db.delete(
+        (await db.execute(select(StockPosition).where(StockPosition.symbol == "CC"))).scalar_one()
+    )
+    await db.flush()
+    db.add(
+        StockPosition(
+            user_id=uid,
+            account_id=acct.id,
+            symbol="GG",
+            name="GG",
+            quantity=Decimal(1),
+            avg_cost_price=Decimal(1),
+            currency="CHF",
+        )
+    )
+    await db.flush()
+    again = await colors.ensure_holding_colors(db, uid, ["GG"])
+    assert again["GG"] == first["CC"]
+    assert (await colors.ensure_holding_colors(db, uid, ["CC"]))["CC"] == first["CC"]  # CC keeps its own
+
+
+async def test_holding_colors_survive_a_concurrent_insert(db, auth_client):
+    """Another request inserted the symbol's colour first: ours is not an error and agrees with it."""
+    from app.models.portfolio import HoldingColor
+
+    uid = auth_client.user.id
+    original = colors._holding_colors
+    calls = {"n": 0}
+
+    async def stale_then_real(db_, user_id):
+        calls["n"] += 1
+        if calls["n"] == 1:  # the first read does not see the row the other request commits next
+            db_.add(HoldingColor(user_id=user_id, symbol="RACE", color_index=4))
+            await db_.flush()
+            return {}
+        return await original(db_, user_id)
+
+    with patch.object(colors, "_holding_colors", stale_then_real):
+        got = await colors.ensure_holding_colors(db, uid, ["RACE"])
+    assert got == {"RACE": 4}
+    rows = (await db.execute(select(HoldingColor).where(HoldingColor.symbol == "RACE"))).scalars().all()
+    assert len(rows) == 1
+
+
+async def test_category_icon_and_color_are_bounded(auth_client):
+    created = (await auth_client.post("/api/dashboard/categories", json={"name": "Bounds"})).json()
+    url = f"/api/dashboard/categories/{created['id']}"
+    ok = await auth_client.patch(url, json={"icon": "shopping-cart", "color": "#1a2B3c"})
+    assert ok.status_code == 200 and ok.json()["color"] == "#1a2B3c"
+    for bad in (
+        {"icon": "x" * 51},
+        {"color": "red"},
+        {"color": "#12345"},
+        {"color": "#1234567"},
+        {"color": "#12345g"},
+        {"color": "1a2b3c"},
+    ):
+        assert (await auth_client.patch(url, json=bad)).status_code == 422, bad
+    assert (await auth_client.patch(url, json={"icon": "x" * 50})).status_code == 200
+    assert (
+        await auth_client.post("/api/dashboard/categories", json={"name": "Long", "icon": "x" * 51})
+    ).status_code == 422
+    assert (
+        await auth_client.post("/api/dashboard/categories", json={"name": "Hex", "color": "nothex"})
+    ).status_code == 422

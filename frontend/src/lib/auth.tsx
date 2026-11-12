@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { api, ApiError, type Me } from "./api";
+import { clearSharedFiles } from "./share-stash";
 
 // The session lives in an HttpOnly cookie that only the backend sets and
 // clears. The signed-in state is whatever GET /api/auth/me says.
@@ -74,8 +75,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await api.logout();
     } finally {
-      // Drop every cached answer of the previous user before showing /login.
+      // Drop every cached answer of the previous user, and any file shared to the app that was never
+      // imported, before showing /login.
       queryClient.clear();
+      await clearSharedFiles().catch(() => undefined);
       router.push("/login");
     }
   };

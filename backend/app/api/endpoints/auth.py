@@ -237,6 +237,7 @@ async def totp_disable(
 @limiter.limit(LOGIN_LIMIT)
 async def change_password(
     request: Request,
+    response: Response,
     body: PasswordChangeRequest,
     ctx: SessionContext = Depends(current_session),
     db: AsyncSession = Depends(get_db),
@@ -246,8 +247,9 @@ async def change_password(
     Needs the current password (and a TOTP code when the account has TOTP), checked on the same
     locked, counted path as login: wrong answers count toward the lockout and a locked account
     refuses everything. The new password follows the same policy as `create-user` and
-    `reset-password`. On success every OTHER session ends; this one stays signed in. Agent keys are
-    not touched (sign out everywhere can revoke them)."""
+    `reset-password`. On success every OTHER session ends; this one stays signed in under a new
+    token (the cookie is replaced, the old token stops working). Agent keys are not touched (sign
+    out everywhere can revoke them)."""
     now = clock.utcnow()
     if not await login_svc.check_reauth(
         db, ctx.user, body.current_password, body.code, now, get_client_ip(request)
@@ -260,9 +262,10 @@ async def change_password(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if body.new_password == body.current_password:
         raise HTTPException(status_code=422, detail="The new password must differ from the current one")
-    await set_new_password(db, ctx.user, ctx.session, body.new_password)
+    token = await set_new_password(db, ctx.user, ctx.session, body.new_password)
     await audit.record(db, action="auth.password_changed", actor_kind=ActorKind.USER, user_id=ctx.user.id)
     await db.commit()
+    sessions.set_session_cookie(response, token, sessions.cookie_max_age(ctx.session, now))
 
 
 @router.post("/recovery-codes", response_model=TotpEnableResponse)

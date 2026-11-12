@@ -28,10 +28,17 @@ test("day totals and live total use the implied exchange rate", () => {
   assert.equal(dayTotals([], {}).fraction, 0);
 });
 
-test("total return prefers deposits and falls back to the cost basis", () => {
+test("total return prefers the money put in and falls back to the cost basis", () => {
   assert.deepEqual(totalReturn(110, 100, 90), { amount: 10, fraction: 0.1, basis: "deposits" });
   assert.deepEqual(totalReturn(110, 0, 100), { amount: 10, fraction: 0.1, basis: "cost" });
   assert.equal(totalReturn(10, 0, 0).fraction, 0);
+});
+
+test("buys funded from outside are invested money, not profit", () => {
+  // 1000 deposited and 500 of shares bought without a cash effect: invested is 1500, value 1600
+  const r = totalReturn(1600, 1500, 500, 1000);
+  assert.equal(r.amount, 100);
+  assert.equal(r.basis, "deposits");
 });
 
 test("return on cost leaves the cash out of the value", () => {

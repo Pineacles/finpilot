@@ -6,13 +6,15 @@ from pydantic import BaseModel, Field
 
 from app.core.money import MoneyIn, MoneyOut, default_currency
 
-
 # --- Categories ---
+HEX_COLOR = r"^#[0-9a-fA-F]{6}$"  # the column is CHAR(7)
+
+
 class CategoryCreate(BaseModel):
     name: str
     type: Literal["income", "expense", "transfer"] = "expense"
-    icon: str | None = None
-    color: str | None = None
+    icon: str | None = Field(default=None, max_length=50)
+    color: str | None = Field(default=None, pattern=HEX_COLOR)
     color_index: int | None = Field(default=None, ge=0, le=5)  # data hue; left out = least used
     parent_id: str | None = None
 
@@ -21,8 +23,8 @@ class CategoryUpdate(BaseModel):
     """Fields left out stay as they are."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    icon: str | None = None
-    color: str | None = None
+    icon: str | None = Field(default=None, max_length=50)
+    color: str | None = Field(default=None, pattern=HEX_COLOR)
     color_index: int | None = Field(default=None, ge=0, le=5)
 
 
@@ -72,6 +74,9 @@ class TransactionResponse(BaseModel):
     kind: str = "regular"  # regular | transfer | settlement | adjustment
     needs_review: bool = False
     split_count: int = 0  # allocations of a split transaction; 0 = not split
+    # Only on the answer to a bulk re-categorise: how many other transactions were left alone because
+    # they are split (a split is a decision about that one payment).
+    bulk_skipped_split: int = 0
 
     model_config = {"from_attributes": True}
 
@@ -126,6 +131,15 @@ class BudgetUpdate(BaseModel):
     amount: MoneyIn | None = Field(default=None, ge=0)
     period: Literal["weekly", "monthly", "yearly"] | None = None
     end_date: date | None = None
+
+
+class BudgetMove(BaseModel):
+    """Move part of one budget's amount to another, in one step."""
+
+    from_id: str
+    to_id: str
+    amount: MoneyIn = Field(gt=0)
+    month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM")
 
 
 class BudgetResponse(BaseModel):

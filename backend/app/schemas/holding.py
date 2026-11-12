@@ -59,6 +59,10 @@ class HoldingDetail(BaseModel):
     avg_cost: MoneyOut | None  # per unit, in `currency`
     cost_basis: MoneyOut
     pnl: MoneyOut
+    price_effect: MoneyOut | None = None  # foreign holdings: the price change at the rate of the purchase
+    currency_effect: MoneyOut | None = (
+        None  # foreign holdings: the exchange rate moving, pnl = price + currency
+    )
     pnl_pct: MoneyOut
     today_change: MoneyOut  # base currency, units x the quote's change today
     today_change_pct: MoneyOut

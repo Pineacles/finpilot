@@ -54,6 +54,7 @@ const TRANSACTION_REASONS: Record<string, string> = {
   possible_duplicate: "Same amount and date as another transaction. Probably the same payment.",
   ambiguous_match: "A statement line fits two transactions and Finpilot could not tell which one it belongs to.",
   amount_changed: "The statement shows a different amount than the pending purchase.",
+  split_rescaled: "The statement amount differs, so the parts of the split were scaled to match. Check the split.",
   not_in_statement: "This pending purchase was not on the statement. Your note or category is still on it.",
   payment_amount_differs: "The bill payment is not the amount of the card bill.",
   settlement_ambiguous: "More than one payment could have paid this card bill.",

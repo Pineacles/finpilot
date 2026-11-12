@@ -60,17 +60,18 @@ export function liveTotal(positions: ReadonlyArray<PositionLike>, live: LivePric
   return value;
 }
 
-/** Total return against recorded deposits when there are any (the whole value, cash included), else
- *  against the cost basis. The cost basis covers the holdings only, so the cash balance is taken out of
+/** Total return against the money put in when there is any (the whole value, cash included), else
+ *  against the cost basis. `invested` is the API's net deposits plus buys that moved no cash (money
+ *  from outside the portfolio), so such a buy is not counted as profit. The cost basis covers the holdings only, so the cash balance is taken out of
  *  the value before comparing: cash from a sale is not a gain. */
 export function totalReturn(
   value: number,
-  netDeposits: number,
+  invested: number,
   totalCost: number,
   cash = 0,
 ): { amount: number; fraction: number; basis: "deposits" | "cost" } {
-  if (netDeposits > 0) {
-    return { amount: value - netDeposits, fraction: (value - netDeposits) / netDeposits, basis: "deposits" };
+  if (invested > 0) {
+    return { amount: value - invested, fraction: (value - invested) / invested, basis: "deposits" };
   }
   const holdings = value - cash;
   return { amount: holdings - totalCost, fraction: totalCost > 0 ? (holdings - totalCost) / totalCost : 0, basis: "cost" };

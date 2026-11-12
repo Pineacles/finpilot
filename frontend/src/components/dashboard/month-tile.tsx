@@ -31,7 +31,8 @@ export function MonthTile() {
   const s = q.data;
   const owed = s ? s.cards.reduce((sum, c) => sum + c.owed, 0) : 0;
   const month = s ? monthName.format(new Date(`${s.month}-15T12:00:00Z`)) : "";
-  const pace = s ? paceBar(s.spent.total, s.still_due?.total ?? 0, s.monthly_plan) : { spent: 0, due: 0 };
+  const periodSpent = s?.spent_period?.total ?? s?.spent.total ?? 0;
+  const pace = s ? paceBar(periodSpent, s.still_due?.total ?? 0, s.monthly_plan) : { spent: 0, due: 0 };
   const setup = s?.needs_setup ?? [];
 
   return (
@@ -56,6 +57,11 @@ export function MonthTile() {
             <Figure label={`Spent in ${month}`} hint={s.spent.pending > 0 ? `${amount(s.spent.pending)} of it pending` : "Nothing pending"}>
               <Money value={s.spent.total} size="md" />
             </Figure>
+            {s.period_start && s.spent_period ? (
+              <Figure label={`Spent since payday ${dayMonth(s.period_start)}`} hint={s.monthly_plan ? `Safe to spend is the plan minus this and what is still due` : undefined}>
+                <Money value={s.spent_period.total} size="md" />
+              </Figure>
+            ) : null}
             <Figure label="Card bill owed" hint="Paid from your bank, a transfer">
               <Money value={owed} size="md" />
             </Figure>

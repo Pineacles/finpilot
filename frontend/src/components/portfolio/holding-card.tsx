@@ -314,6 +314,11 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
                 {detail.fx_unavailable ? "–" : signed(detail.pnl)}
               </span>
               <span className="type-caption text-muted-foreground tabular-nums">{detail.fx_unavailable ? "" : pctPoints(detail.pnl_pct)}</span>
+              {!detail.fx_unavailable && detail.price_effect != null && detail.currency_effect != null && (
+                <span className="type-caption text-muted-foreground tabular-nums">
+                  Price effect {signed(detail.price_effect)}, currency effect {signed(detail.currency_effect)}
+                </span>
+              )}
             </dd>
           </div>
         </dl>

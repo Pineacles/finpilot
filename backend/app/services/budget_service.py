@@ -11,11 +11,12 @@ from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import Unprocessable
 from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.categorization import Category
 from app.models.ledger import Transaction, TransactionSplit
 from app.models.planning import Budget
-from app.schemas.finance import BudgetCreate, BudgetResponse, BudgetUpdate
+from app.schemas.finance import BudgetCreate, BudgetMove, BudgetResponse, BudgetUpdate
 from app.services.ownership import check_owned
 from app.services.stats import (
     SPLIT_JOIN,
@@ -77,7 +78,7 @@ async def list_budgets(db: AsyncSession, user_id: str, month: date | None = None
             .where(
                 and_(
                     Transaction.user_id == user_id,
-                    counts_in_flow(),
+                    counts_in_flow(lines=True),
                     Transaction.date >= period_start,
                     Transaction.date <= period_end,
                     is_spending_row(),
@@ -160,3 +161,37 @@ async def update_budget(db: AsyncSession, user_id: str, budget_id: str, body: Bu
         setattr(budget, field, value)
     await db.commit()
     return next(b for b in await list_budgets(db, user_id) if b.id == budget_id)
+
+
+async def move_budget(db: AsyncSession, user_id: str, body: BudgetMove) -> list[BudgetResponse]:
+    """Take `amount` from one budget and give it to another in one transaction: both change or
+    neither does. The rows are locked in id order, so two moves cannot deadlock or lose an update.
+    Returns the two budgets (source first), measured for `month` when given."""
+    if body.from_id == body.to_id:
+        raise Unprocessable("Choose two different budgets")
+    rows = (
+        (
+            await db.execute(
+                select(Budget)
+                .where(Budget.user_id == user_id, Budget.id.in_([body.from_id, body.to_id]))
+                .order_by(Budget.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found = {b.id: b for b in rows}
+    for budget_id in (body.from_id, body.to_id):
+        if budget_id not in found:
+            raise BudgetNotFoundError(budget_id)
+    source, target = found[body.from_id], found[body.to_id]
+    if source.amount < body.amount:
+        raise Unprocessable(f"The budget {source.name} has only {source.amount} to give")
+    source.amount -= body.amount
+    target.amount += body.amount
+    await db.commit()
+    first = date.fromisoformat(f"{body.month}-01") if body.month else None
+    listed = {b.id: b for b in await list_budgets(db, user_id, first)}
+    return [listed[body.from_id], listed[body.to_id]]

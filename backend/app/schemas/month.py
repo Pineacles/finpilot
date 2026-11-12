@@ -48,8 +48,12 @@ class MonthSummary(BaseModel):
     cards: list[CardBill]
     monthly_plan: MoneyOut | None = None
     payday: int | None = None  # the configured day of the month
+    period_start: date | None = None  # the payday on or before today: the pay period's first day
+    spent_period: MonthSpent | None = None  # spent from period_start to today: what safe_to_spend uses
     next_payday: date | None = None  # the next payday on or after today, weekend moved to the Friday before
     days_to_payday: int | None = None
     still_due: StillDue | None = None  # fixed items due from today until payday; null without a payday
-    safe_to_spend: MoneyOut | None = None  # plan - spent - still due; null until payday and plan are set
+    safe_to_spend: MoneyOut | None = (
+        None  # plan - spent_period - still due; null until payday and plan are set
+    )
     needs_setup: list[str] = []  # settings still empty: "payday", "monthly_spending_plan"

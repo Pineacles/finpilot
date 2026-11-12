@@ -6,6 +6,22 @@
 const SHELL_CACHE = "fp-shell-v1";
 const SHARE_CACHE = "fp-share";
 const OFFLINE_URL = "/offline.html";
+// A shared file is parked for at most an hour: a statement left behind is financial data.
+const SHARE_MAX_AGE_MS = 60 * 60 * 1000;
+
+// Drops every parked file that is older than SHARE_MAX_AGE_MS (or has no timestamp).
+async function pruneShared() {
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    for (const key of await cache.keys()) {
+      const res = await cache.match(key);
+      const at = Number(res && res.headers.get("X-Stashed-At"));
+      if (!Number.isFinite(at) || at <= 0 || Date.now() - at > SHARE_MAX_AGE_MS) await cache.delete(key);
+    }
+  } catch {
+    // the cache is only a convenience; nothing to do
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.add(OFFLINE_URL)).then(() => self.skipWaiting()));
@@ -16,6 +32,7 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== SHARE_CACHE).map((k) => caches.delete(k))))
+      .then(() => pruneShared())
       .then(() => self.clients.claim()),
   );
 });
@@ -33,6 +50,7 @@ async function receiveSharedFiles(request) {
         headers: {
           "Content-Type": file.type || "application/octet-stream",
           "X-File-Name": encodeURIComponent(file.name),
+          "X-Stashed-At": String(Date.now()),
         },
       }),
     );
@@ -47,6 +65,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   // Never touch the API: no caching, no offline answers.
   if (url.pathname.startsWith("/api/")) return;
+  if (request.mode === "navigate") event.waitUntil(pruneShared());
 
   if (request.method === "POST" && url.pathname === "/share-target") {
     event.respondWith(receiveSharedFiles(request).catch(() => Response.redirect("/share?received=0", 303)));

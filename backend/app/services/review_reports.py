@@ -163,12 +163,13 @@ class _Spend:
     count: int = 0
 
 
-def _flow(user_id: str, start: dt.date, end: dt.date) -> list[ColumnElement[bool]]:
+def _flow(user_id: str, start: dt.date, end: dt.date, *, lines: bool = False) -> list[ColumnElement[bool]]:
+    """Conditions of income and spending rows; `lines=True` for queries that join the split parts."""
     return [
         Transaction.user_id == user_id,
         Transaction.date >= start,
         Transaction.date <= end,
-        counts_in_flow(),
+        counts_in_flow(lines=lines),
     ]
 
 
@@ -194,7 +195,7 @@ async def _spend_by_category(
         )
         .select_from(Transaction)
         .outerjoin(TransactionSplit, SPLIT_JOIN)
-        .where(*_flow(user_id, start, end), is_spending_row())
+        .where(*_flow(user_id, start, end, lines=True), is_spending_row())
         .group_by(line_category_id())
     )
     return {cat: _Spend(Decimal(total), Decimal(est), int(n)) for cat, total, est, n in rows.all()}
@@ -307,7 +308,7 @@ async def _budgets(db: AsyncSession, user_id: str, start: dt.date, end: dt.date)
     )
     out = []
     for b in budgets:
-        where = [*_flow(user_id, start, end), is_spending_row()]
+        where = [*_flow(user_id, start, end, lines=True), is_spending_row()]
         if b.category_id:
             where.append(line_category_id() == b.category_id)
         spent = Decimal(

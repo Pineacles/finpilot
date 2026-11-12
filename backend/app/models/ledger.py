@@ -1,5 +1,5 @@
 import datetime as dt
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -18,11 +18,13 @@ from sqlalchemy import (
     UniqueConstraint,
     event,
     false,
+    inspect,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import CHAR, JSONB
 from sqlalchemy.engine.default import DefaultExecutionContext
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.database import Base
 from app.models.enums import (
@@ -381,3 +383,50 @@ class MailCursor(Base):
     failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     failing_since: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_attempt_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+SPLIT_RESCALED = "split_rescaled"
+
+
+def _rescale_parts(parts: list[TransactionSplit], new_amount: Decimal) -> None:
+    """Scale the parts to `new_amount` in proportion; the cent remainder goes to the largest part."""
+    base = sum((abs(p.amount) for p in parts), Decimal(0))
+    target = abs(new_amount)
+    sign = Decimal(-1) if new_amount < 0 else Decimal(1)
+    cent = Decimal("0.01")
+    shares = [(abs(p.amount) * target / base).quantize(cent, rounding=ROUND_HALF_UP) for p in parts]
+    largest = max(range(len(parts)), key=lambda i: shares[i])
+    shares[largest] += target - sum(shares, Decimal(0))
+    for part, share in zip(parts, shares, strict=True):
+        part.amount = sign * share
+
+
+def _keep_splits_equal(session: Session, flush_context: object, instances: object) -> None:
+    """A booked amount that differs from the pending one (a statement merge, a swap, an undo) would
+    leave the parts of a split not adding up. Scale them proportionally and ask for a review."""
+    for obj in list(session.dirty):
+        if not isinstance(obj, Transaction):
+            continue
+        history = inspect(obj).attrs.amount.history
+        if not history.has_changes() or not history.deleted or history.deleted[0] == obj.amount:
+            continue
+        parts = list(
+            session.execute(
+                select(TransactionSplit)
+                .where(TransactionSplit.transaction_id == obj.id)
+                .order_by(TransactionSplit.position, TransactionSplit.id)
+            )
+            .scalars()
+            .all()
+        )
+        base = sum((abs(p.amount) for p in parts), Decimal(0))
+        if not parts or not base or obj.amount == 0:
+            continue
+        if sum((p.amount for p in parts), Decimal(0)) == obj.amount:
+            continue
+        _rescale_parts(parts, obj.amount)
+        obj.needs_review = True
+        obj.review_reason = SPLIT_RESCALED
+
+
+event.listen(Session, "before_flush", _keep_splits_equal)

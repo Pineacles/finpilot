@@ -27,6 +27,22 @@ const BROKER_UPLOAD_PATHS = new Set([
   "/api/agent/portfolio/imports/commit",
 ]);
 
+// Request headers passed through by the proxy (an allowlist, so hop-by-hop headers such as
+// connection, transfer-encoding, upgrade or host never reach the backend). `idempotency-key` must
+// get through: the backend uses it to make a repeated money move or import safe to retry.
+export const FORWARD_REQUEST_HEADERS = [
+  "cookie",
+  "origin",
+  "sec-fetch-site",
+  "sec-fetch-mode",
+  "content-type",
+  "content-length",
+  "accept",
+  "user-agent",
+  "x-request-id",
+  "idempotency-key",
+];
+
 export const INGEST_PREFIX = "/api/ingest/";
 
 function trimmed(pathname: string): string {

@@ -35,6 +35,8 @@ export interface BudgetLike {
   spent: number;
   remaining: number;
   period: string;
+  /** Null for the overall budget, which never takes part in a suggestion. */
+  category_id: string | null;
 }
 
 export interface Suggestion {
@@ -49,10 +51,10 @@ export interface Suggestion {
   move: number;
 }
 
-/** One line at most: the monthly budget furthest into Close or Over, and where room can come from.
+/** One line at most: the monthly category budget furthest into Close or Over, and where room can come from.
  *  `day` is the day of the month (1-based), `daysInMonth` its length. */
 export function suggest(budgets: ReadonlyArray<BudgetLike>, day: number, daysInMonth: number): Suggestion | null {
-  const monthly = budgets.filter((b) => b.period === "monthly" && b.amount > 0);
+  const monthly = budgets.filter((b) => b.period === "monthly" && b.amount > 0 && b.category_id !== null);
   const hot = monthly
     .filter((b) => budgetState(b.spent, b.amount) !== "on-track")
     .sort((a, b) => b.spent / b.amount - a.spent / a.amount)[0];
@@ -216,9 +218,4 @@ export function recentMonths(today: string, count: number): string[] {
     out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
   }
   return out;
-}
-
-/** The new amounts after moving `move` from the donor budget to the one running hot. */
-export function movedAmounts(hot: { amount: number }, donor: { amount: number }, move: number): { hot: number; donor: number } {
-  return { hot: Math.round((hot.amount + move) * 100) / 100, donor: Math.round((donor.amount - move) * 100) / 100 };
 }
