@@ -12,14 +12,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import totp
+from app.core import clock, totp
 from app.core.money import default_currency
 from app.core.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, hash_password_async
 from app.models.agent_key import AgentKey
 from app.models.enums import ActorKind
 from app.models.user import LoginFailure, RecoveryCode, User
 from app.services import audit, defaults
-from app.services.auth import login, totp_setup
+from app.services.actor import Actor
+from app.services.auth import agent_keys, login, totp_setup
 from app.services.auth.users import (
     clear_failures,
     end_all_sessions,
@@ -145,11 +146,23 @@ async def unlock_user(db: AsyncSession, user: User) -> bool:
     return was_locked
 
 
-async def reset_password(db: AsyncSession, user: User, new_password: str) -> None:
+async def reset_password(
+    db: AsyncSession,
+    user: User,
+    new_password: str,
+    *,
+    revoke_agent_keys: bool = False,
+    now: dt.datetime | None = None,
+) -> None:
     """New hash, `token_version += 1` (every session ends), lock cleared."""
     check_password_strength(new_password, user.email)
     await set_password(db, user, new_password)
     await _record(db, user, "user.password_reset")
+    if revoke_agent_keys:
+        revoked = await agent_keys.revoke_all_keys(
+            db, Actor(kind=ActorKind.CLI, user_id=user.id), now or clock.utcnow()
+        )
+        await _record(db, user, "user.agent_keys_revoked", after={"revoked": revoked})
 
 
 async def begin_totp(db: AsyncSession, user: User) -> tuple[str, str]:

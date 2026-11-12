@@ -124,7 +124,11 @@ export const api = {
     }),
   me: () => request<Me>("/api/auth/me", { noAuthRedirect: true }),
   logout: () => request<void>("/api/auth/logout", { method: "POST", noAuthRedirect: true }),
-  logoutAll: () => request<void>("/api/auth/logout-all", { method: "POST" }),
+  logoutAll: (revokeAgentKeys = false) =>
+    request<void>("/api/auth/logout-all", {
+      method: "POST",
+      body: JSON.stringify({ revoke_agent_keys: revokeAgentKeys }),
+    }),
   totpSetup: (password: string) =>
     request<TotpSetup>("/api/auth/totp/setup", {
       method: "POST", body: JSON.stringify({ password }), noAuthRedirect: true,
@@ -140,7 +144,9 @@ export const api = {
 
   // Agent keys (session auth only; the key itself is shown once on create)
   agentKeys: () => request<AgentKey[]>("/api/agent-keys"),
-  createAgentKey: (data: { name: string; scope: AgentScope; ingest_source?: string; expires_days?: number }) =>
+  createAgentKey: (data: {
+    name: string; scope: AgentScope; password: string; code?: string; ingest_source?: string; expires_days?: number;
+  }) =>
     request<AgentKeyCreated>("/api/agent-keys", { method: "POST", body: JSON.stringify(data) }),
   revokeAgentKey: (id: string) =>
     request<void>(`/api/agent-keys/${encodeURIComponent(id)}`, { method: "DELETE" }),

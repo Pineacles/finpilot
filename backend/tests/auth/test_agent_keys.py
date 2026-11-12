@@ -18,7 +18,10 @@ WRITE_BODY = {"pattern": "x", "category_id": "x"}
 
 
 async def test_key_shown_once_stored_hashed(auth_client, db):
-    resp = await auth_client.post("/api/agent-keys", json={"name": "assistant", "scope": "write"})
+    resp = await auth_client.post(
+        "/api/agent-keys",
+        json={"name": "assistant", "scope": "write", "password": auth_client.user.raw_password},
+    )
     assert resp.status_code == 201
     body = resp.json()
     key = body["key"]
@@ -38,7 +41,11 @@ async def test_key_shown_once_stored_hashed(auth_client, db):
 
 
 async def test_key_works_after_creation(auth_client, agent_client):
-    created = (await auth_client.post("/api/agent-keys", json={"name": "n", "scope": "read"})).json()
+    created = (
+        await auth_client.post(
+            "/api/agent-keys", json={"name": "n", "scope": "read", "password": auth_client.user.raw_password}
+        )
+    ).json()
     other = httpx.AsyncClient(transport=auth_client._transport, base_url="https://test")
     resp = await other.get(READ_ROUTE, headers={"X-API-Key": created["key"]})
     assert resp.status_code == 200
@@ -57,13 +64,20 @@ async def test_key_works_after_creation(auth_client, agent_client):
     ],
 )
 async def test_invalid_key_requests_rejected(auth_client, payload):
-    assert (await auth_client.post("/api/agent-keys", json=payload)).status_code == 422
+    body = {"password": auth_client.user.raw_password, **payload}
+    assert (await auth_client.post("/api/agent-keys", json=body)).status_code == 422
 
 
 async def test_ingest_key_creation_and_expiry_days(clock, auth_client, db):
     resp = await auth_client.post(
         "/api/agent-keys",
-        json={"name": "phone", "scope": "ingest", "ingest_source": "viseca_push", "expires_days": 30},
+        json={
+            "name": "phone",
+            "scope": "ingest",
+            "ingest_source": "viseca_push",
+            "expires_days": 30,
+            "password": auth_client.user.raw_password,
+        },
     )
     assert resp.status_code == 201
     assert resp.json()["key"].startswith("fp_i_")
@@ -167,7 +181,11 @@ async def test_revoked_and_expired_rejected(agent_client, db, clock):
 
 
 async def test_revoke_via_api(auth_client, db):
-    created = (await auth_client.post("/api/agent-keys", json={"name": "n", "scope": "write"})).json()
+    created = (
+        await auth_client.post(
+            "/api/agent-keys", json={"name": "n", "scope": "write", "password": auth_client.user.raw_password}
+        )
+    ).json()
     other = httpx.AsyncClient(transport=auth_client._transport, base_url="https://test")
     headers = {"X-API-Key": created["key"]}
     assert (await other.get(READ_ROUTE, headers=headers)).status_code == 200
@@ -184,7 +202,9 @@ async def test_revoke_via_api(auth_client, db):
 async def test_key_cannot_manage_keys(agent_client):
     c = await agent_client("write")
     assert (await c.get("/api/agent-keys")).status_code == 401
-    assert (await c.post("/api/agent-keys", json={"name": "n", "scope": "write"})).status_code == 401
+    assert (
+        await c.post("/api/agent-keys", json={"name": "n", "scope": "write", "password": "x" * 12})
+    ).status_code == 401
     assert (await c.delete("/api/agent-keys/00000000-0000-4000-8000-000000000001")).status_code == 401
     assert (await c.get("/api/settings")).status_code == 401
     assert (await c.post("/api/auth/logout-all")).status_code == 401

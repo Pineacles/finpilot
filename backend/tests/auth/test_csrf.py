@@ -4,7 +4,7 @@ from app.core import csrf
 from app.core.config import settings
 
 PATH = "/api/agent-keys"
-BODY = {"name": "n", "scope": "read"}
+BODY = {"name": "n", "scope": "read", "password": "test-password-1"}  # the `user` fixture default
 
 
 async def test_post_without_origin_403(auth_client):

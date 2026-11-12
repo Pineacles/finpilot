@@ -45,7 +45,7 @@ async def create_agent_key(ctx: Context, args: argparse.Namespace) -> int:
             name=args.name,
             scope=scope,
             ingest_source=args.ingest_source,
-            expires_days=args.expires_days,
+            expires_days=None if args.no_expiry else (args.expires_days or agent_keys.DEFAULT_EXPIRY_DAYS),
             now=ctx.now(),
         )
     except agent_keys.AgentKeyError as exc:
@@ -100,8 +100,16 @@ def register(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None
     p.add_argument("--name", required=True)
     p.add_argument("--scope", required=True, choices=[s.value for s in AgentScope])
     p.add_argument("--ingest-source", type=_source, help="required for ingest keys, e.g. viseca_push")
-    p.add_argument(
-        "--expires-days", type=_positive_days, help="key expires after this many days (default: never)"
+    expiry = p.add_mutually_exclusive_group()
+    expiry.add_argument(
+        "--expires-days",
+        type=_positive_days,
+        help=f"key expires after this many days (default: {agent_keys.DEFAULT_EXPIRY_DAYS})",
+    )
+    expiry.add_argument(
+        "--no-expiry",
+        action="store_true",
+        help="key never expires (CLI only; the web UI always sets an expiry)",
     )
     p.set_defaults(handler=create_agent_key)
 

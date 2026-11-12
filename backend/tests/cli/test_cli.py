@@ -406,3 +406,15 @@ async def test_every_command_writes_audit(db):
         "new-recovery-codes",
         "revoke-agent-key",
     }
+
+
+async def test_agent_key_cli_expiry_default_and_no_expiry(db):
+    await make_user(db)
+    base = ["create-agent-key", "--email", EMAIL, "--scope", "read"]
+    assert (await run(db, [*base, "--name", "dflt"])).code == 0
+    assert (await run(db, [*base, "--name", "forever", "--no-expiry"])).code == 0
+    dflt = (await db.execute(select(AgentKey).where(AgentKey.name == "dflt"))).scalar_one()
+    forever = (await db.execute(select(AgentKey).where(AgentKey.name == "forever"))).scalar_one()
+    assert dflt.expires_at is not None and forever.expires_at is None
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args([*base, "--name", "x", "--expires-days", "5", "--no-expiry"])

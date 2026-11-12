@@ -2,7 +2,7 @@
 
 import datetime as dt
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tokens import agent_key_prefix, new_agent_key, scope_from_key_format, sha256_hex
@@ -12,6 +12,8 @@ from app.services import audit
 from app.services.actor import Actor
 
 LAST_USED_WRITE_INTERVAL = dt.timedelta(minutes=1)
+# Keys created through the web UI expire after this many days unless the owner picks another number.
+DEFAULT_EXPIRY_DAYS = 90
 
 
 class AgentKeyError(ValueError):
@@ -79,6 +81,20 @@ async def revoke_key(db: AsyncSession, actor: Actor, key_id: str, now: dt.dateti
         )
         await db.flush()
     return True
+
+
+async def revoke_all_keys(db: AsyncSession, actor: Actor, now: dt.datetime) -> int:
+    """Revoke every active key of the actor's user. Returns how many were revoked."""
+    result = await db.execute(
+        update(AgentKey)
+        .where(AgentKey.user_id == actor.user_id, AgentKey.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    count = int(result.rowcount or 0)
+    await audit.record_for_actor(
+        db, actor, "agent_key.revoke_all", entity_type="agent_key", after={"revoked": count}
+    )
+    return count
 
 
 async def authenticate_key(

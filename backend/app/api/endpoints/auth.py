@@ -10,10 +10,11 @@ from app.core.csrf import enforce_origin
 from app.core.database import get_db
 from app.core.ratelimit import LOGIN_LIMIT, limiter
 from app.core.tokens import is_uuid
-from app.models.enums import SessionState
+from app.models.enums import ActorKind, SessionState
 from app.models.user import User
 from app.schemas.auth import (
     LoginRequest,
+    LogoutAllRequest,
     MeResponse,
     PasswordRequest,
     SessionOut,
@@ -24,8 +25,9 @@ from app.schemas.auth import (
     TotpRequest,
     TotpSetupResponse,
 )
+from app.services.actor import Actor
+from app.services.auth import agent_keys, sessions, totp_setup
 from app.services.auth import login as login_svc
-from app.services.auth import sessions, totp_setup
 from app.services.auth.login import PasswordOutcome
 from app.services.auth.sessions import SessionContext
 from app.services.auth.users import end_all_sessions
@@ -103,9 +105,15 @@ async def logout(
 
 @router.post("/logout-all", status_code=204)
 async def logout_all(
-    response: Response, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
+    response: Response,
+    body: LogoutAllRequest | None = None,
+    ctx: SessionContext = Depends(current_session),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
+    """Sign out everywhere; with `revoke_agent_keys` the account's agent keys stop working too."""
     await end_all_sessions(db, ctx.user)
+    if body is not None and body.revoke_agent_keys:
+        await agent_keys.revoke_all_keys(db, Actor(kind=ActorKind.USER, user_id=ctx.user.id), clock.utcnow())
     await db.commit()
     sessions.clear_session_cookie(response)
 
