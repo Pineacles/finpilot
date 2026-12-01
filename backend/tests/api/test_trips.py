@@ -203,3 +203,16 @@ async def test_trips_are_private_and_validated(db, auth_client, user):
         "/api/dashboard/trips", json={"name": "x", "start_date": "2026-05-05", "end_date": "2026-05-01"}
     )
     assert bad.status_code == 400
+
+
+async def test_a_semester_abroad_is_allowed_but_more_than_a_year_is_not(auth_client):
+    semester = await auth_client.post(
+        "/api/dashboard/trips",
+        json={"name": "Semester", "start_date": "2025-02-24", "end_date": "2025-07-15"},
+    )
+    assert semester.status_code in (200, 201)
+    too_long = await auth_client.post(
+        "/api/dashboard/trips",
+        json={"name": "Too long", "start_date": "2025-01-01", "end_date": "2026-01-03"},
+    )
+    assert too_long.status_code == 400

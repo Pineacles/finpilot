@@ -31,7 +31,7 @@ from app.services import defaults
 
 MIN_PAYMENTS = 5
 MAX_GAP_DAYS = 3
-MAX_TRIP_DAYS = 120
+MAX_TRIP_DAYS = 366
 
 COUNTRY = {
     "KRW": "Korea",
