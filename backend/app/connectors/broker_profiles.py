@@ -5,7 +5,8 @@ punctuation ("Trade Date", "trade_date" and "TRADEDATE" are the same), and the f
 that matches a header wins, so list the preferred column first. A real file that uses other
 names is supported by adding aliases here: no code changes.
 
-The Saxo aliases come from the broker's general export vocabulary (transaction id, trade
+The Saxo workbook (Transactions, Trades and Bookings sheets) is read by `broker_saxo`; the
+aliases come from the broker's export vocabulary (transaction id, trade
 date, booked amount, instrument symbol "SYMBOL:exchange", ISIN, instrument and account
 currency, commission). They were NOT checked against a real file; unknown headers fail with
 the list of headers found, which is what to add.
@@ -105,7 +106,7 @@ SAXO_TRANSACTIONS = BrokerProfile(
         "name": ("Instrument Description", "Instrument Name", "Description", "Security Name", "Name",
                  "Instrument"),
         "quantity": ("Quantity", "Qty", "Shares", "Units", "Number of Shares", "Trade Quantity",
-                     "Filled Quantity", "Nominal"),
+                     "Filled Quantity", "Nominal", "Traded Quantity"),
         "price": ("Price", "Trade Price", "Execution Price", "Unit Price", "Average Price", "Price per Share"),
         "instrument_currency": ("Instrument Currency", "Trade Currency", "Price Currency", "Instrument Ccy",
                                 "Currency", "Currency Code", "Ccy"),
@@ -113,7 +114,7 @@ SAXO_TRANSACTIONS = BrokerProfile(
                    "Cash Amount", "Net Amount", "Total Amount", "Settlement Amount", "Net Cash", "Amount",
                    "Value"),
         "account_currency": ("Account Currency", "Booked Currency", "Settlement Currency", "Account Ccy",
-                             "Cash Currency"),
+                             "Cash Currency", "Currency"),
         "fees": ("Commission", "Commissions", "Total Commission", "Trade Commission", "Fees", "Fee",
                  "Total Fees", "Total Costs", "Costs", "Charges"),
         "external_ref": ("Transaction ID", "Trade ID", "Booking ID", "Posting ID", "Reference ID",

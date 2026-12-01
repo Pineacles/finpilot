@@ -33,6 +33,7 @@ from app.connectors.broker_profiles import (
     norm_header,
     profile_from_mapping,
 )
+from app.connectors.broker_saxo import merge_saxo
 from app.connectors.broker_values import cell_date, cell_decimal, cell_text, valid_isin
 from app.connectors.broker_xlsx import is_xlsx, read_workbook
 from app.connectors.generic_csv import sniff_delimiter
@@ -232,6 +233,8 @@ def parse_export(
         read_workbook(filename, data, opts) if is_xlsx(filename, data) else [("csv", _csv_rows(data, opts))]
     )
     first_rows: list[list[Any]] = []
+    if prof.code == "saxo_transactions":
+        sheets = merge_saxo(list(sheets))
     for _name, rows in sheets:
         first_rows = first_rows or rows
         located = _find_header(rows, prof)
