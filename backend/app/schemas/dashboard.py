@@ -15,6 +15,9 @@ class AccountBalance(BaseModel):
         default=Decimal(0),
         description="Available balance: booked plus pending transactions, void rows excluded.",
     )
+    # "paid_in": the sum sent to a pension-like account, not a market value; "entered": a value the
+    # user stated. Absent for every other account.
+    basis: str | None = None
 
     model_config = {"from_attributes": True}
 

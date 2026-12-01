@@ -28,6 +28,7 @@ from app.models.categorization import Category
 from app.models.enums import TransactionStatus
 from app.models.ledger import Transaction, TransactionSplit
 from app.models.portfolio import PortfolioSnapshot
+from app.services import paid_in
 from app.services.stats import SPLIT_JOIN, counts_in_flow, is_spending_row, line_category_id, line_spend
 from app.services.user_time import get_base_currency, user_today
 
@@ -228,6 +229,7 @@ async def net_worth_series(db: AsyncSession, user_id: str, days: int) -> dict[st
         portfolio = all_snaps[snap_index].total_value
         snap_index += 1
 
+    held_tracks = list((await paid_in.tracks(db, user_id)).values())
     points: list[dict[str, Any]] = []
     day = start
     while day <= today:
@@ -236,10 +238,12 @@ async def net_worth_series(db: AsyncSession, user_id: str, days: int) -> dict[st
         while snap_index < len(all_snaps) and all_snaps[snap_index].snapshot_date <= day:
             portfolio = all_snaps[snap_index].total_value
             snap_index += 1
+        held = sum((t.value_on(day) for t in held_tracks), ZERO)
         points.append(
             {
                 "date": day.isoformat(),
-                "net_worth": portfolio + running["bank"] + running["cash"] + running["card"],
+                "net_worth": portfolio + running["bank"] + running["cash"] + running["card"] + held,
+                "held": held,
                 "portfolio": portfolio,
                 "bank": running["bank"],
                 "cash": running["cash"],

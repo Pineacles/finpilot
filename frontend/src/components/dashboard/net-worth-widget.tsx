@@ -19,9 +19,10 @@ import { useNetWorthQuery } from "@/hooks/use-screen-data";
 
 const monthShort = new Intl.DateTimeFormat("en-CH", { month: "short", timeZone: "Europe/Zurich" });
 
-const PARTS: { key: "bank" | "depot" | "card"; label: string; tone: ToneSlot }[] = [
+const PARTS: { key: "bank" | "depot" | "held" | "card"; label: string; tone: ToneSlot }[] = [
   { key: "bank", label: "Bank", tone: accountTone("bank") },
   { key: "depot", label: "Depot", tone: accountTone("depot") },
+  { key: "held", label: "Pension (paid in)", tone: accountTone("savings") },
   { key: "card", label: "Card owed", tone: accountTone("credit_card") },
 ];
 
@@ -59,10 +60,11 @@ export function NetWorthWidget() {
     ? splitShares([
         { key: "bank", value: view.end.bank + view.end.cash },
         { key: "depot", value: view.end.portfolio },
+        { key: "held", value: view.end.held ?? 0 },
         { key: "card", value: view.end.card },
       ])
     : [];
-  const values: Record<string, number> = view ? { bank: view.end.bank + view.end.cash, depot: view.end.portfolio, card: view.end.card } : {};
+  const values: Record<string, number> = view ? { bank: view.end.bank + view.end.cash, depot: view.end.portfolio, held: view.end.held ?? 0, card: view.end.card } : {};
 
   return (
     <Card className="h-full">

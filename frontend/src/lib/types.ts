@@ -9,7 +9,7 @@ export interface Overview {
   portfolio_value: number;
   portfolio_pnl: number;
   portfolio_pnl_pct: number;
-  accounts: { id: string; name: string; type: string; currency: string; balance: number }[];
+  accounts: { id: string; name: string; type: string; currency: string; balance: number | null; basis?: string | null }[];
   recent_transactions: { id: string; date: string; merchant: string; amount: number; currency: string; category_name: string | null }[];
   budget_health: { id: string; name: string; amount: number; period: string; spent: number }[];
 }
@@ -305,7 +305,7 @@ export interface MonthSummary {
   needs_setup: string[];
 }
 
-export interface NetWorthSeriesPoint { date: string; net_worth: number; portfolio: number; bank: number; cash: number; card: number }
+export interface NetWorthSeriesPoint { date: string; net_worth: number; portfolio: number; bank: number; cash: number; card: number; held?: number }
 export interface NetWorthSeries { currency: string; first_snapshot: string | null; resolution?: "daily" | "weekly"; points: NetWorthSeriesPoint[] }
 
 export interface ReviewItem {

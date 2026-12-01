@@ -1,5 +1,7 @@
 """Response schemas for monthly/yearly statistics (app.services.stats)."""
 
+from decimal import Decimal
+
 from pydantic import BaseModel
 
 from app.core.money import MoneyOut
@@ -151,11 +153,12 @@ class SpendingByMonthResponse(BaseModel):
 
 class NetWorthSeriesPoint(BaseModel):
     date: str
-    net_worth: MoneyOut  # portfolio + bank + cash + card (a card owes: negative)
+    net_worth: MoneyOut  # portfolio + bank + cash + card + held (a card owes: negative)
     portfolio: MoneyOut
     bank: MoneyOut
     cash: MoneyOut
     card: MoneyOut
+    held: MoneyOut = Decimal(0)  # pension-like accounts: what was paid in, or the value entered
 
 
 class NetWorthResponse(BaseModel):

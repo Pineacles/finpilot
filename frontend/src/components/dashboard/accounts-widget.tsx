@@ -54,9 +54,13 @@ export function AccountsWidget() {
                   <span className="tone-chip size-9 shrink-0" aria-hidden="true"><Icon className="size-4" /></span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-[14px] font-semibold leading-tight" translate="no">{a.name}</span>
-                    <span className="type-meta text-muted-foreground">{label}</span>
+                    <span className="type-meta text-muted-foreground">{a.basis === "paid_in" ? `${label}, paid in` : label}</span>
                   </span>
-                  <Money value={a.balance} size="row" className={cn(a.type === "credit_card" && "text-foreground")} />
+                  {a.balance === null ? (
+                    <span className="type-meta text-muted-foreground">No value yet</span>
+                  ) : (
+                    <Money value={a.balance} size="row" className={cn(a.type === "credit_card" && "text-foreground")} />
+                  )}
                 </li>
               );
             })}
