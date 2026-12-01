@@ -33,8 +33,9 @@ function Actions({ trade, onEdit, onDelete }: { trade: Trade; onEdit: () => void
   );
 }
 
-/** Every trade, newest first, with edit and delete. Filter to the selected holding or show all. */
-export function TradeList({ trades, symbol, currency }: { trades: Trade[]; symbol: string | null; currency: string }) {
+/** Every trade, newest first, with edit and delete (none when `readOnly`, as on the public page).
+ *  Filter to the selected holding or show all. */
+export function TradeList({ trades, symbol, currency, readOnly = false }: { trades: Trade[]; symbol: string | null; currency: string; readOnly?: boolean }) {
   const [scope, setScope] = useState<"all" | "holding">("all");
   const [all, setAll] = useState(false);
   const [editing, setEditing] = useState<Trade | null>(null);
@@ -66,7 +67,7 @@ export function TradeList({ trades, symbol, currency }: { trades: Trade[]; symbo
       />
       {sorted.length === 0 ? (
         <div className="px-(--card-spacing)">
-          <EmptyState icon={History} title="Add a trade to start your history" description="Buys, sells and dividends are listed here, and you can correct any of them." />
+          <EmptyState icon={History} title={readOnly ? "No trades yet" : "Add a trade to start your history"} description={readOnly ? undefined : "Buys, sells and dividends are listed here, and you can correct any of them."} />
         </div>
       ) : (
         <>
@@ -80,9 +81,11 @@ export function TradeList({ trades, symbol, currency }: { trades: Trade[]; symbo
                   <TableHead className="text-right">Units</TableHead>
                   <TableHead className="text-right">Price</TableHead>
                   <TableHead className="text-right">Total ({currency})</TableHead>
-                  <TableHead>
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
+                  {!readOnly && (
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -96,9 +99,11 @@ export function TradeList({ trades, symbol, currency }: { trades: Trade[]; symbo
                     <TableCell className="text-right tabular-nums">{t.symbol === "CASH" ? "" : t.quantity}</TableCell>
                     <TableCell className="text-right tabular-nums">{t.symbol === "CASH" ? "" : `${amount(t.price)} ${t.currency}`}</TableCell>
                     <TableCell className="text-right font-semibold tabular-nums">{amount(t.total_chf)}</TableCell>
-                    <TableCell>
-                      <Actions trade={t} onEdit={() => setEditing(t)} onDelete={() => setDeleting(t)} />
-                    </TableCell>
+                    {!readOnly && (
+                      <TableCell>
+                        <Actions trade={t} onEdit={() => setEditing(t)} onDelete={() => setDeleting(t)} />
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
@@ -117,7 +122,7 @@ export function TradeList({ trades, symbol, currency }: { trades: Trade[]; symbo
                   </span>
                 </span>
                 <span className="text-[14.5px] font-[640] tabular-nums">{amount(t.total_chf)}</span>
-                <Actions trade={t} onEdit={() => setEditing(t)} onDelete={() => setDeleting(t)} />
+                {!readOnly && <Actions trade={t} onEdit={() => setEditing(t)} onDelete={() => setDeleting(t)} />}
               </li>
             ))}
           </ul>
@@ -130,8 +135,8 @@ export function TradeList({ trades, symbol, currency }: { trades: Trade[]; symbo
           )}
         </>
       )}
-      <TradeEditDialog trade={editing} onOpenChange={(o) => !o && setEditing(null)} />
-      <TradeDeleteDialog trade={deleting} onOpenChange={(o) => !o && setDeleting(null)} />
+      {!readOnly && <TradeEditDialog trade={editing} onOpenChange={(o) => !o && setEditing(null)} />}
+      {!readOnly && <TradeDeleteDialog trade={deleting} onOpenChange={(o) => !o && setDeleting(null)} />}
     </Card>
   );
 }

@@ -44,6 +44,14 @@ export function trendStroke(trend: "gain" | "loss" | "flat"): string {
   return trend === "gain" ? "var(--gain)" : trend === "loss" ? "var(--loss)" : "var(--primary)";
 }
 
+/** Line and bar motion: the line draws in on first show and morphs to the new values when the range
+ *  or the data changes (recharts interpolates between the two sets), 520 ms ease-out. Off under
+ *  reduced motion. Spread on <Area>, <Line> or <Bar>. */
+export function chartMotion(): { isAnimationActive: boolean; animationDuration: number; animationEasing: "ease-out" } {
+  const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return { isAnimationActive: !reduced, animationDuration: 520, animationEasing: "ease-out" };
+}
+
 /** Recharts animation must be off under reduced motion. */
 export function useReducedMotion(): boolean {
   return useSyncExternalStore(
@@ -63,7 +71,7 @@ export function AreaGradient({ id, color, strong = false }: { id: string; color:
   return (
     <defs>
       <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stopColor={color} stopOpacity={strong ? 0.38 : 0.24} />
+        <stop offset="0%" stopColor={color} stopOpacity={strong ? 0.4 : 0.3} />
         {strong && <stop offset="65%" stopColor={color} stopOpacity={0.1} />}
         <stop offset="100%" stopColor={color} stopOpacity={0} />
       </linearGradient>

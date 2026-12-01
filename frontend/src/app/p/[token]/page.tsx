@@ -1,170 +1,135 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { Sun, Moon } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Eye, Link2Off } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { BrandMark } from "@/components/fp/brand-mark";
+import { ThemeSwitch } from "@/components/fp/theme-switch";
+import { LivePill } from "@/components/live-pill";
+import { CardSkeleton } from "@/components/fp/page-skeletons";
+import { LoadingBlock } from "@/components/fp/states";
+import { PortfolioValueCard } from "@/components/portfolio/value-card";
+import { HoldingsList } from "@/components/portfolio/holdings-list";
+import { PublicPriceCard } from "@/components/portfolio/public-price-card";
+import { TradeList } from "@/components/portfolio/trade-list";
 import { api } from "@/lib/api";
-import type { PublicPortfolio, Trade, ValueTimelinePoint } from "@/lib/types";
-
-import { PortfolioSummary as PortfolioSummaryCard } from "@/components/portfolio/portfolio-summary";
-import { AllocationDonut } from "@/components/portfolio/allocation-donut";
-import { HoldingsTable } from "@/components/portfolio/holdings-table";
-import { PriceChartCard } from "@/components/portfolio/price-chart-card";
-import { PortfolioTimelineCard } from "@/components/portfolio/portfolio-timeline-card";
-import { TransactionHistoryTable } from "@/components/portfolio/transaction-history-table";
-import { SymbolChartDialog } from "@/components/portfolio/symbol-chart-dialog";
+import { time, zurichDay } from "@/lib/format";
+import { dayTotals, liveTotal, selectHolding, totalReturn, type LivePrices } from "@/lib/portfolio";
+import type { ColoredPosition } from "@/lib/finance-types";
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 
+/** The read-only portfolio someone shared through a public link: the same cards as the owner's
+ *  Portfolio page (value, grouped holdings, a price card, trades), without any action. */
 export default function PublicPortfolioPage() {
   const { token } = useParams<{ token: string }>();
-  const [p, setP] = useState<PublicPortfolio | null>(null);
-  const [error, setError] = useState(false);
-  const [trades, setTrades] = useState<Trade[]>([]);
-  const [timeline, setTimeline] = useState<ValueTimelinePoint[]>([]);
-  const [livePrices, setLivePrices] = useState<Record<string, { price: number; change: number; change_pct: number }>>({});
-  const [flashes, setFlashes] = useState<Record<string, "up" | "down">>({});
-  const prevPricesRef = useRef<Record<string, number>>({});
-  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
-  const [tradeChartSymbol, setTradeChartSymbol] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const portfolio = useQuery({ queryKey: ["public-portfolio", token], queryFn: () => api.publicPortfolio(token), enabled: !!token, retry: false });
+  const trades = useQuery({ queryKey: ["public-trades", token], queryFn: () => api.publicTrades(token), enabled: !!token });
+  const timeline = useQuery({ queryKey: ["public-timeline", token], queryFn: () => api.publicValueTimeline(token), enabled: !!token });
 
-  useEffect(() => {
-    if (!token) return;
-    api.publicTrades(token).then(setTrades).catch(() => {});
-    api.publicValueTimeline(token).then(setTimeline).catch(() => {});
-  }, [token]);
+  const [live, setLive] = useState<LivePrices>({});
+  const [flashes, setFlashes] = useState<Record<string, "up" | "down">>({});
+  const [updated, setUpdated] = useState<Date | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!token) return;
     try {
-      const [port, lp] = await Promise.all([api.publicPortfolio(token), api.publicLivePrices(token)]);
-      setP(port);
-      const newFlashes: Record<string, "up" | "down"> = {};
-      Object.entries(lp).forEach(([sym, price]) => {
-        const old = prevPricesRef.current[sym];
-        if (old !== undefined && price.price !== old) newFlashes[sym] = price.price > old ? "up" : "down";
-        prevPricesRef.current[sym] = price.price;
+      const lp = await api.publicLivePrices(token);
+      setLive((old) => {
+        const next: Record<string, "up" | "down"> = {};
+        for (const [sym, q] of Object.entries(lp)) {
+          const before = old[sym]?.price;
+          if (before !== undefined && q.price !== before) next[sym] = q.price > before ? "up" : "down";
+        }
+        if (Object.keys(next).length) {
+          setFlashes(next);
+          setTimeout(() => setFlashes({}), 1300);
+        }
+        return lp;
       });
-      setLivePrices(lp);
-      if (Object.keys(newFlashes).length) {
-        setFlashes(newFlashes);
-        setTimeout(() => setFlashes({}), 1500);
-      }
-      setSelectedSymbol((cur) => cur ?? port.positions[0]?.symbol ?? null);
+      setUpdated(new Date());
     } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
+      // keep the last good prices; the pill goes grey
     }
   }, [token]);
-  const live = useVisibleInterval(refresh, 30000);
+  const fresh = useVisibleInterval(refresh, 30000);
 
-  const dayTotals = useMemo(() => {
-    if (!p) return { dayPnl: 0, dayPnlPct: 0 };
-    let dayChangeChf = 0;
-    let stockValueAtOpen = 0;
-    for (const pos of p.positions) {
-      const lv = livePrices[pos.symbol];
-      const refPrice = pos.last_price || pos.avg_cost_price || 0;
-      const fx = refPrice && pos.quantity ? pos.market_value / (refPrice * pos.quantity) : 1;
-      const livePrice = lv?.price ?? pos.last_price ?? pos.avg_cost_price ?? 0;
-      const changePerShare = lv?.change ?? 0;
-      dayChangeChf += changePerShare * pos.quantity * fx;
-      stockValueAtOpen += (livePrice - changePerShare) * pos.quantity * fx;
-    }
-    return { dayPnl: dayChangeChf, dayPnlPct: stockValueAtOpen > 0 ? (dayChangeChf / stockValueAtOpen) * 100 : 0 };
-  }, [p, livePrices]);
-
-  const liveTotalValue = useMemo(() => {
-    if (!p) return 0;
-    let value = p.cash_balance ?? 0;
-    for (const pos of p.positions) {
-      const lv = livePrices[pos.symbol];
-      const refPrice = pos.last_price || pos.avg_cost_price || 0;
-      const fx = refPrice && pos.quantity ? pos.market_value / (refPrice * pos.quantity) : 1;
-      const livePrice = lv?.price ?? pos.last_price ?? pos.avg_cost_price ?? 0;
-      value += livePrice * pos.quantity * fx;
-    }
-    return value;
-  }, [p, livePrices]);
-
-  const [dark, setDark] = useState(false);
-  useEffect(() => {
-    const stored = localStorage.getItem("theme");
-    const isDark = stored === "dark" || (!stored && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    setDark(isDark);
-    document.documentElement.classList.toggle("dark", isDark);
-  }, []);
-  const toggleTheme = () => {
-    const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("theme", next ? "dark" : "light");
-  };
-
-  if (loading) return <div className="mx-auto max-w-7xl px-6 py-10 space-y-6">{[...Array(4)].map((_, i) => <div key={i} className="h-32 rounded-[24px] bg-muted animate-pulse" />)}</div>;
-
-  if (error || !p) return (
-    <div className="min-h-screen flex items-center justify-center">
-      <button onClick={toggleTheme} className="glass fixed top-6 right-6 w-[42px] h-[42px] rounded-[14px] flex items-center justify-center text-foreground hover:brightness-110 transition-all cursor-pointer" aria-label="Toggle theme">{dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}</button>
-      <div className="text-center">
-        <h1 className="text-[24px] font-bold mb-2">Portfolio not found</h1>
-        <p className="text-muted-foreground">This link may have expired or the portfolio is no longer public.</p>
-      </div>
-    </div>
-  );
+  const p = portfolio.data;
+  // The public payload may carry no colour per holding; then the holdings take the six hues in
+  // weight order, so the allocation bar and the dots still tell them apart.
+  const positions = useMemo(() => {
+    const list = (p?.positions ?? []) as ColoredPosition[];
+    const order = [...list].sort((x, y) => y.weight_pct - x.weight_pct).map((x) => x.symbol);
+    return list.map((x) => (x.color_index == null ? { ...x, color_index: order.indexOf(x.symbol) % 6 } : x));
+  }, [p]);
+  const selected = selectHolding(positions, picked);
+  const value = p ? liveTotal(positions, live, p.cash_balance ?? 0) : 0;
+  const day = useMemo(() => dayTotals(positions, live), [positions, live]);
+  const total = p ? totalReturn(value, 0, p.total_cost ?? 0, p.cash_balance ?? 0) : { amount: 0, fraction: 0, basis: "cost" as const };
 
   return (
-    <div className="min-h-screen">
-      <button onClick={toggleTheme} className="glass fixed top-6 right-6 w-[42px] h-[42px] rounded-[14px] flex items-center justify-center text-foreground hover:brightness-110 transition-all cursor-pointer z-50" aria-label="Toggle theme">{dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}</button>
-      <div className="mx-auto max-w-7xl px-6 py-10 space-y-8">
-        <style>{`
-          @keyframes flash-up { 0% { background-color: rgba(34,197,94,0.25); } 100% { background-color: transparent; } }
-          @keyframes flash-down { 0% { background-color: rgba(239,68,68,0.25); } 100% { background-color: transparent; } }
-          .flash-up { animation: flash-up 1.5s ease-out; }
-          .flash-down { animation: flash-down 1.5s ease-out; }
-        `}</style>
-
-        <div className="flex items-center gap-4 pb-2 border-b border-border/60">
-          <div className="w-[52px] h-[52px] rounded-[14px] flex items-center justify-center shrink-0" style={{ background: "linear-gradient(135deg,#3b82f6 0%,#8b5cf6 100%)" }}>
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg>
+    <div className="mx-auto flex min-h-screen w-full max-w-[1320px] flex-col gap-5 px-[18px] pt-[calc(20px+env(safe-area-inset-top))] pb-12 md:px-8 md:pt-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3" translate="no">
+          <BrandMark size={40} />
+          <div className="flex min-w-0 flex-col">
+            <span className="flex items-center gap-2">
+              <span className="text-[15px] font-[650] tracking-[-0.01em]">FinPilot</span>
+              <Badge variant="neutral"><Eye aria-hidden="true" />Read-only</Badge>
+            </span>
+            {p && <span className="truncate type-meta text-muted-foreground">Shared by {p.display_name}</span>}
           </div>
-          <div>
-            <div className="flex items-center gap-2 mb-0.5">
-              <span className="text-[13px] font-bold tracking-tight" style={{ background: "linear-gradient(135deg,#3b82f6,#8b5cf6)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>FinPilot</span>
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">Read-only view</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {p && <LivePill live={fresh} since={updated ? time(updated) : undefined} />}
+          <ThemeSwitch className="max-md:[&_[data-icon]]:mr-0" />
+        </div>
+      </header>
+
+      {portfolio.isLoading ? (
+        <LoadingBlock className="grid gap-4 lg:grid-cols-12">
+          <CardSkeleton className="h-[380px] lg:col-span-7" figure chart />
+          <CardSkeleton className="h-[640px] max-lg:hidden lg:col-span-5 lg:row-span-2" figure chart />
+          <CardSkeleton className="h-[300px] lg:col-span-7" rows={3} />
+        </LoadingBlock>
+      ) : portfolio.isError || !p ? (
+        <div className="surface mx-auto mt-16 flex max-w-md flex-col items-center gap-3 rounded-xl p-8 text-center">
+          <span className="tone-chip size-11 rounded-[12px]" data-kind="bank" aria-hidden="true"><Link2Off className="size-5" /></span>
+          <h1 className="type-title">This link does not work any more</h1>
+          <p className="type-meta text-muted-foreground">The owner may have turned sharing off or made a new link. Ask them for the current one.</p>
+        </div>
+      ) : (
+        <>
+          <h1 className="sr-only">Portfolio shared by {p.display_name}</h1>
+          <div className="grid gap-4 lg:grid-cols-12">
+            <div className="enter lg:col-span-7" style={{ ["--i" as string]: 0 }}>
+              <PortfolioValueCard
+                value={value}
+                currency={p.base_currency ?? "CHF"}
+                timeline={timeline.data ?? []}
+                timelineLoading={timeline.isLoading}
+                day={day}
+                total={total}
+                today={zurichDay(new Date())}
+              />
             </div>
-            <p className="text-[15px] font-semibold text-foreground">Shared by {p.display_name}</p>
+            <div className="enter lg:col-span-7 lg:row-start-2" style={{ ["--i" as string]: 1 }}>
+              <HoldingsList positions={positions} live={live} flashes={flashes} selected={selected} onSelect={setPicked} />
+            </div>
+            <div className="enter lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1" style={{ ["--i" as string]: 2 }}>
+              <PublicPriceCard
+                position={positions.find((x) => x.symbol === selected)}
+                livePrice={selected ? live[selected]?.price : undefined}
+                fetchChart={(ticker, range) => api.publicChart(token, ticker, range).then((r) => r.data)}
+              />
+            </div>
           </div>
-        </div>
-
-        <PortfolioSummaryCard
-          totalValue={liveTotalValue}
-          totalCost={p.total_cost}
-          cashBalance={p.cash_balance}
-          positionsCount={p.positions_count}
-          dayPnl={dayTotals.dayPnl}
-          dayPnlPct={dayTotals.dayPnlPct}
-          allTimePnl={liveTotalValue - p.total_cost}
-          allTimePnlPct={p.total_cost > 0 ? ((liveTotalValue - p.total_cost) / p.total_cost) * 100 : 0}
-          allTimeLabel="all time"
-          positions={p.positions}
-          warnings={p.warnings}
-          live={live}
-        />
-
-        <div className="grid gap-5 grid-cols-1 md:grid-cols-2 lg:grid-cols-5">
-          <AllocationDonut positions={p.positions} />
-          <HoldingsTable positions={p.positions} livePrices={livePrices} flashes={flashes} selectedSymbol={selectedSymbol} onSelectSymbol={setSelectedSymbol} readOnly />
-          <PriceChartCard symbol={selectedSymbol} positions={p.positions} livePrices={livePrices} fetchChart={(t, r) => api.publicChart(token, t, r).then((res) => res.data)} />
-        </div>
-
-        <PortfolioTimelineCard timeline={timeline} />
-        <TransactionHistoryTable trades={trades} onOpenChart={setTradeChartSymbol} />
-        <SymbolChartDialog symbol={tradeChartSymbol} onClose={() => setTradeChartSymbol(null)} fetchChart={(t, r) => api.publicChart(token, t, r).then((res) => res.data)} />
-
-        <p className="text-center text-[12px] text-muted-foreground pt-4 pb-8">Shared via FinPilot</p>
-      </div>
+          <TradeList trades={trades.data ?? []} symbol={selected} currency={p.base_currency ?? "CHF"} readOnly />
+          <p className="pt-2 text-center type-caption text-muted-foreground">Shared through FinPilot. Prices refresh every 30 seconds while this page is open.</p>
+        </>
+      )}
     </div>
   );
 }

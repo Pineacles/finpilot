@@ -29,7 +29,11 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
 
   let body: React.ReactNode;
   if (isPublic) {
-    body = <main className="min-h-screen">{children}</main>;
+    body = (
+      <QueryClientProvider client={queryClient}>
+        <main className="min-h-screen">{children}</main>
+      </QueryClientProvider>
+    );
   } else if (isLogin) {
     body = (
       <QueryClientProvider client={queryClient}>
