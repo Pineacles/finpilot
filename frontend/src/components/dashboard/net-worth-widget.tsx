@@ -7,10 +7,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading, ToneDot } from "@/components/fp/card-heading";
 import { ChangePill } from "@/components/fp/change-pill";
-import { AreaGradient, ChartFrame, MoneyTooltip, chartTheme, lastPointDot, useReducedMotion } from "@/components/fp/chart";
+import { AreaGradient, ChartFrame, MoneyTooltip, chartTheme, lastPointDot, trendStroke } from "@/components/fp/chart";
+import { rangeTrend } from "@/lib/portfolio";
 import { ErrorState } from "@/components/fp/states";
 import { Money } from "@/components/fp/money";
-import { balanceDomain, balanceLineType, monthChange, NET_WORTH_DAYS, splitShares, type NetWorthRange } from "@/lib/dashboard";
+import { balanceDomain, balanceLineType, monthChange, monthTicks, NET_WORTH_DAYS, splitShares, type NetWorthRange } from "@/lib/dashboard";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { accountTone, toneVar, type ToneSlot } from "@/lib/tone";
 import { amount, amountInt, dayMonth, pct, zurichDay } from "@/lib/format";
@@ -39,14 +40,8 @@ export function NetWorthWidget() {
   const view = useMemo(() => {
     if (!points?.length) return null;
     const rows = points.map((p) => ({ date: p.date, value: p.net_worth }));
-    const ticks: string[] = [];
-    let last = "";
-    for (const r of rows) {
-      const m = r.date.slice(0, 7);
-      if (m !== last) { ticks.push(r.date); last = m; }
-    }
     const end = points[points.length - 1];
-    return { rows, ticks: ticks.length > 8 ? ticks.filter((_, i) => i % Math.ceil(ticks.length / 6) === 0) : ticks, end, domain: balanceDomain(rows.map((r) => r.value)) };
+    return { rows, ticks: monthTicks(rows.map((r) => r.date), 6), end, domain: balanceDomain(rows.map((r) => r.value)) };
   }, [points]);
 
   const netWorth = overview.data?.net_worth;
@@ -54,7 +49,7 @@ export function NetWorthWidget() {
     () => (recent.data?.points && netWorth !== undefined ? monthChange(recent.data.points.map((p) => ({ date: p.date, net_worth: p.net_worth })), netWorth, today) : null),
     [recent.data, netWorth, today],
   );
-  const reduced = useReducedMotion();
+  const stroke = trendStroke(rangeTrend(view?.rows.map((r) => r.value) ?? []));
 
   const shares = view
     ? splitShares([
@@ -68,7 +63,7 @@ export function NetWorthWidget() {
 
   return (
     <Card className="h-full">
-      <CardHeading icon={Wallet} title="Net worth" />
+      <CardHeading icon={Wallet} kind="worth" title="Net worth" />
       <CardContent className="grid gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
         <div className="flex min-w-0 flex-col gap-3">
           {overview.isError ? (
@@ -114,7 +109,7 @@ export function NetWorthWidget() {
             <ErrorState title="The history could not be loaded" message="The figure on the left is up to date." onRetry={() => series.refetch()} />
           ) : view ? (
             <ChartFrame
-              config={{ value: { label: "Net worth", color: "var(--primary)" } }}
+              config={{ value: { label: "Net worth", color: stroke } }}
               label={`Net worth over the selected range, from ${amountInt(view.rows[0].value)} to ${amountInt(view.end.net_worth)} Swiss francs`}
               columns={[
                 { key: "date", label: "Date", format: (v) => dayMonth(String(v)) },
@@ -124,11 +119,11 @@ export function NetWorthWidget() {
               chartClassName="aspect-auto h-[150px] md:h-[190px]"
             >
               <AreaChart data={view.rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
-                <AreaGradient id="nw-fill" color="var(--primary)" />
+                <AreaGradient id="nw-fill" color={stroke} />
                 <XAxis dataKey="date" ticks={view.ticks} tickFormatter={(d: string) => monthShort.format(new Date(`${d}T12:00:00Z`))} {...chartTheme.xAxis} />
                 <YAxis hide domain={view.domain} />
                 <MoneyTooltip data={view.rows} dataKey="value" xKey="date" formatLabel={(d) => dayMonth(String(d))} />
-                <Area dataKey="value" stroke="var(--primary)" fill="url(#nw-fill)" {...chartTheme.line} type={balanceLineType(series.data?.resolution)} dot={lastPointDot(view.rows.length - 1, "var(--primary)")} activeDot={chartTheme.activeDot} isAnimationActive={!reduced} />
+                <Area dataKey="value" stroke={stroke} fill="url(#nw-fill)" {...chartTheme.line} type={balanceLineType(series.data?.resolution)} dot={lastPointDot(view.rows.length - 1, stroke)} activeDot={{ ...chartTheme.activeDot, fill: stroke }} isAnimationActive={false} />
               </AreaChart>
             </ChartFrame>
           ) : (

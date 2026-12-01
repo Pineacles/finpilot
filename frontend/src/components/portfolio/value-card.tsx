@@ -4,16 +4,18 @@ import { useMemo, useState } from "react";
 import { AreaChart, Area } from "recharts";
 import { TrendingUp } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading } from "@/components/fp/card-heading";
 import { ChangePill } from "@/components/fp/change-pill";
 import { Money } from "@/components/fp/money";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import {
-  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, lastPointDot, useReducedMotion,
+  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, lastPointDot, trendStroke,
 } from "@/components/fp/chart";
 import { amount, amountInt, dayMonth, pct, signed } from "@/lib/format";
-import { closeLine, inRange, niceScale, type ValueRange } from "@/lib/portfolio";
+import { closeLine, inRange, niceScale, rangeTrend, type ValueRange } from "@/lib/portfolio";
 import { monthShort } from "@/lib/plan";
+import { monthTicks } from "@/lib/dashboard";
 import type { ValueTimelinePoint } from "@/lib/types";
 
 
@@ -24,12 +26,13 @@ const RANGES = [
   { value: "ALL", label: "All" },
 ] as const;
 
-const CONFIG = { value: { label: "Portfolio value", color: "var(--primary)" } };
 
 export interface ValueCardProps {
   value: number;
   currency: string;
   timeline: ValueTimelinePoint[];
+  /** The history is still loading: hold the chart's space instead of saying there is none. */
+  timelineLoading?: boolean;
   /** Today's change in money and as a fraction. */
   day: { amount: number; fraction: number };
   /** Total return in money and as a fraction, and what it is measured against. */
@@ -37,10 +40,9 @@ export interface ValueCardProps {
   today: string;
 }
 
-/** The loud figure on this page: portfolio value, one area line in the accent, a range switch. */
-export function PortfolioValueCard({ value, currency, timeline, day, total, today }: ValueCardProps) {
+/** The loud figure on this page: portfolio value, one area line (green up, red down over the range), a range switch. */
+export function PortfolioValueCard({ value, currency, timeline, timelineLoading = false, day, total, today }: ValueCardProps) {
   const [range, setRange] = useState<ValueRange>("1Y");
-  const reduced = useReducedMotion();
 
   const rows = useMemo(() => {
     // the live value closes the line on today, so the line ends on the figure above it
@@ -48,6 +50,8 @@ export function PortfolioValueCard({ value, currency, timeline, day, total, toda
   }, [timeline, value, range, today]);
 
   const scale = useMemo(() => niceScale(rows.map((r) => r.value)), [rows]);
+  // Green when the range ends higher than it started, red when lower.
+  const stroke = trendStroke(rangeTrend(rows.map((r) => r.value)));
   const longRange = range === "1Y" || range === "ALL";
   const tickDate = (d: string) => (longRange ? monthShort(d.slice(0, 7)) : dayMonth(d));
   const summary = rows.length
@@ -58,6 +62,7 @@ export function PortfolioValueCard({ value, currency, timeline, day, total, toda
     <Card>
       <CardHeading
         icon={TrendingUp}
+        kind="invest"
         title="Portfolio value"
         action={<SegmentedControl aria-label="Value range" value={range} onValueChange={setRange} options={RANGES} size="sm" />}
       />
@@ -75,13 +80,15 @@ export function PortfolioValueCard({ value, currency, timeline, day, total, toda
           </div>
           <span className="sr-only">Today {signed(day.amount)} {currency}</span>
         </div>
-        {rows.length < 2 ? (
+        {timelineLoading ? (
+          <Skeleton className="h-[244px] w-full rounded-lg md:h-[274px]" />
+        ) : rows.length < 2 ? (
           <p className="type-meta flex h-[200px] items-center justify-center text-center text-muted-foreground">
             The line appears once the portfolio has two days of history.
           </p>
         ) : (
           <ChartFrame
-            config={CONFIG}
+            config={{ value: { label: "Portfolio value", color: stroke } }}
             label={summary}
             rows={rows}
             columns={[
@@ -91,20 +98,20 @@ export function PortfolioValueCard({ value, currency, timeline, day, total, toda
             chartClassName="h-[200px] aspect-auto md:h-[230px]"
           >
             <AreaChart data={rows} margin={chartTheme.margin}>
-              <AreaGradient id="pf-value" color="var(--primary)" />
+              <AreaGradient id="pf-value" color={stroke} />
               <CartesianGrid {...chartTheme.grid} />
-              <XAxis dataKey="date" {...chartTheme.xAxis} tickFormatter={tickDate} minTickGap={36} />
+              <XAxis dataKey="date" {...chartTheme.xAxis} tickFormatter={tickDate} minTickGap={36} ticks={longRange ? monthTicks(rows.map((r) => r.date)) : undefined} />
               <YAxis {...chartTheme.yAxis} domain={scale.domain} ticks={scale.ticks} />
               <MoneyTooltip data={rows} dataKey="value" xKey="date" formatLabel={(d) => dayMonth(String(d))} currency={currency} />
               <Area
                 dataKey="value"
                 type={chartTheme.line.type}
-                stroke="var(--primary)"
+                stroke={stroke}
                 strokeWidth={chartTheme.line.strokeWidth}
                 fill="url(#pf-value)"
-                dot={lastPointDot(rows.length - 1, "var(--primary)")}
-                activeDot={chartTheme.activeDot}
-                isAnimationActive={!reduced}
+                dot={lastPointDot(rows.length - 1, stroke)}
+                activeDot={{ ...chartTheme.activeDot, fill: stroke }}
+                isAnimationActive={false}
               />
             </AreaChart>
           </ChartFrame>

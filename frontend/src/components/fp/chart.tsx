@@ -6,7 +6,7 @@ import { Table2, BarChart3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { amount, amountInt, signed } from "@/lib/format";
+import { amount, amountInt, pct, signed } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // Chart theme for recharts through shadcn Chart (DESIGN.md section 9). Charts take colours from
@@ -29,11 +29,20 @@ export const chartTheme = {
     tickFormatter: (v: number) => amountInt(v),
   },
   line: { strokeWidth: 2.25, type: "monotone" as const, dot: false },
-  activeDot: { r: 4.5, strokeWidth: 2.5, stroke: "var(--card)" },
-  cursor: { stroke: "var(--foreground)", strokeOpacity: 0.25, strokeDasharray: "4 4" },
+  activeDot: { r: 5, strokeWidth: 2.5, stroke: "var(--card)" },
+  /** One solid hairline that snaps to the nearest point (the crosshair). */
+  cursor: { stroke: "var(--foreground)", strokeOpacity: 0.38, strokeWidth: 1 },
+  /** Bars: a soft band behind the hovered month. */
+  barCursor: { fill: "var(--foreground)", fillOpacity: 0.05 },
   bar: { radius: [5, 5, 0, 0] as [number, number, number, number] },
   barHorizontal: { radius: [0, 7, 7, 0] as [number, number, number, number] },
 } as const;
+
+/** Colour of a value line over the shown range: green when it ends higher than it started, red when
+ *  lower, the accent when flat. */
+export function trendStroke(trend: "gain" | "loss" | "flat"): string {
+  return trend === "gain" ? "var(--gain)" : trend === "loss" ? "var(--loss)" : "var(--primary)";
+}
 
 /** Recharts animation must be off under reduced motion. */
 export function useReducedMotion(): boolean {
@@ -73,23 +82,24 @@ export function lastPointDot(lastIndex: number, color: string) {
 
 interface TooltipPayloadItem {
   value?: number | string;
+  dataKey?: string | number;
   payload?: Record<string, unknown>;
 }
 
 export interface MoneyTooltipProps {
-  /** The chart data, used to find the previous point. */
+  /** The chart data, used to find the first point of the range. */
   data: ReadonlyArray<Record<string, unknown>>;
   /** Key of the plotted value in each data row. */
   dataKey: string;
   /** Key of the x value in each data row. */
   xKey: string;
-  /** Formats the x value for the tooltip title (the period). */
+  /** Formats the x value for the tooltip title (the date). */
   formatLabel?: (x: unknown) => string;
   currency?: string;
 }
 
-/** Tooltip content: the period, the amount with CHF in body weight 600, and the change vs the
- *  previous point in gain or loss. Glass-strong, radius 12. Use as `<Tooltip content={<MoneyTooltipContent ... />} />`. */
+/** Tooltip content: the date, the amount (strong) and the change since the start of the shown range
+ *  in gain or loss, with its percentage. Fixed width so it never resizes while the pointer moves. */
 export function MoneyTooltipContent({
   data,
   dataKey,
@@ -103,28 +113,86 @@ export function MoneyTooltipContent({
   const row = payload[0].payload;
   const value = Number(payload[0].value);
   if (!row || Number.isNaN(value)) return null;
-  const i = data.indexOf(row);
-  const prev = i > 0 ? Number(data[i - 1][dataKey]) : undefined;
-  const change = prev !== undefined && !Number.isNaN(prev) ? value - prev : undefined;
+  const first = data.length ? Number(data[0][dataKey]) : NaN;
+  const isFirst = data[0] === row;
+  const change = !isFirst && !Number.isNaN(first) ? value - first : undefined;
+  const fraction = change !== undefined && first > 0 ? change / first : undefined;
   return (
-    <div className="glass glass-strong grid gap-1 rounded-lg px-2.5 py-2">
+    <div className="glass glass-strong grid min-w-[168px] gap-0.5 rounded-xl px-3 py-2.5">
       <div className="type-caption text-muted-foreground">{formatLabel(row[xKey])}</div>
-      <div className="type-body font-semibold tabular-nums text-foreground">
-        <span className="mr-1 text-muted-foreground">{currency}</span>
+      <div className="text-[15px] font-[640] tabular-nums text-foreground">
+        <span className="mr-1 text-[12px] font-medium text-muted-foreground">{currency}</span>
         {amount(value)}
       </div>
       {change !== undefined && (
-        <div className={cn("type-caption tabular-nums", change > 0 ? "text-gain" : change < 0 ? "text-loss" : "text-muted-foreground")}>
-          {signed(change)}
+        <div className="flex items-baseline gap-1.5 type-caption tabular-nums">
+          <span className={cn("font-semibold", change > 0 ? "text-gain" : change < 0 ? "text-loss" : "text-muted-foreground")}>
+            {signed(change)}{fraction !== undefined ? ` (${pct(fraction)})` : ""}
+          </span>
+          <span className="text-muted-foreground">since {formatLabel(data[0][xKey])}</span>
         </div>
       )}
     </div>
   );
 }
 
-/** Tooltip element with the dashed cursor and the money content. */
+/** Shared tooltip behaviour: no slide animation, pinned to the top of the plot so it only moves
+ *  sideways with the crosshair, never up and down with the line. */
+export const steadyTooltip = {
+  isAnimationActive: false,
+  position: { y: 0 },
+  offset: 16,
+  allowEscapeViewBox: { x: false, y: true },
+  wrapperStyle: { zIndex: 5, pointerEvents: "none" as const },
+} as const;
+
+/** Tooltip element with the crosshair and the money content. */
 export function MoneyTooltip(props: MoneyTooltipProps) {
-  return <Tooltip cursor={chartTheme.cursor} content={<MoneyTooltipContent {...props} />} />;
+  return <Tooltip cursor={chartTheme.cursor} {...steadyTooltip} content={<MoneyTooltipContent {...props} />} />;
+}
+
+/** Tooltip for stacked bars: the month, its total, then every series at that month (largest first). */
+export function StackTooltipContent({
+  series,
+  labelKey,
+  totalKey = "total",
+  note,
+  active,
+  payload,
+}: {
+  series: ReadonlyArray<{ key: string; label: string; color: string }>;
+  labelKey: string;
+  totalKey?: string;
+  /** Extra line for a row, e.g. "Still running". */
+  note?: (row: Record<string, unknown>) => string | undefined;
+  active?: boolean;
+  payload?: TooltipPayloadItem[];
+}) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0].payload;
+  if (!row) return null;
+  const items = series
+    .map((s) => ({ ...s, value: Number(row[s.key] ?? 0) }))
+    .filter((s) => s.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const extra = note?.(row);
+  return (
+    <div className="glass glass-strong grid min-w-[200px] gap-1.5 rounded-xl px-3 py-2.5">
+      <div className="flex items-baseline justify-between gap-4">
+        <span className="type-caption text-muted-foreground">{String(row[labelKey])}{extra ? `, ${extra}` : ""}</span>
+        <span className="text-[14px] font-[640] tabular-nums">{amount(Number(row[totalKey] ?? 0))}</span>
+      </div>
+      <ul className="grid gap-1">
+        {items.map((s) => (
+          <li key={s.key} className="grid grid-cols-[12px_1fr_auto] items-center gap-2 type-caption">
+            <span className="h-0.5 w-3 rounded-full" style={{ background: s.color }} aria-hidden="true" />
+            <span className="truncate text-muted-foreground">{s.label}</span>
+            <span className="font-semibold tabular-nums text-foreground">{amount(s.value)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export interface TableColumn<Row> {
@@ -207,4 +275,4 @@ export function ChartFrame<Row extends Record<string, unknown>>({
 }
 
 // Re-exports so screens import everything chart-related from one place.
-export { Area, CartesianGrid, XAxis, YAxis };
+export { Area, CartesianGrid, Tooltip, XAxis, YAxis };

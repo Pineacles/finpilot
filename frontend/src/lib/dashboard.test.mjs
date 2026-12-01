@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { balanceDomain, balanceLineType, NET_WORTH_DAYS, budgetStatus, monthChange, moveEntry, nextSpan, paceBar, parseLayout, splitShares } from "./dashboard.ts";
+import { balanceDomain, balanceLineType, NET_WORTH_DAYS, budgetStatus, monthChange, moveEntry, nextSpan, paceBar, monthTicks, parseLayout, splitShares } from "./dashboard.ts";
 
 test("month change is measured from the last value before the 1st", () => {
   const pts = [{ date: "2026-10-30", net_worth: 80000 }, { date: "2026-10-31", net_worth: 82000 }, { date: "2026-11-05", net_worth: 83000 }];
@@ -82,4 +82,12 @@ test("net worth ranges map to API days within the limit", () => {
 test("month change on a daily series uses the closing balance of the last day before the 1st", () => {
   const pts = [{ date: "2026-10-30", net_worth: 5000 }, { date: "2026-10-31", net_worth: 100 }, { date: "2026-11-01", net_worth: 100 }, { date: "2026-11-05", net_worth: 5100 }];
   assert.equal(monthChange(pts, 5100, "2026-11-12").change, 5000);
+});
+
+test("month ticks: the first date of each month, thinned to at most `max`", () => {
+  const dates = ["2026-07-01", "2026-07-15", "2026-08-02", "2026-08-20", "2026-09-01", "2026-10-03", "2026-11-01", "2026-12-01"];
+  assert.deepEqual(monthTicks(dates), ["2026-07-01", "2026-08-02", "2026-09-01", "2026-10-03", "2026-11-01", "2026-12-01"]);
+  assert.deepEqual(monthTicks(dates, 3), ["2026-07-01", "2026-09-01", "2026-11-01"]);
+  assert.deepEqual(monthTicks([]), []);
+  assert.deepEqual(monthTicks(["2026-12-01T10:00:00", "2026-12-01T11:00:00"]), ["2026-12-01T10:00:00"]);
 });

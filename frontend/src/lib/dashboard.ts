@@ -122,3 +122,17 @@ export function balanceDomain(values: readonly number[]): [number, number] {
   const hi = Math.max(...values);
   return [Math.min(0, lo), hi > 0 ? hi : 0 === Math.min(0, lo) ? 1 : 0];
 }
+
+/** X-axis ticks for a dated series: the first point of each month (never the same month twice),
+ *  thinned evenly to at most `max` labels. */
+export function monthTicks(dates: ReadonlyArray<string>, max = 7): string[] {
+  const firsts: string[] = [];
+  let last = "";
+  for (const d of dates) {
+    const m = d.slice(0, 7);
+    if (m !== last) { firsts.push(d); last = m; }
+  }
+  if (firsts.length <= max) return firsts;
+  const step = Math.ceil(firsts.length / max);
+  return firsts.filter((_, i) => i % step === 0);
+}

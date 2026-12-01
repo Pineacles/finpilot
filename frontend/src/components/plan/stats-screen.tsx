@@ -12,12 +12,13 @@ import { CardHeading } from "@/components/fp/card-heading";
 import { EmptyState } from "@/components/fp/empty-state";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
-import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, useReducedMotion } from "@/components/fp/chart";
+import { StatsSkeleton } from "@/components/fp/page-skeletons";
+import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, chartTheme, steadyTooltip, trendStroke } from "@/components/fp/chart";
 import { screensApi } from "@/lib/api";
-import { amount, amountInt, signed } from "@/lib/format";
+import { amount, amountInt, fullDate, signed } from "@/lib/format";
 import { categoryBars, monthLong, monthShort, stackMonths } from "@/lib/plan";
-import { niceScale } from "@/lib/portfolio";
-import { balanceDomain, balanceLineType } from "@/lib/dashboard";
+import { niceScale, rangeTrend } from "@/lib/portfolio";
+import { balanceDomain, balanceLineType, monthTicks } from "@/lib/dashboard";
 import { toneVar } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 
@@ -33,7 +34,7 @@ function CategoryBars({ months }: { months: NonNullable<ReturnType<typeof useSpe
   const total = bars.reduce((s, b) => s + b.total, 0);
   return (
     <Card>
-      <CardHeading icon={PieChart} title="Spending by category" description={`${monthLong(cur.month)}${cur.running ? " so far" : ""}`} />
+      <CardHeading icon={PieChart} kind="bank" title="Spending by category" description={`${monthLong(cur.month)}${cur.running ? " so far" : ""}`} />
       <CardContent className="flex flex-col gap-3">
         {bars.length === 0 ? (
           <EmptyState icon={PieChart} title="Nothing spent yet this month" description="Bars appear as purchases come in." />
@@ -78,15 +79,14 @@ function useSpending(n: number) {
 }
 
 function PerMonth({ data }: { data: NonNullable<ReturnType<typeof useSpending>["data"]> }) {
-  const reduced = useReducedMotion();
   const { series, rows } = useMemo(() => stackMonths(data.months, 5), [data]);
   const config = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: toneVar(s.tone ?? -1) }]));
-  const chartRows: Record<string, string | number | boolean>[] = rows.map((r) => ({ ...r, label: monthShort(r.month) }));
+  const chartRows: Record<string, string | number | boolean>[] = rows.map((r) => ({ ...r, label: monthShort(r.month), longLabel: `${monthLong(r.month)} ${r.month.slice(0, 4)}` }));
   const running = data.months.find((m) => m.running);
   const hasData = data.months.some((m) => m.total > 0);
   return (
     <Card>
-      <CardHeading icon={BarChart3} title="Spending per month" />
+      <CardHeading icon={BarChart3} kind="bank" title="Spending per month" />
       <CardContent className="flex flex-col gap-3">
         {!hasData ? <EmptyState icon={BarChart3} title="No spending in this period" /> : (
           <ChartFrame
@@ -100,8 +100,13 @@ function PerMonth({ data }: { data: NonNullable<ReturnType<typeof useSpending>["
               <CartesianGrid {...chartTheme.grid} />
               <XAxis dataKey="label" {...chartTheme.xAxis} />
               <YAxis {...chartTheme.yAxis} />
+              <Tooltip
+                cursor={chartTheme.barCursor}
+                {...steadyTooltip}
+                content={<StackTooltipContent series={series.map((s) => ({ key: s.key, label: s.label, color: toneVar(s.tone ?? -1) }))} labelKey="longLabel" note={(r) => (r.running ? "so far" : undefined)} />}
+              />
               {series.map((s, i) => (
-                <Bar key={s.key} dataKey={s.key} stackId="m" fill={toneVar(s.tone ?? -1)} stroke="var(--card)" strokeWidth={1} radius={i === series.length - 1 ? chartTheme.bar.radius : 0} isAnimationActive={!reduced}>
+                <Bar key={s.key} dataKey={s.key} stackId="m" fill={toneVar(s.tone ?? -1)} stroke="var(--card)" strokeWidth={1} radius={i === series.length - 1 ? chartTheme.bar.radius : 0} isAnimationActive={false}>
                   {chartRows.map((r) => <Cell key={String(r.month)} fillOpacity={r.running ? 0.55 : 1} />)}
                 </Bar>
               ))}
@@ -118,34 +123,34 @@ function PerMonth({ data }: { data: NonNullable<ReturnType<typeof useSpending>["
 }
 
 function NetWorth({ months }: { months: Months }) {
-  const reduced = useReducedMotion();
   const q = useQuery({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]) });
   const rows = (q.data?.points ?? []).map((p) => ({ date: p.date, net_worth: p.net_worth }));
   const scale = useMemo(() => niceScale([0, ...rows.map((r) => r.net_worth)]), [rows]);
   const first = q.data?.first_snapshot;
   const long = months !== "3";
+  const stroke = trendStroke(rangeTrend(rows.map((r) => r.net_worth)));
   return (
     <Card className="lg:col-span-2">
-      <CardHeading icon={TrendingUp} title={`Net worth over ${months} months`} />
+      <CardHeading icon={TrendingUp} kind="worth" title={`Net worth over ${months} months`} />
       <CardContent className="flex flex-col gap-3">
         {q.isLoading ? <LoadingBlock><Skeleton className="h-[260px]" /></LoadingBlock> : q.isError || rows.length < 2 ? (
           q.isError ? <ErrorState title="Net worth could not be loaded" onRetry={() => q.refetch()} /> : <EmptyState icon={TrendingUp} title="Net worth appears once there are two days of data" />
         ) : (
           <>
             <ChartFrame
-              config={{ net_worth: { label: "Net worth", color: "var(--primary)" } }}
+              config={{ net_worth: { label: "Net worth", color: stroke } }}
               label={`Net worth from ${rows[0].date} to ${rows[rows.length - 1].date}, from ${amountInt(rows[0].net_worth)} to ${amountInt(rows[rows.length - 1].net_worth)} CHF.`}
               rows={rows}
               columns={[{ key: "date", label: "Date" }, { key: "net_worth", label: "Net worth (CHF)", numeric: true, format: (v) => amount(Number(v)) }]}
               chartClassName="h-[240px] aspect-auto md:h-[280px]"
             >
               <AreaChart data={rows} margin={chartTheme.margin}>
-                <AreaGradient id="nw" color="var(--primary)" />
+                <AreaGradient id="nw" color={stroke} />
                 <CartesianGrid {...chartTheme.grid} />
-                <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={40} tickFormatter={(d: string) => long ? monthShort(d.slice(0, 7)) : `${d.slice(8, 10)}.${d.slice(5, 7)}.`} />
+                <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={40} ticks={long ? monthTicks(rows.map((r) => r.date)) : undefined} tickFormatter={(d: string) => long ? monthShort(d.slice(0, 7)) : `${d.slice(8, 10)}.${d.slice(5, 7)}.`} />
                 <YAxis {...chartTheme.yAxis} domain={[balanceDomain(rows.map((r) => r.net_worth))[0], scale.domain[1]]} ticks={scale.ticks.filter((t) => t >= balanceDomain(rows.map((r) => r.net_worth))[0])} width={52} />
-                <MoneyTooltip data={rows} dataKey="net_worth" xKey="date" formatLabel={(d) => String(d)} />
-                <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke="var(--primary)" strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={chartTheme.activeDot} isAnimationActive={!reduced} />
+                <MoneyTooltip data={rows} dataKey="net_worth" xKey="date" formatLabel={(d) => fullDate(String(d))} />
+                <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke={stroke} strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={{ ...chartTheme.activeDot, fill: stroke }} isAnimationActive={false} />
               </AreaChart>
             </ChartFrame>
             {first && rows[0].date < first && <p className="type-caption text-muted-foreground">The portfolio counts as 0 before {first}, the day of its first snapshot, so the line before that date shows bank and card only.</p>}
@@ -166,7 +171,7 @@ export function StatsScreen() {
         <SegmentedControl<Months> aria-label="Period" value={months} onValueChange={setMonths} options={[{ value: "3", label: "3 months" }, { value: "6", label: "6 months" }, { value: "12", label: "12 months" }]} />
       </div>
       {spending.isLoading ? (
-        <LoadingBlock className="grid gap-4 lg:grid-cols-2"><Skeleton className="h-[380px] rounded-xl" /><Skeleton className="h-[380px] rounded-xl" /></LoadingBlock>
+        <StatsSkeleton withTabs={false} />
       ) : spending.isError || !spending.data ? (
         <ErrorState title="Spending could not be loaded" onRetry={() => spending.refetch()} />
       ) : (

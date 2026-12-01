@@ -12,7 +12,7 @@ import { Money } from "@/components/fp/money";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState } from "@/components/fp/states";
 import {
-  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, useReducedMotion,
+  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme,
 } from "@/components/fp/chart";
 import { HoldingChip } from "@/components/portfolio/holdings-list";
 import { amount, amountInt, dayMonth, fullDate, pctPoints, signed, time } from "@/lib/format";
@@ -134,7 +134,6 @@ export function HoldingCardSkeleton() {
 /** The selected holding: price and today, its own chart in the holding colour with your buys, sells and
  *  dividends in ink and your average cost dashed, the three position figures, the latest trades. */
 export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeChange, livePrice, onTrade }: HoldingCardProps) {
-  const reduced = useReducedMotion();
   const [hover, setHover] = useState<{ trade: TradeMarker; x: number; y: number } | null>(null);
 
   const points = useMemo(() => (detail ? detail.series.points.map((p) => ({ date: p.date, close: p.close })) : []), [detail]);
@@ -247,7 +246,7 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
                   fill={`url(#${gradientId})`}
                   dot={false}
                   activeDot={chartTheme.activeDot}
-                  isAnimationActive={!reduced}
+                  isAnimationActive={false}
                 />
                 {markers.map((m) => {
                   const y = points.find((p) => p.date === m.at)?.close;

@@ -4,10 +4,10 @@ import { Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TrendingUp } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { EmptyState } from "@/components/fp/empty-state";
-import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { ErrorState } from "@/components/fp/states";
+import { PortfolioSkeleton } from "@/components/fp/page-skeletons";
 import { Button } from "@/components/ui/button";
 import { PortfolioValueCard } from "@/components/portfolio/value-card";
 import { HoldingsList } from "@/components/portfolio/holdings-list";
@@ -100,11 +100,7 @@ function PortfolioScreen() {
 
   if (portfolio.isLoading) {
     return (
-      <LoadingBlock className="grid gap-4 lg:grid-cols-12">
-        <Skeleton className="h-[380px] rounded-xl lg:col-span-7" />
-        <Skeleton className="h-[640px] rounded-xl lg:col-span-5 lg:row-span-2" />
-        <Skeleton className="h-[300px] rounded-xl lg:col-span-7" />
-      </LoadingBlock>
+      <PortfolioSkeleton />
     );
   }
   if (portfolio.isError || !data || !totals) {
@@ -142,7 +138,7 @@ function PortfolioScreen() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-12">
           <div className="lg:col-span-7">
-            <PortfolioValueCard value={totals.value} currency={currency} timeline={timeline.data ?? []} day={totals.day} total={totals.total} today={zurichDay(new Date())} />
+            <PortfolioValueCard value={totals.value} currency={currency} timeline={timeline.data ?? []} timelineLoading={timeline.isLoading} day={totals.day} total={totals.total} today={zurichDay(new Date())} />
           </div>
           <div className="lg:col-span-7 lg:row-start-2">
             <HoldingsList positions={positions} live={livePrices} flashes={flashes} selected={selected} onSelect={select} />
@@ -175,7 +171,7 @@ function PortfolioScreen() {
 
 export default function PortfolioPage() {
   return (
-    <Suspense>
+    <Suspense fallback={<PortfolioSkeleton />}>
       <PortfolioScreen />
     </Suspense>
   );

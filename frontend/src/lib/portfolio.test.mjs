@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   byWeight, dayTotals, inRange, latestTrades, liveTotal, niceDomain, niceScale, placeMarkers, rangeStart, selectHolding,
-  tickerShort, totalReturn, closeLine, groupHoldings, instrumentGroup,
+  tickerShort, totalReturn, closeLine, groupHoldings, instrumentGroup, rangeTrend,
 } from "./portfolio.ts";
 
 const pos = [
@@ -177,3 +177,10 @@ test("holding groups: no empty groups, a holding without a rate stays out of the
   assert.deepEqual(groupHoldings([]), []);
 });
 
+test("range trend: up is gain, down is loss, flat or too short is flat", () => {
+  assert.equal(rangeTrend([10, 8, 12]), "gain");
+  assert.equal(rangeTrend([10, 14, 9]), "loss");
+  assert.equal(rangeTrend([10, 12, 10]), "flat");
+  assert.equal(rangeTrend([10]), "flat");
+  assert.equal(rangeTrend([]), "flat");
+});

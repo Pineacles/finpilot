@@ -275,3 +275,10 @@ export function groupHoldings<T extends Groupable>(positions: ReadonlyArray<T>):
     }];
   });
 }
+
+/** Direction over the shown range, for the line colour: gain when the last value is above the first. */
+export function rangeTrend(values: ReadonlyArray<number>): "gain" | "loss" | "flat" {
+  if (values.length < 2) return "flat";
+  const d = values[values.length - 1] - values[0];
+  return d > 0 ? "gain" : d < 0 ? "loss" : "flat";
+}
