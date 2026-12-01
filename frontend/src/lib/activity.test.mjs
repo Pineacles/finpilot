@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  chipCounts, filterActivity, groupActivity, initial, isTransfer, monthTotals, monthsIn, parseAmount, rowState, splitIsValid, EMPTY_FILTER,
+  chipCounts, filterActivity, matchesSearch, groupActivity, initial, isTransfer, monthTotals, monthsIn, parseAmount, rowState, splitIsValid, EMPTY_FILTER,
 } from "./activity.ts";
 
 const base = { account_id: "a1", currency: "CHF", original_amount: null, original_currency: null, category_id: "c1", category_name: "Groceries", parent_category_name: null, notes: null, external_ref: null, created_at: "2026-11-12T10:00:00Z", amount_estimated: false, needs_review: false };
@@ -84,4 +84,11 @@ test("amounts accept a dot or a comma", () => {
   assert.equal(parseAmount("1'234.5"), 1234.5);
   assert.ok(Number.isNaN(parseAmount("abc")));
   assert.ok(Number.isNaN(parseAmount("")));
+});
+
+test("search also matches what the bank sent", () => {
+  const t = { merchant: "Swisscom", amount: -10, notes: null, category_name: null, parent_category_name: null, status: "booked", merchant_raw: "SWISSCHARGE AG", description: "Kartenzahlung\nZUERICH", counterparty_name: "SwissCharge AG", date: "2026-11-05", account_id: "a" };
+  assert.equal(matchesSearch(t, "swisscharge"), true);
+  assert.equal(matchesSearch(t, "zuerich"), true);
+  assert.equal(matchesSearch(t, "nothing"), false);
 });

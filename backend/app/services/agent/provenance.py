@@ -20,6 +20,7 @@ from app.models.ledger import ImportBatch, Notification, Transaction
 from app.schemas.agent import (
     AgentTransactionDetail,
     BankText,
+    DashboardTransactionDetail,
     LookupResult,
     MergeEvent,
     Provenance,
@@ -177,10 +178,18 @@ async def get_detail(db: AsyncSession, user_id: str, transaction_id: str) -> Age
     row = await get_owned(db, Transaction, user_id, transaction_id)
     return AgentTransactionDetail(
         **base.model_dump(),
-        bank=await _bank_text(db, row),
         provenance=await provenance_of(db, row),
         splits=await transaction_splits.list_splits(db, user_id, transaction_id),
     )
+
+
+async def get_dashboard_detail(
+    db: AsyncSession, user_id: str, transaction_id: str
+) -> DashboardTransactionDetail:
+    """`get_detail` plus the bank's own text, for the owner's detail sheet only."""
+    detail = await get_detail(db, user_id, transaction_id)
+    row = await get_owned(db, Transaction, user_id, transaction_id)
+    return DashboardTransactionDetail(**detail.model_dump(), bank=await _bank_text(db, row))
 
 
 async def lookup(db: AsyncSession, user_id: str, ids: Sequence[str]) -> LookupResult:

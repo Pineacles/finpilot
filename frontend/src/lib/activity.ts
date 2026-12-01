@@ -44,6 +44,9 @@ export function matchesSearch(t: ActivityItem, query: string): boolean {
   const numeric = q.replace(/[−']/g, (c) => (c === "−" ? "-" : "")).replace(",", ".");
   return (
     t.merchant.toLowerCase().includes(q) ||
+    (t.merchant_raw ?? "").toLowerCase().includes(q) ||
+    (t.description ?? "").toLowerCase().includes(q) ||
+    (t.counterparty_name ?? "").toLowerCase().includes(q) ||
     (t.notes ?? "").toLowerCase().includes(q) ||
     (t.category_name ?? "").toLowerCase().includes(q) ||
     (t.parent_category_name ?? "").toLowerCase().includes(q) ||

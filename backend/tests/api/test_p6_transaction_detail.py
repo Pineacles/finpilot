@@ -94,3 +94,43 @@ async def test_search_matches_description_and_counterparty(db, auth_client):
         got = (await auth_client.get("/api/dashboard/transactions", params={"search": term})).json()
         assert [t["id"] for t in got] == [txn_id], term
     assert (await auth_client.get("/api/dashboard/transactions", params={"search": "nomatch"})).json() == []
+
+
+RAW_FIELDS = {"description", "merchant_raw", "counterparty_name", "counterparty_iban", "bank"}
+
+
+def _keys(node: object) -> set[str]:
+    if isinstance(node, dict):
+        return set(node) | {k for v in node.values() for k in _keys(v)}
+    if isinstance(node, list):
+        return {k for v in node for k in _keys(v)}
+    return set()
+
+
+async def test_agent_facing_output_never_carries_the_banks_text(db, agent_client):
+    """Bank-controlled text could be a prompt injection; only the owner's dashboard gets it."""
+    c = await agent_client("read")
+    txn_id = await _bank_txn(db, c.user.id)
+    for path in (
+        "/api/agent/transactions",
+        f"/api/agent/transactions/{txn_id}",
+        "/api/agent/overview",
+    ):
+        resp = await c.get(path)
+        assert resp.status_code == 200, path
+        assert not (_keys(resp.json()) & RAW_FIELDS), path
+        assert "SWISSCHARGE AG ZUERICH" not in resp.text, path
+    lookup = await c.post("/api/agent/transactions/lookup", json={"transaction_ids": [txn_id]})
+    assert not (_keys(lookup.json()) & RAW_FIELDS) and "SWISSCHARGE AG" not in lookup.text
+
+
+async def test_dashboard_list_cuts_long_bank_text(db, auth_client):
+    uid = auth_client.user.id
+    txn_id = await _bank_txn(db, uid)
+    row = await db.get(Transaction, txn_id)
+    row.description = "x" * 5000
+    await db.flush()
+    listed = (await auth_client.get("/api/dashboard/transactions")).json()
+    assert len(listed[0]["description"]) == 400
+    full = (await auth_client.get(f"/api/dashboard/transactions/{txn_id}")).json()
+    assert len(full["bank"]["description"]) == 5000  # the detail sheet shows all of it

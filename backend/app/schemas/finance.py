@@ -2,7 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.money import MoneyIn, MoneyOut, default_currency
 
@@ -58,10 +58,6 @@ class TransactionResponse(BaseModel):
     account_id: str
     date: date
     merchant: str
-    # What the bank sent, so a list row can show the raw text under the cleaned name.
-    description: str = ""
-    merchant_raw: str | None = None
-    counterparty_name: str | None = None
     amount: MoneyOut
     currency: str
     original_amount: MoneyOut | None
@@ -83,6 +79,21 @@ class TransactionResponse(BaseModel):
     bulk_skipped_split: int = 0
 
     model_config = {"from_attributes": True}
+
+
+class ActivityTransactionResponse(TransactionResponse):
+    """The dashboard list row: the base row plus the bank's own text (cut short) for the muted second
+    line. Dashboard only. The base `TransactionResponse` reaches the agent, MCP and LLM paths and must
+    never carry text a bank or a payer controls."""
+
+    description: str = ""
+    merchant_raw: str | None = None
+    counterparty_name: str | None = None
+
+    @field_validator("description", "merchant_raw", "counterparty_name", mode="before")
+    @classmethod
+    def _cut(cls, v: object) -> object:
+        return v[:400] if isinstance(v, str) else v
 
 
 class TransactionUpdate(BaseModel):

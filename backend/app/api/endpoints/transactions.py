@@ -8,8 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
-from app.schemas.agent import AgentTransactionDetail
+from app.schemas.agent import DashboardTransactionDetail
 from app.schemas.finance import (
+    ActivityTransactionResponse,
     CategoryCreate,
     CategoryResponse,
     CategoryUpdate,
@@ -26,7 +27,7 @@ from app.services.transaction_service import TransactionFilter, TransactionNotFo
 router = APIRouter(prefix="/api/dashboard", tags=["transactions"])
 
 
-@router.get("/transactions", response_model=list[TransactionResponse])
+@router.get("/transactions", response_model=list[ActivityTransactionResponse])
 async def list_transactions(
     category_id: str | None = None,
     from_date: date | None = None,
@@ -34,7 +35,7 @@ async def list_transactions(
     search: str | None = None,
     status: Literal["pending", "booked", "void"] | None = None,
     kind: Literal["regular", "transfer", "settlement", "adjustment"] | None = None,
-    category_source: Literal["rule", "merchant", "history", "classifier", "ai", "agent", "user"]
+    category_source: Literal["rule", "merchant", "history", "classifier", "ai", "agent", "user", "trip"]
     | None = None,
     needs_review: bool | None = None,
     estimated: bool | None = None,
@@ -54,10 +55,12 @@ async def list_transactions(
         needs_review=needs_review,
         estimated=estimated,
     )
-    return await transaction_service.list_transactions(db, user.id, flt=flt, limit=limit, offset=offset)
+    return await transaction_service.list_transactions(
+        db, user.id, flt=flt, limit=limit, offset=offset, with_bank_text=True
+    )
 
 
-@router.get("/transactions/{transaction_id}", response_model=AgentTransactionDetail)
+@router.get("/transactions/{transaction_id}", response_model=DashboardTransactionDetail)
 async def get_transaction(
     transaction_id: str,
     user: User = Depends(get_current_user),
@@ -65,7 +68,7 @@ async def get_transaction(
 ):
     """One transaction with its provenance (where it came from), for the detail sheet and the review
     queue. Includes deleted ones; 404 for an unknown id or another user's."""
-    return await provenance.get_detail(db, user.id, transaction_id)
+    return await provenance.get_dashboard_detail(db, user.id, transaction_id)
 
 
 @router.post("/transactions", response_model=TransactionResponse)

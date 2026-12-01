@@ -359,8 +359,14 @@ class AgentTransactionDetail(TransactionResponse):
     """A transaction as the lists show it plus where it came from and how it is split."""
 
     provenance: Provenance
-    bank: BankText | None = None
     splits: list[SplitOut] = Field(default_factory=list)  # empty = not split
+
+
+class DashboardTransactionDetail(AgentTransactionDetail):
+    """The detail sheet's answer: the agent's detail plus what the bank sent. Dashboard only: the
+    agent and LLM paths never get bank-controlled text through `AgentTransactionDetail`."""
+
+    bank: BankText | None = None
 
 
 class TransactionLookup(BaseModel):

@@ -20,7 +20,13 @@ from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
 from app.models.ledger import Transaction, TransactionSplit
-from app.schemas.finance import CategoryUpdate, TransactionCreate, TransactionResponse, TransactionUpdate
+from app.schemas.finance import (
+    ActivityTransactionResponse,
+    CategoryUpdate,
+    TransactionCreate,
+    TransactionResponse,
+    TransactionUpdate,
+)
 from app.services import colors
 from app.services.merchant_patterns import set_patterns
 from app.services.ownership import NotOwnedError, check_owned, get_owned, get_owned_many
@@ -126,6 +132,7 @@ async def list_transactions(
     offset: int = 0,
     include_void: bool = False,
     flt: TransactionFilter | None = None,
+    with_bank_text: bool = False,
 ) -> list[TransactionResponse]:
     """List transactions for a user, newest first (date, then id, so paging never skips or repeats a
     row). Void rows (expired or contradicted pending rows, soft-deleted rows, kept for audit) are hidden
@@ -155,7 +162,9 @@ async def list_transactions(
     result = await db.execute(query)
 
     return await _with_split_counts(
-        db, user_id, [_response(txn, cat, parent_cat) for txn, cat, parent_cat in result.all()]
+        db,
+        user_id,
+        [_response(txn, cat, parent_cat, with_bank_text) for txn, cat, parent_cat in result.all()],
     )
 
 
@@ -201,8 +210,11 @@ async def create_transaction(
     return TransactionResponse.model_validate(txn)
 
 
-def _response(txn: Transaction, cat: Category | None, parent: Category | None) -> TransactionResponse:
-    r = TransactionResponse.model_validate(txn)
+def _response(
+    txn: Transaction, cat: Category | None, parent: Category | None, with_bank_text: bool = False
+) -> TransactionResponse:
+    """`with_bank_text` (dashboard lists only) adds what the bank sent; every other caller gets the base row."""
+    r = (ActivityTransactionResponse if with_bank_text else TransactionResponse).model_validate(txn)
     r.category_name = cat.name if cat else None
     r.parent_category_name = parent.name if parent else None
     return r
