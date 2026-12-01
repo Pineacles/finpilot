@@ -9,8 +9,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Protocol
 
-from app.connectors.base import LiveConnector, ParseError, StatementConnector
+from app.connectors.base import LiveConnector, ParseError, ParseOptions, StatementConnector
 from app.connectors.generic_csv import GenericCsv
+from app.connectors.pdf_sandbox import extract_pages
 from app.connectors.postfinance_csv import PostfinanceCsv
 from app.connectors.postfinance_pdf import PostfinancePdf
 from app.connectors.valiant_camt053 import ValiantCamt053
@@ -18,6 +19,7 @@ from app.connectors.valiant_csv import ValiantCsv
 from app.connectors.valiant_mail import ValiantMail
 from app.connectors.viseca_csv import VisecaCsv
 from app.connectors.viseca_notification import VisecaNotification
+from app.connectors.viseca_pdf import VisecaPdf
 
 SNIFF_BYTES = 8192
 MIN_SNIFF_SCORE = 0.5
@@ -33,6 +35,7 @@ STATEMENT_CONNECTORS: tuple[StatementConnector, ...] = (
     VisecaCsv(),
     PostfinanceCsv(),
     ValiantCsv(),
+    VisecaPdf(),
     PostfinancePdf(),
     GenericCsv(),
 )
@@ -65,6 +68,31 @@ def sniff(filename: str, head: bytes, settings: _HasDisabled) -> StatementConnec
     best_score = 0.0
     for connector in enabled_statement_connectors(settings):
         score = connector.sniff(filename, head[:SNIFF_BYTES])
+        if score > best_score:
+            best, best_score = connector, score
+    return best if best_score >= MIN_SNIFF_SCORE else None
+
+
+def sniff_file(filename: str, data: bytes, settings: _HasDisabled) -> StatementConnector | None:
+    """`sniff` for a whole file. The head of a PDF says nothing about its layout, so a PDF is read
+    (in the sandboxed extractor) and the connectors that can score text
+    (`sniff_text`) judge it; the others keep their head score. A Viseca bill therefore never falls
+    to the PostFinance parser, which claims every PDF by its head."""
+    head = data[:SNIFF_BYTES]
+    if not head.startswith(b"%PDF"):
+        return sniff(filename, head, settings)
+    connectors = enabled_statement_connectors(settings)
+    if not any(hasattr(c, "sniff_text") for c in connectors):
+        return sniff(filename, head, settings)
+    try:
+        text = "\n".join(extract_pages(data, ParseOptions().max_pdf_pages))
+    except ParseError:
+        return sniff(filename, head, settings)
+    best: StatementConnector | None = None
+    best_score = 0.0
+    for connector in connectors:
+        scorer = getattr(connector, "sniff_text", None)
+        score = scorer(text) if scorer is not None else connector.sniff(filename, head)
         if score > best_score:
             best, best_score = connector, score
     return best if best_score >= MIN_SNIFF_SCORE else None

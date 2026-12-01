@@ -90,10 +90,10 @@ def _select_connector(filename: str, data: bytes, connector_code: str | None) ->
             return registry.get_statement_connector(connector_code, settings)
     except ParseError as exc:
         raise Invalid(str(exc)) from exc
-    found = registry.sniff(filename, data[: registry.SNIFF_BYTES], settings)
+    found = registry.sniff_file(filename, data, settings)
     if found is None:
         raise UnsupportedFormat(
-            "Unsupported file format. Use Valiant CSV, PostFinance CSV/PDF, or camt.053 XML."
+            "Unsupported file format. Use Valiant CSV, PostFinance CSV/PDF, Viseca CSV or bill PDF, or camt.053 XML."
         )
     return found
 

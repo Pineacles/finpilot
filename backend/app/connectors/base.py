@@ -112,6 +112,12 @@ class AccountHint(BaseModel, frozen=True):
     iban: str | None = None
     card_last4: str | None = None
     label: str | None = None
+    # A product name the account gets when a statement creates it ("Cumulus Visa"), else a generic one.
+    name: str | None = None
+    # Card bills: where the bill is paid to (creditor IBAN) and the payment reference of the card
+    # account (digits only). They let a bank debit be recognised as this card's bill.
+    settlement_iban: str | None = None
+    settlement_reference: str | None = None
 
 
 class StatementLine(BaseModel, frozen=True):
@@ -123,10 +129,13 @@ class StatementLine(BaseModel, frozen=True):
     currency: str
     original_amount: Decimal | None = None  # same sign as `amount`
     original_currency: str | None = None
+    fx_rate: Decimal | None = None  # CHF per unit of `original_currency`, as the issuer printed it
     description: str
     merchant_raw: str | None = None
     counterparty_name: str | None = None
     counterparty_iban: str | None = None
+    # Structured creditor reference (QR reference or ISO creditor reference) of a payment, spaces removed.
+    creditor_ref: str | None = None
     card_last4: str | None = None
     bank_tx_code: str | None = None  # e.g. PMNT/CCRD/POSD
     hint_kind: TxnKind | None = None  # settlement for "Ihre Zahlung"
@@ -143,6 +152,9 @@ class ParsedStatement(BaseModel, frozen=True):
     closing_balance: Decimal | None
     lines: list[StatementLine]
     warnings: list[str] = []
+    # Facts of the statement that no ledger column holds (a card bill's due date, limit and minimum).
+    # Never an account number, a merchant or an IBAN: the report that stores it is logged.
+    meta: dict[str, str] = {}
 
 
 class LiveEvent(BaseModel, frozen=True):

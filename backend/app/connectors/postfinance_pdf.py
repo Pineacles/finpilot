@@ -25,6 +25,7 @@ from app.connectors.base import (
     StatementLine,
 )
 from app.connectors.pdf_sandbox import extract_pages
+from app.connectors.viseca_pdf import is_viseca_text
 from app.core.money import parse_amount
 
 _DATE_FORMAT = ("%d.%m.%y",)
@@ -63,10 +64,19 @@ class PostfinancePdf:
             return 0.6  # the layout cannot be told from the head; parse() rejects other PDFs
         return 0.1 if filename.lower().endswith(".pdf") else 0.0
 
+    def sniff_text(self, text: str) -> float:
+        """The page text decides: a Viseca bill is never this connector's, any other PDF still is
+        (parse() then refuses what it cannot read, with its own message)."""
+        return 0.0 if is_viseca_text(text) else 0.6
+
     def parse(self, data: bytes, options: ParseOptions) -> list[ParsedStatement]:
         check_size(data, options)
         pages = _page_texts(data, options)
         sample = "\n".join(pages[:2])
+        if is_viseca_text(sample):
+            raise ParseError(
+                "This is a Viseca card bill; it needs the Viseca bill import, not the PostFinance one"
+            )
         lines = [line.strip() for page in pages for line in page.split("\n")]
         if len(lines) > options.max_rows:
             raise ParseError(f"The PDF has too many text lines (limit {options.max_rows})")
