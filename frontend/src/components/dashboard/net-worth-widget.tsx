@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Area, AreaChart, XAxis, YAxis } from "recharts";
 import { Wallet } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,7 +10,8 @@ import { ChangePill } from "@/components/fp/change-pill";
 import { AreaGradient, ChartFrame, MoneyTooltip, chartTheme, lastPointDot, useReducedMotion } from "@/components/fp/chart";
 import { ErrorState } from "@/components/fp/states";
 import { Money } from "@/components/fp/money";
-import { monthChange, splitShares } from "@/lib/dashboard";
+import { balanceDomain, balanceLineType, monthChange, NET_WORTH_DAYS, splitShares, type NetWorthRange } from "@/lib/dashboard";
+import { SegmentedControl } from "@/components/fp/segmented-control";
 import { accountTone, toneVar, type ToneSlot } from "@/lib/tone";
 import { amount, amountInt, dayMonth, pct, zurichDay } from "@/lib/format";
 import { useOverviewQuery } from "@/hooks/queries";
@@ -27,7 +28,10 @@ const PARTS: { key: "bank" | "depot" | "card"; label: string; tone: ToneSlot }[]
 /** The loud figure of the screen: net worth, this month's change, a 6-month line and the split bar. */
 export function NetWorthWidget() {
   const overview = useOverviewQuery();
-  const series = useNetWorthQuery(183);
+  const [range, setRange] = useState<NetWorthRange>("6M");
+  const series = useNetWorthQuery(NET_WORTH_DAYS[range]);
+  // The month change always reads the daily 6-month series, so a downsampled "all" cannot skew it.
+  const recent = useNetWorthQuery(NET_WORTH_DAYS["6M"]);
   const points = series.data?.points;
   const today = zurichDay(new Date());
 
@@ -41,13 +45,13 @@ export function NetWorthWidget() {
       if (m !== last) { ticks.push(r.date); last = m; }
     }
     const end = points[points.length - 1];
-    return { rows, ticks: ticks.slice(-6), end };
+    return { rows, ticks: ticks.length > 8 ? ticks.filter((_, i) => i % Math.ceil(ticks.length / 6) === 0) : ticks, end, domain: balanceDomain(rows.map((r) => r.value)) };
   }, [points]);
 
   const netWorth = overview.data?.net_worth;
   const change = useMemo(
-    () => (points && netWorth !== undefined ? monthChange(points.map((p) => ({ date: p.date, net_worth: p.net_worth })), netWorth, today) : null),
-    [points, netWorth, today],
+    () => (recent.data?.points && netWorth !== undefined ? monthChange(recent.data.points.map((p) => ({ date: p.date, net_worth: p.net_worth })), netWorth, today) : null),
+    [recent.data, netWorth, today],
   );
   const reduced = useReducedMotion();
 
@@ -102,13 +106,14 @@ export function NetWorthWidget() {
           )}
         </div>
 
-        <div className="min-w-0">
+        <div className="flex min-w-0 flex-col gap-2">
+          <SegmentedControl<NetWorthRange> aria-label="Chart range" size="sm" className="self-end" value={range} onValueChange={setRange} options={(Object.keys(NET_WORTH_DAYS) as NetWorthRange[]).map((r) => ({ value: r, label: r === "all" ? "All" : r }))} />
           {series.isError ? (
             <ErrorState title="The history could not be loaded" message="The figure on the left is up to date." onRetry={() => series.refetch()} />
           ) : view ? (
             <ChartFrame
               config={{ value: { label: "Net worth", color: "var(--primary)" } }}
-              label={`Net worth over the last six months, from ${amountInt(view.rows[0].value)} to ${amountInt(view.end.net_worth)} Swiss francs`}
+              label={`Net worth over the selected range, from ${amountInt(view.rows[0].value)} to ${amountInt(view.end.net_worth)} Swiss francs`}
               columns={[
                 { key: "date", label: "Date", format: (v) => dayMonth(String(v)) },
                 { key: "value", label: "Net worth", numeric: true, format: (v) => amount(Number(v)) },
@@ -119,9 +124,9 @@ export function NetWorthWidget() {
               <AreaChart data={view.rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
                 <AreaGradient id="nw-fill" color="var(--primary)" />
                 <XAxis dataKey="date" ticks={view.ticks} tickFormatter={(d: string) => monthShort.format(new Date(`${d}T12:00:00Z`))} {...chartTheme.xAxis} />
-                <YAxis hide domain={["dataMin", "dataMax"]} />
+                <YAxis hide domain={view.domain} />
                 <MoneyTooltip data={view.rows} dataKey="value" xKey="date" formatLabel={(d) => dayMonth(String(d))} />
-                <Area dataKey="value" stroke="var(--primary)" fill="url(#nw-fill)" {...chartTheme.line} dot={lastPointDot(view.rows.length - 1, "var(--primary)")} activeDot={chartTheme.activeDot} isAnimationActive={!reduced} />
+                <Area dataKey="value" stroke="var(--primary)" fill="url(#nw-fill)" {...chartTheme.line} type={balanceLineType(series.data?.resolution)} dot={lastPointDot(view.rows.length - 1, "var(--primary)")} activeDot={chartTheme.activeDot} isAnimationActive={!reduced} />
               </AreaChart>
             </ChartFrame>
           ) : (

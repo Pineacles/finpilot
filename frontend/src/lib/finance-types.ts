@@ -195,6 +195,7 @@ export interface NetWorthPoint {
 export interface NetWorthSeries {
   currency: string;
   first_snapshot: string | null;
+  resolution?: "daily" | "weekly";
   points: NetWorthPoint[];
 }
 

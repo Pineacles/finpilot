@@ -17,6 +17,7 @@ import { screensApi } from "@/lib/api";
 import { amount, amountInt, signed } from "@/lib/format";
 import { categoryBars, monthLong, monthShort, stackMonths } from "@/lib/plan";
 import { niceScale } from "@/lib/portfolio";
+import { balanceDomain, balanceLineType } from "@/lib/dashboard";
 import { toneVar } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 
@@ -120,7 +121,7 @@ function NetWorth({ months }: { months: Months }) {
   const reduced = useReducedMotion();
   const q = useQuery({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]) });
   const rows = (q.data?.points ?? []).map((p) => ({ date: p.date, net_worth: p.net_worth }));
-  const scale = useMemo(() => niceScale(rows.map((r) => r.net_worth)), [rows]);
+  const scale = useMemo(() => niceScale([0, ...rows.map((r) => r.net_worth)]), [rows]);
   const first = q.data?.first_snapshot;
   const long = months !== "3";
   return (
@@ -142,9 +143,9 @@ function NetWorth({ months }: { months: Months }) {
                 <AreaGradient id="nw" color="var(--primary)" />
                 <CartesianGrid {...chartTheme.grid} />
                 <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={40} tickFormatter={(d: string) => long ? monthShort(d.slice(0, 7)) : `${d.slice(8, 10)}.${d.slice(5, 7)}.`} />
-                <YAxis {...chartTheme.yAxis} domain={scale.domain} ticks={scale.ticks} width={52} />
+                <YAxis {...chartTheme.yAxis} domain={[balanceDomain(rows.map((r) => r.net_worth))[0], scale.domain[1]]} ticks={scale.ticks.filter((t) => t >= balanceDomain(rows.map((r) => r.net_worth))[0])} width={52} />
                 <MoneyTooltip data={rows} dataKey="net_worth" xKey="date" formatLabel={(d) => String(d)} />
-                <Area dataKey="net_worth" type="monotone" stroke="var(--primary)" strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={chartTheme.activeDot} isAnimationActive={!reduced} />
+                <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke="var(--primary)" strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={chartTheme.activeDot} isAnimationActive={!reduced} />
               </AreaChart>
             </ChartFrame>
             {first && rows[0].date < first && <p className="type-caption text-muted-foreground">The portfolio counts as 0 before {first}, the day of its first snapshot, so the line before that date shows bank and card only.</p>}

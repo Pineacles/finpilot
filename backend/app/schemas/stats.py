@@ -161,4 +161,7 @@ class NetWorthSeriesPoint(BaseModel):
 class NetWorthResponse(BaseModel):
     currency: str
     first_snapshot: str | None  # the portfolio counts 0 before this date (no snapshot yet)
+    resolution: str = (
+        "daily"  # daily, or weekly (lowest, highest and closing day of each week) for long ranges
+    )
     points: list[NetWorthSeriesPoint]  # oldest first

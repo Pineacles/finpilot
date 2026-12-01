@@ -32,7 +32,7 @@ from app.services.stats import SPLIT_JOIN, counts_in_flow, is_spending_row, line
 from app.services.user_time import get_base_currency, user_today
 
 MAX_MONTHS = 60
-MAX_DAYS = 3650
+MAX_DAYS = 3650  # ten years; the longest range the charts ask for is "all"
 
 
 def _month_label(year: int, month: int) -> str:
@@ -137,18 +137,37 @@ async def spending_by_month(
     }
 
 
-def _month_ends(start: dt.date, today: dt.date) -> list[dt.date]:
-    found = []
-    day = start.replace(day=1) + relativedelta(months=1, days=-1)
-    while day < today:
-        found.append(day)
-        day = (day + dt.timedelta(days=1)) + relativedelta(months=1, days=-1)
-    return found
+DAILY_MAX_DAYS = 730  # up to about two years the series has one point per day
+BUCKET_DAYS = 7  # beyond that, one bucket per week
+
+
+def _downsample(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Weekly buckets that keep the lowest day, the highest day and the closing day of each bucket
+    (and so every trough and peak), then drop duplicates. Drawn with straight lines between them."""
+    keep: set[int] = {0, len(points) - 1}
+    for lo in range(0, len(points), BUCKET_DAYS):
+        idx = range(lo, min(lo + BUCKET_DAYS, len(points)))
+        keep.add(min(idx, key=lambda i: points[i]["net_worth"]))
+        keep.add(max(idx, key=lambda i: points[i]["net_worth"]))
+        keep.add(idx[-1])
+    return [points[i] for i in sorted(keep)]
 
 
 async def net_worth_series(db: AsyncSession, user_id: str, days: int) -> dict[str, Any]:
-    """Net worth on each snapshot date of the last `days` days (and today). Without any snapshot
-    (no portfolio) the points are month ends plus today, from the ledger alone."""
+    """Net worth for every day of the last `days` days, today included (closing balance of the day).
+
+    Bank, card and cash move with each ledger row, so the line is a true step: it drops with every
+    payment, jumps on payday and stays flat on days without a row. The sum is anchored on
+    `opening_balance` plus every non-void row up to the day, as the dashboard figure is. The
+    portfolio is the last whole-portfolio snapshot on or before the day (0 before the first one).
+
+    A row moves the balance on its booking date, the day the bank statement shows it; card purchases
+    keep an earlier purchase `date`, which the bank balance never saw. Pending rows have no booking
+    date and move on their own `date`. Rows are counted here exactly as in `overview` (non-void).
+
+    From `DAILY_MAX_DAYS` on the series is weekly, keeping each bucket's lowest and highest day.
+    The first point is the first day with any data inside the range, so a long range does not start
+    with years of flat nothing."""
     if not 1 <= days <= MAX_DAYS:
         raise Invalid(f"days must be between 1 and {MAX_DAYS}")
     today = await user_today(db, user_id)
@@ -166,8 +185,6 @@ async def net_worth_series(db: AsyncSession, user_id: str, days: int) -> dict[st
         .all()
     )
     snap_dates = [s.snapshot_date for s in all_snaps]
-    wanted = [d for d in snap_dates if since <= d <= today] or _month_ends(since, today)
-    dates = sorted({*wanted, today})
 
     accounts = (
         (
@@ -179,29 +196,43 @@ async def net_worth_series(db: AsyncSession, user_id: str, days: int) -> dict[st
         .all()
     )
     kind_of = {a.id: a.kind for a in accounts}
+    moved_on = func.coalesce(Transaction.booking_date, Transaction.date)
     daily = await db.execute(
-        select(Transaction.account_id, Transaction.date, func.sum(Transaction.amount))
+        select(Transaction.account_id, moved_on, func.sum(Transaction.amount))
         .where(
             Transaction.user_id == user_id,
             Transaction.account_id.in_(kind_of),
             Transaction.status != TransactionStatus.VOID.value,
         )
-        .group_by(Transaction.account_id, Transaction.date)
-        .order_by(Transaction.date)
+        .group_by(Transaction.account_id, moved_on)
     )
-    moves: list[tuple[dt.date, str, Decimal]] = [(d, kind_of[a], to_decimal(s)) for a, d, s in daily.all()]
+    by_day: dict[dt.date, dict[str, Decimal]] = defaultdict(
+        lambda: {"bank": ZERO, "card": ZERO, "cash": ZERO}
+    )
+    for account_id, day, total in daily.all():
+        by_day[day][kind_of[account_id]] += to_decimal(total)
     running = {"bank": ZERO, "card": ZERO, "cash": ZERO}
     for a in accounts:
         running[a.kind] += a.opening_balance or ZERO
 
-    points = []
-    cursor = 0
-    snap_index = 0
+    first_data = min([*by_day, *snap_dates], default=today)
+    start = min(max(since, first_data), today)
+
+    # Everything before the first shown day folds into the starting balances.
+    for day in sorted(k for k in by_day if k < start):
+        for kind, amount in by_day[day].items():
+            running[kind] += amount
     portfolio = ZERO
-    for day in dates:
-        while cursor < len(moves) and moves[cursor][0] <= day:
-            running[moves[cursor][1]] += moves[cursor][2]
-            cursor += 1
+    snap_index = 0
+    while snap_index < len(all_snaps) and all_snaps[snap_index].snapshot_date <= start:
+        portfolio = all_snaps[snap_index].total_value
+        snap_index += 1
+
+    points: list[dict[str, Any]] = []
+    day = start
+    while day <= today:
+        for kind, amount in by_day.get(day, {}).items():
+            running[kind] += amount
         while snap_index < len(all_snaps) and all_snaps[snap_index].snapshot_date <= day:
             portfolio = all_snaps[snap_index].total_value
             snap_index += 1
@@ -215,8 +246,11 @@ async def net_worth_series(db: AsyncSession, user_id: str, days: int) -> dict[st
                 "card": running["card"],
             }
         )
+        day += dt.timedelta(days=1)
+    weekly = days > DAILY_MAX_DAYS
     return {
         "currency": await get_base_currency(db, user_id),
         "first_snapshot": snap_dates[0].isoformat() if snap_dates else None,
-        "points": points,
+        "resolution": "weekly" if weekly else "daily",
+        "points": _downsample(points) if weekly else points,
     }

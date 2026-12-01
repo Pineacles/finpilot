@@ -104,3 +104,21 @@ export function moveEntry<T>(list: readonly T[], index: number, direction: -1 | 
   [next[index], next[to]] = [next[to], next[index]];
   return next;
 }
+
+export type NetWorthRange = "1M" | "3M" | "6M" | "1Y" | "all";
+/** `days` for the net-worth API. "all" asks for the longest range; the API starts at the first day with data. */
+export const NET_WORTH_DAYS: Record<NetWorthRange, number> = { "1M": 31, "3M": 92, "6M": 183, "1Y": 365, all: 3650 };
+
+/** Balances step: a daily series holds its value until the next row. Weekly (downsampled) series
+ *  are drawn with straight lines between the kept lows and highs. Never `monotone` for balances. */
+export function balanceLineType(resolution: string | undefined): "stepAfter" | "linear" {
+  return resolution === "weekly" ? "linear" : "stepAfter";
+}
+
+/** y domain for a balance chart: starts at 0 unless the balance goes negative. */
+export function balanceDomain(values: readonly number[]): [number, number] {
+  if (values.length === 0) return [0, 1];
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  return [Math.min(0, lo), hi > 0 ? hi : 0 === Math.min(0, lo) ? 1 : 0];
+}

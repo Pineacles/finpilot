@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { budgetStatus, monthChange, moveEntry, nextSpan, paceBar, parseLayout, splitShares } from "./dashboard.ts";
+import { balanceDomain, balanceLineType, NET_WORTH_DAYS, budgetStatus, monthChange, moveEntry, nextSpan, paceBar, parseLayout, splitShares } from "./dashboard.ts";
 
 test("month change is measured from the last value before the 1st", () => {
   const pts = [{ date: "2026-10-30", net_worth: 80000 }, { date: "2026-10-31", net_worth: 82000 }, { date: "2026-11-05", net_worth: 83000 }];
@@ -59,4 +59,27 @@ test("spans cycle and entries move", () => {
   assert.deepEqual(moveEntry([1, 2, 3], 1, -1), [2, 1, 3]);
   assert.deepEqual(moveEntry([1, 2, 3], 0, -1), [1, 2, 3]);
   assert.deepEqual(moveEntry([1, 2, 3], 2, 1), [1, 2, 3]);
+});
+
+test("balance line steps for daily data, straight for downsampled, never monotone", () => {
+  assert.equal(balanceLineType("daily"), "stepAfter");
+  assert.equal(balanceLineType(undefined), "stepAfter");
+  assert.equal(balanceLineType("weekly"), "linear");
+});
+
+test("balance y domain starts at 0 unless the balance goes negative", () => {
+  assert.deepEqual(balanceDomain([120, 7000, 340]), [0, 7000]);
+  assert.deepEqual(balanceDomain([-300, 100]), [-300, 100]);
+  assert.deepEqual(balanceDomain([]), [0, 1]);
+  assert.deepEqual(balanceDomain([0, 0]), [0, 1]);
+});
+
+test("net worth ranges map to API days within the limit", () => {
+  assert.deepEqual(Object.keys(NET_WORTH_DAYS), ["1M", "3M", "6M", "1Y", "all"]);
+  assert.ok(Object.values(NET_WORTH_DAYS).every((d) => d >= 1 && d <= 3650));
+});
+
+test("month change on a daily series uses the closing balance of the last day before the 1st", () => {
+  const pts = [{ date: "2026-10-30", net_worth: 5000 }, { date: "2026-10-31", net_worth: 100 }, { date: "2026-11-01", net_worth: 100 }, { date: "2026-11-05", net_worth: 5100 }];
+  assert.equal(monthChange(pts, 5100, "2026-11-12").change, 5000);
 });

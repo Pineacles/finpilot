@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 from decimal import Decimal
 
 import pytest
@@ -184,30 +185,91 @@ async def test_net_worth_from_snapshots_and_ledger(db, auth_client):
 
     body = (await auth_client.get("/api/dashboard/stats/net-worth", params={"days": 60})).json()
     assert body["currency"] == "CHF" and body["first_snapshot"] == "2026-07-01"
+    assert body["resolution"] == "daily"
     points = {p["date"]: p for p in body["points"]}
-    assert list(points) == ["2026-10-15", "2026-11-01", "2026-11-12"]  # snapshot dates in range, plus today
+    assert len(points) == 61 and min(points) == "2026-09-13" and max(points) == "2026-11-12"
+    sep = points["2026-09-30"]  # a day with no row still has a point; portfolio carried from July
+    assert (d(sep["portfolio"]), d(sep["bank"])) == (4000, 1000)
     oct15 = points["2026-10-15"]
     assert (d(oct15["portfolio"]), d(oct15["bank"]), d(oct15["card"])) == (5000, 900, 0)
     assert d(oct15["net_worth"]) == 5900
     assert d(points["2026-11-01"]["net_worth"]) == 6100
+    assert d(points["2026-11-05"]["bank"]) == 850  # the pending row counts, as on the dashboard
     today = points["2026-11-12"]
     assert d(today["bank"]) == 850 and d(today["card"]) == -30 and d(today["portfolio"]) == 5200
     assert d(today["net_worth"]) == 6020 and d(today["cash"]) == 0
 
 
-async def test_net_worth_without_snapshots_uses_month_ends(db, auth_client):
+async def test_net_worth_is_a_daily_sawtooth(db, auth_client):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank", opening_balance=Decimal("100"))
+    await _txn(db, uid, bank.id, dt.date(2026, 10, 25), "5000", merchant="Salary")
+    await _txn(db, uid, bank.id, dt.date(2026, 10, 26), "-1200")
+    await _txn(db, uid, bank.id, dt.date(2026, 10, 26), "-300")
+    await _txn(db, uid, bank.id, dt.date(2026, 10, 29), "-2000")
+    await _txn(db, uid, bank.id, dt.date(2026, 11, 3), "-400", status="void")
+    await _txn(db, uid, bank.id, dt.date(2026, 11, 4), "-1500")
+    await _txn(db, uid, bank.id, dt.date(2026, 11, 10), "5000", merchant="Salary")
+    body = (await auth_client.get("/api/dashboard/stats/net-worth", params={"days": 20})).json()
+    got = [(p["date"], d(p["net_worth"])) for p in body["points"]]
+    assert (
+        len(got) == 19 and got[0][0] == "2026-10-25" and got[-1][0] == "2026-11-12"
+    )  # starts at the first row
+    series = dict(got)
+    assert series["2026-10-25"] == 5100  # payday jump
+    assert series["2026-10-26"] == 3600  # two debits on one day
+    assert series["2026-10-28"] == 3600 and series["2026-10-29"] == 1600  # flat, then a drop
+    assert series["2026-11-03"] == 1600  # a void row never moves the line
+    assert series["2026-11-04"] == 100
+    assert series["2026-11-09"] == 100 and series["2026-11-10"] == 5100
+    assert series["2026-11-12"] == 5100
+    steps = [b - a for (_, a), (_, b) in itertools.pairwise(got)]
+    assert sum(1 for x in steps if x > 0) == 1 and sum(1 for x in steps if x < 0) == 3
+
+
+async def test_net_worth_moves_on_booking_date_and_sums_accounts(db, auth_client):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank", opening_balance=Decimal("1000"))
+    cash = await make_account(db, uid, name="Wallet", kind="cash", iban=None, opening_balance=Decimal("50"))
+    card = await make_account(db, uid, name="Card", kind="card", iban=None)
+    await _txn(db, uid, bank.id, dt.date(2026, 11, 1), "0")  # the first day with data
+    # bought on the 2nd, but the bank only booked it on the 5th: the balance moves on the 5th
+    await _txn(db, uid, bank.id, dt.date(2026, 11, 2), "-200", booking_date=dt.date(2026, 11, 5))
+    await _txn(db, uid, cash.id, dt.date(2026, 11, 6), "-20")
+    await _txn(db, uid, card.id, dt.date(2026, 11, 7), "-80")
+    body = (await auth_client.get("/api/dashboard/stats/net-worth", params={"days": 10})).json()
+    pts = {p["date"]: p for p in body["points"]}
+    assert d(pts["2026-11-04"]["bank"]) == 1000 and d(pts["2026-11-05"]["bank"]) == 800
+    assert d(pts["2026-11-05"]["net_worth"]) == 850
+    assert d(pts["2026-11-06"]["cash"]) == 30 and d(pts["2026-11-06"]["net_worth"]) == 830
+    last = pts["2026-11-12"]
+    assert (d(last["bank"]), d(last["cash"]), d(last["card"])) == (800, 30, -80)
+    assert d(last["net_worth"]) == 750
+
+
+async def test_net_worth_long_range_is_weekly_and_keeps_peaks_and_troughs(db, auth_client):
     uid = auth_client.user.id
     bank = await make_account(db, uid, name="Bank")
-    await _txn(db, uid, bank.id, dt.date(2026, 9, 10), "500")
-    await _txn(db, uid, bank.id, dt.date(2026, 10, 10), "-200")
-    body = (await auth_client.get("/api/dashboard/stats/net-worth", params={"days": 70})).json()
-    assert body["first_snapshot"] is None
-    assert [(p["date"], d(p["net_worth"])) for p in body["points"]] == [
-        ("2026-09-30", 500),
-        ("2026-10-31", 300),
-        ("2026-11-12", 300),
-    ]
-    assert all(d(p["portfolio"]) == 0 for p in body["points"])
+    start = dt.date(2024, 1, 1)
+    await _txn(db, uid, bank.id, start, "100")
+    # one short spike on a Wednesday of a week, a deep one-day dip in another
+    await _txn(db, uid, bank.id, dt.date(2024, 1, 10), "9000")
+    await _txn(db, uid, bank.id, dt.date(2024, 1, 11), "-9000")
+    await _txn(db, uid, bank.id, dt.date(2024, 3, 5), "-400")
+    await _txn(db, uid, bank.id, dt.date(2024, 3, 6), "400")
+    body = (await auth_client.get("/api/dashboard/stats/net-worth", params={"days": 1400})).json()
+    assert body["resolution"] == "weekly"
+    pts = body["points"]
+    assert len(pts) < 700 and pts[0]["date"] == "2024-01-01" and pts[-1]["date"] == "2026-11-12"
+    values = {p["date"]: d(p["net_worth"]) for p in pts}
+    assert max(values.values()) == 9100 and values["2024-01-10"] == 9100  # the spike survives
+    assert min(values.values()) == -300 and values["2024-03-05"] == -300  # so does the dip
+    assert list(values) == sorted(values)
+
+
+async def test_net_worth_without_data_is_one_point_today(db, auth_client):
+    body = (await auth_client.get("/api/dashboard/stats/net-worth", params={"days": 3650})).json()
+    assert [p["date"] for p in body["points"]] == ["2026-11-12"]
 
 
 async def test_net_worth_ignores_other_users_and_account_snapshots_and_validates(

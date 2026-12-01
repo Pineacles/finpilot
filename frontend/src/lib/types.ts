@@ -299,7 +299,7 @@ export interface MonthSummary {
 }
 
 export interface NetWorthSeriesPoint { date: string; net_worth: number; portfolio: number; bank: number; cash: number; card: number }
-export interface NetWorthSeries { currency: string; first_snapshot: string | null; points: NetWorthSeriesPoint[] }
+export interface NetWorthSeries { currency: string; first_snapshot: string | null; resolution?: "daily" | "weekly"; points: NetWorthSeriesPoint[] }
 
 export interface ReviewItem {
   kind: string;
