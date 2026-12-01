@@ -27,6 +27,8 @@ from app.models.ledger import Notification, Transaction
 MERCHANT_MAX = 255
 _CONF_Q = Decimal("0.001")
 UNKNOWN_MERCHANT = "Unknown"
+# Key in `Transaction.source_refs` for the structured creditor reference of a payment (QR reference).
+CREDITOR_REF = "creditor_ref"
 
 
 @dataclass(slots=True)
@@ -74,6 +76,7 @@ def _new_row(
         currency=line.currency,
         original_amount=original_amount,
         original_currency=original_currency,
+        fx_rate=line.fx_rate if original_amount is not None else None,
         description=line.description,
         merchant_raw=line.merchant_raw,
         merchant=display_merchant(line),
@@ -84,6 +87,7 @@ def _new_row(
         external_ref=line.external_ref,
         dedup_key=line.dedup_key,
         import_batch_id=batch_id,
+        source_refs={CREDITOR_REF: line.creditor_ref} if line.creditor_ref else {},
     )
 
 
@@ -293,6 +297,10 @@ def _merge_into(
     apply_facts(row, entry["applied"])
     row.source = source
     row.import_batch_id = batch_id
+    if line.creditor_ref:
+        row.source_refs = {**(row.source_refs or {}), CREDITOR_REF: line.creditor_ref}
+    if line.fx_rate is not None and row.original_amount is not None and row.fx_rate is None:
+        row.fx_rate = line.fx_rate
     row.pending_expires_at = None
     row.void_reason = None
     row.match_confidence = match.score.quantize(_CONF_Q)

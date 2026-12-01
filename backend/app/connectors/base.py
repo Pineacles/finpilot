@@ -224,6 +224,9 @@ class ParseOptions(BaseModel, frozen=True):
     max_bytes: int = 20 * 1024 * 1024
     max_rows: int = 100_000  # CSV rows, XML entries, PDF text lines
     max_pdf_pages: int = 60
+    # Page texts the caller already extracted (off the event loop, with the page limit applied):
+    # PDF connectors use them instead of extracting again.
+    pdf_pages: tuple[str, ...] | None = None
 
 
 class StatementConnector(Protocol):

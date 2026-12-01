@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app.connectors.base import ParseError
+from app.connectors.base import ParseError, ParseOptions
 from app.core.config import settings
 
 WORKER = Path(__file__).with_name("pdf_worker.py")
@@ -62,3 +62,10 @@ def extract_pages(data: bytes, max_pages: int) -> list[str]:
     if not isinstance(pages, list) or not all(isinstance(p, str) for p in pages):
         raise ParseError(UNREADABLE)
     return pages
+
+
+def page_texts(data: bytes, options: ParseOptions) -> list[str]:
+    """The page texts a PDF connector parses: those the caller extracted already, else extract now."""
+    if options.pdf_pages is not None:
+        return list(options.pdf_pages)
+    return extract_pages(data, options.max_pdf_pages)

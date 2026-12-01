@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors import registry
 from app.connectors.base import ColumnMapping, ParsedStatement, ParseError, ParseOptions, StatementConnector
+from app.connectors.pdf_sandbox import extract_pages
 from app.core import clock
 from app.core.config import settings
 from app.core.errors import DomainError, Invalid, NotFound, Unprocessable
@@ -84,18 +85,31 @@ AfterApplyHook = Callable[[StatementContext], Awaitable[None]]
 AFTER_APPLY: list[AfterApplyHook] = [settle.run]
 
 
-def _select_connector(filename: str, data: bytes, connector_code: str | None) -> StatementConnector:
+async def _select_connector(
+    filename: str, data: bytes, connector_code: str | None
+) -> tuple[StatementConnector, tuple[str, ...] | None]:
+    """The connector for a file, and the page texts of a PDF when they were read to choose it.
+
+    A PDF is untrusted and extracting its text takes a while: it runs in the sandboxed child process
+    (page, memory and time limits), in a worker thread so the event loop keeps serving. The pages are
+    handed on so the parser does not extract them a second time."""
     try:
         if connector_code:
-            return registry.get_statement_connector(connector_code, settings)
+            return registry.get_statement_connector(connector_code, settings), None
     except ParseError as exc:
         raise Invalid(str(exc)) from exc
-    found = registry.sniff_file(filename, data, settings)
+    pages: tuple[str, ...] | None = None
+    if data.startswith(b"%PDF"):
+        try:
+            pages = tuple(await asyncio.to_thread(extract_pages, data, ParseOptions().max_pdf_pages))
+        except ParseError:
+            pages = None  # unreadable: the head decides, the parser then reports the problem
+    found = registry.sniff_file(filename, data, settings, pages)
     if found is None:
         raise UnsupportedFormat(
             "Unsupported file format. Use Valiant CSV, PostFinance CSV/PDF, Viseca CSV or bill PDF, or camt.053 XML."
         )
-    return found
+    return found, pages
 
 
 async def _parse(connector: StatementConnector, data: bytes, options: ParseOptions) -> list[ParsedStatement]:
@@ -443,8 +457,8 @@ async def ingest_statement_file(
     if user is None:
         raise NotFound("User not found")
     base_currency = explicit.currency if explicit is not None else user.base_currency  # a plain str
-    connector = _select_connector(filename, data, connector_code)
-    options = ParseOptions(today=clock.today(), currency=base_currency, mapping=mapping)
+    connector, pages = await _select_connector(filename, data, connector_code)
+    options = ParseOptions(today=clock.today(), currency=base_currency, mapping=mapping, pdf_pages=pages)
     report = ImportReport(
         file_sha256=started.file_sha256, filename=filename, connector=connector.code, duplicate_file=False
     )
@@ -634,8 +648,8 @@ async def preview_statement_file(
     if user is None:
         raise NotFound("User not found")
     base_currency = explicit.currency if explicit is not None else user.base_currency
-    connector = _select_connector(filename, data, connector_code)
-    options = ParseOptions(today=clock.today(), currency=base_currency, mapping=mapping)
+    connector, pages = await _select_connector(filename, data, connector_code)
+    options = ParseOptions(today=clock.today(), currency=base_currency, mapping=mapping, pdf_pages=pages)
     statements = await _parse(connector, data, options)
     if explicit_id is not None and len(statements) > 1:
         raise Unprocessable(

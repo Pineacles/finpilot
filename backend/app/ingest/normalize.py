@@ -154,6 +154,10 @@ class NormalizedLine:
     bank_tx_code: str | None
     hint_kind: str | None
     state: str | None
+    # Not part of the identity or the facts a merge replaces: the issuer's exchange rate and the
+    # payment's structured creditor reference, written once when the row is created or merged.
+    fx_rate: Decimal | None = None
+    creditor_ref: str | None = None
     # 0-based count of earlier lines of the same statement with the same identity tuple. The
     # database layer (`ingest.dedup`) may shift it to align with keys already in the ledger.
     occurrence: int = 0
@@ -243,6 +247,8 @@ def normalize_lines(account_id: UUID | str, lines: Sequence[StatementLine]) -> t
                 bank_tx_code=_clean(raw.bank_tx_code),
                 hint_kind=str(raw.hint_kind) if raw.hint_kind is not None else None,
                 state=_clean(raw.state),
+                fx_rate=raw.fx_rate,
+                creditor_ref=_clean(raw.creditor_ref),
                 occurrence=occurrence,
             )
         )

@@ -183,3 +183,40 @@ def test_sniff():
     assert CONNECTOR.sniff("any.bin", head) == 1.0
     assert CONNECTOR.sniff("a.xml", b"<other/>") < 0.5
     assert CONNECTOR.sniff("a.csv", b"Datum;Betrag") == 0.0
+
+
+def _detail(amount: str, ref_block: str = "", n: int = 0) -> str:
+    return f"<TxDtls><Refs><AcctSvcrRef>D{n}</AcctSvcrRef></Refs><Amt>{amount}</Amt>{ref_block}</TxDtls>"
+
+
+def _strd(kind: str, value: str, tag: str = "Prtry") -> str:
+    return (
+        f"<RmtInf><Strd><CdtrRefInf><Tp><CdOrPrtry><{tag}>{kind}</{tag}></CdOrPrtry></Tp>"
+        f"<Ref>{value}</Ref></CdtrRefInf></Strd></RmtInf>"
+    )
+
+
+def test_creditor_reference_of_one_detail_among_five(options):
+    qrr = "00 00000 00011 07568 11098 94787"
+    details = "".join(_detail("2.00", _strd("QRR", qrr) if n == 3 else "", n) for n in range(5))
+    (stmt,) = CONNECTOR.parse(_doc(_entry(details=details)), options)
+    assert [line.creditor_ref for line in stmt.lines] == [
+        None,
+        None,
+        None,
+        "000000000011075681109894787",
+        None,
+    ]
+
+
+def test_iso_creditor_reference_is_kept_without_its_spaces(options):
+    scor = _strd("SCOR", "RF18 5390 0754 7034", tag="Cd")
+    data = _doc(_entry(details=f"<TxDtls>{scor}</TxDtls>"))
+    (stmt,) = CONNECTOR.parse(data, options)
+    assert stmt.lines[0].creditor_ref == "RF18539007547034"
+
+
+def test_no_structured_reference_means_none(options):
+    data = _doc(_entry(details="<TxDtls><RmtInf><Ustrd>plain text</Ustrd></RmtInf></TxDtls>"))
+    (stmt,) = CONNECTOR.parse(data, options)
+    assert stmt.lines[0].creditor_ref is None

@@ -6,12 +6,11 @@ connectors; live connectors are enabled by the user's own settings (filled in th
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
-from app.connectors.base import LiveConnector, ParseError, ParseOptions, StatementConnector
+from app.connectors.base import LiveConnector, ParseError, StatementConnector
 from app.connectors.generic_csv import GenericCsv
-from app.connectors.pdf_sandbox import extract_pages
 from app.connectors.postfinance_csv import PostfinanceCsv
 from app.connectors.postfinance_pdf import PostfinancePdf
 from app.connectors.valiant_camt053 import ValiantCamt053
@@ -73,21 +72,19 @@ def sniff(filename: str, head: bytes, settings: _HasDisabled) -> StatementConnec
     return best if best_score >= MIN_SNIFF_SCORE else None
 
 
-def sniff_file(filename: str, data: bytes, settings: _HasDisabled) -> StatementConnector | None:
-    """`sniff` for a whole file. The head of a PDF says nothing about its layout, so a PDF is read
-    (in the sandboxed extractor) and the connectors that can score text
-    (`sniff_text`) judge it; the others keep their head score. A Viseca bill therefore never falls
-    to the PostFinance parser, which claims every PDF by its head."""
+def sniff_file(
+    filename: str, data: bytes, settings: _HasDisabled, pages: Sequence[str] | None = None
+) -> StatementConnector | None:
+    """`sniff` for a whole file. The head of a PDF says nothing about its layout, so for a PDF the
+    connectors that can score text (`sniff_text`) judge its `pages` (extracted by the caller in the
+    sandbox, off the event loop: this function never extracts); the others keep their head score.
+    A Viseca bill therefore never falls to the PostFinance parser, which claims every PDF by its head.
+    Without `pages` a PDF is sniffed by its head only."""
     head = data[:SNIFF_BYTES]
-    if not head.startswith(b"%PDF"):
-        return sniff(filename, head, settings)
     connectors = enabled_statement_connectors(settings)
-    if not any(hasattr(c, "sniff_text") for c in connectors):
+    if not head.startswith(b"%PDF") or pages is None:
         return sniff(filename, head, settings)
-    try:
-        text = "\n".join(extract_pages(data, ParseOptions().max_pdf_pages))
-    except ParseError:
-        return sniff(filename, head, settings)
+    text = "\n".join(pages)
     best: StatementConnector | None = None
     best_score = 0.0
     for connector in connectors:

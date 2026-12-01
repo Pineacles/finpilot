@@ -40,6 +40,8 @@ class RawLine:
     bank_tx_code: str | None = None
     hint_kind: str | None = None
     state: str | None = None
+    fx_rate: Decimal | None = None
+    creditor_ref: str | None = None
 
 
 def test_occurrence_keeps_identical_lines_apart() -> None:

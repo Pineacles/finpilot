@@ -24,7 +24,7 @@ from app.connectors.base import (
     ParseOptions,
     StatementLine,
 )
-from app.connectors.pdf_sandbox import extract_pages
+from app.connectors.pdf_sandbox import page_texts
 from app.connectors.viseca_pdf import is_viseca_text
 from app.core.money import parse_amount
 
@@ -87,7 +87,7 @@ class PostfinancePdf:
 
 def _page_texts(data: bytes, options: ParseOptions) -> list[str]:
     """Page texts, extracted in a limited child process (the PDF is untrusted)."""
-    return extract_pages(data, options.max_pdf_pages)
+    return page_texts(data, options)
 
 
 # --- Bank statement -----------------------------------------------------------------------

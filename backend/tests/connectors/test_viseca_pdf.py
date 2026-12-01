@@ -10,6 +10,7 @@ import pytest
 
 from app.connectors import registry
 from app.connectors.base import AccountKind, ParseError, ParseOptions, TxnKind
+from app.connectors.pdf_sandbox import extract_pages
 from app.connectors.postfinance_pdf import PostfinancePdf
 from app.connectors.viseca_pdf import VisecaPdf, is_viseca_text, parse_pages
 from app.core.config import settings
@@ -217,6 +218,10 @@ def _pdf(bill: vt.Bill) -> bytes:
     return build_pdf(vt.lines(bill))
 
 
+def _sniff(name, data, cfg):
+    return registry.sniff_file(name, data, cfg, extract_pages(data, OPTIONS.max_pdf_pages))
+
+
 def test_parse_of_a_real_pdf_file():
     (stmt,) = VisecaPdf().parse(_pdf(vt.bill_a()), OPTIONS)
     assert stmt.closing_balance == D("-164.40")
@@ -224,13 +229,13 @@ def test_parse_of_a_real_pdf_file():
 
 
 def test_sniff_routes_a_viseca_pdf_to_the_viseca_connector():
-    found = registry.sniff_file("bill.pdf", _pdf(vt.bill_a()), settings)
+    found = _sniff("bill.pdf", _pdf(vt.bill_a()), settings)
     assert found is not None and found.code == "viseca_pdf"
 
 
 def test_sniff_keeps_postfinance_pdfs_with_postfinance():
     for lines in (BANK_LINES, CARD_LINES):
-        found = registry.sniff_file("statement.pdf", build_pdf(lines), settings)
+        found = _sniff("statement.pdf", build_pdf(lines), settings)
         assert found is not None and found.code == "postfinance_pdf"
 
 
@@ -243,7 +248,7 @@ def test_a_disabled_viseca_connector_does_not_send_the_bill_to_postfinance():
     class Hidden:
         CONNECTORS_DISABLED = "viseca_pdf"
 
-    assert registry.sniff_file("bill.pdf", _pdf(vt.bill_a()), Hidden()) is None
+    assert _sniff("bill.pdf", _pdf(vt.bill_a()), Hidden()) is None
 
 
 def test_a_long_bill_is_still_recognised_when_it_has_many_pages():
@@ -253,7 +258,56 @@ def test_a_long_bill_is_still_recognised_when_it_has_many_pages():
     ]
     data = _pdf(bill)
     assert data.count(b"/Type /Page ") >= 4
-    found = registry.sniff_file("bill.pdf", data, settings)
+    found = _sniff("bill.pdf", data, settings)
     assert found is not None and found.code == "viseca_pdf"
     (stmt,) = found.parse(data, OPTIONS)
     assert len(stmt.lines) == 122
+
+
+def test_sniff_file_never_extracts_by_itself(monkeypatch):
+    def boom(*_a, **_k):
+        raise AssertionError("sniff_file must not read the PDF")
+
+    monkeypatch.setattr("app.connectors.pdf_sandbox.extract_pages", boom)
+    found = registry.sniff_file("bill.pdf", _pdf(vt.bill_a()), settings)  # head only
+    assert found is not None and found.code == "postfinance_pdf"
+
+
+async def test_pipeline_extracts_off_the_event_loop_with_the_page_limit_and_parses_the_same_pages(
+    monkeypatch,
+):
+    import threading
+
+    from app.ingest import pipeline
+
+    seen = {}
+    real = extract_pages
+
+    def spy(data, max_pages):
+        seen["thread"] = threading.current_thread()
+        seen["max_pages"] = max_pages
+        return real(data, max_pages)
+
+    monkeypatch.setattr(pipeline, "extract_pages", spy)
+    data = _pdf(vt.bill_a())
+    connector, pages = await pipeline._select_connector("bill.pdf", data, None)
+    assert connector.code == "viseca_pdf"
+    assert seen["thread"] is not threading.main_thread()
+    assert seen["max_pages"] == ParseOptions().max_pdf_pages
+    assert pages is not None
+
+    def boom(*_a, **_k):
+        raise AssertionError("the parser must reuse the pages")
+
+    monkeypatch.setattr("app.connectors.pdf_sandbox.extract_pages", boom)
+    (stmt,) = connector.parse(data, ParseOptions(currency="CHF", pdf_pages=pages))
+    assert stmt.closing_balance == D("-164.40")
+
+
+async def test_a_pdf_over_the_page_limit_is_not_sniffed_by_its_text(monkeypatch):
+    from app.ingest import pipeline
+
+    data = _pdf(vt.bill_a())
+    monkeypatch.setattr(pipeline, "ParseOptions", lambda **kw: ParseOptions(max_pdf_pages=1, **kw))
+    connector, pages = await pipeline._select_connector("bill.pdf", data, None)
+    assert pages is None and connector.code == "postfinance_pdf"  # head only; its parser then refuses

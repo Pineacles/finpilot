@@ -43,8 +43,8 @@ from app.connectors.base import (
     StatementLine,
     TxnKind,
 )
-from app.connectors.pdf_sandbox import extract_pages
-from app.core.money import ZERO, money_sum, parse_amount
+from app.connectors.pdf_sandbox import page_texts
+from app.core.money import ZERO, default_currency, money_sum, parse_amount
 
 FEE_MERCHANT = "Viseca fee"
 INTEREST_MERCHANT = "Viseca interest"
@@ -102,7 +102,7 @@ class VisecaPdf:
 
     def parse(self, data: bytes, options: ParseOptions) -> list[ParsedStatement]:
         check_size(data, options)
-        pages = extract_pages(data, options.max_pdf_pages)
+        pages = page_texts(data, options)
         if sum(page.count("\n") + 1 for page in pages) > options.max_rows:
             raise ParseError(f"The PDF has too many text lines (limit {options.max_rows})")
         return [parse_pages(pages, options)]
@@ -167,7 +167,7 @@ def parse_pages(pages: list[str], options: ParseOptions | None = None) -> Parsed
     text = "\n".join(pages)
     if not is_viseca_text(text):
         raise ParseError("Not a Viseca card bill")
-    currency = statement_currency(options) if options is not None else "CHF"
+    currency = statement_currency(options or ParseOptions())
     bill = _read(text.split("\n"))
     return _statement(bill, currency)
 
@@ -275,7 +275,7 @@ def _bill_level(bill: _Bill, day: date, text: str, owed: Decimal) -> None:
                 booking_date=day,
                 value_date=None,
                 amount=-owed,
-                currency="CHF",
+                currency=default_currency(),
                 description=text,
                 merchant_raw=PAYMENT_MERCHANT,
                 hint_kind=TxnKind.SETTLEMENT,
@@ -290,7 +290,7 @@ def _bill_level(bill: _Bill, day: date, text: str, owed: Decimal) -> None:
             booking_date=day,
             value_date=None,
             amount=-owed,
-            currency="CHF",
+            currency=default_currency(),
             description=text,
             merchant_raw=merchant,
         )

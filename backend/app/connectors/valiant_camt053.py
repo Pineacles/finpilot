@@ -281,6 +281,7 @@ def _entry_lines(ntry: ET.Element, entry_no: int, ctx: _Context) -> list[Stateme
                 merchant_raw=parties.merchant or None,
                 counterparty_name=parties.counterparty or None,
                 counterparty_iban=_counterparty_iban(txd, ctx, indicator),
+                creditor_ref=_creditor_ref(txd, ns),
                 card_last4=card_last4(parties.description) or card_last4(_text(txd, "AddtlTxInf", ns)),
                 **base,
             )
@@ -331,6 +332,14 @@ def _disambiguate_refs(lines: list[StatementLine], ctx: _Context) -> None:
         if count:
             lines[index] = line.model_copy(update={"external_ref": f"{ref}#{count}"})
             ctx.warnings.append("A reference occurs more than once in the statement and was made unique")
+
+
+def _creditor_ref(txd: ET.Element, ns: str) -> str | None:
+    """The structured creditor reference of a detail (`RmtInf/Strd/CdtrRefInf/Ref`: a QR reference or an
+    ISO 11649 creditor reference), without spaces. It names what a payment is for, for example which
+    card account a bill payment settles."""
+    ref = "".join(_text(txd, "RmtInf/Strd/CdtrRefInf/Ref", ns).split()).upper()
+    return ref or None
 
 
 def _counterparty_iban(txd: ET.Element, ctx: _Context, indicator: str) -> str | None:
