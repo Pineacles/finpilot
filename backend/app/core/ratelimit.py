@@ -3,6 +3,8 @@
 Buckets are keyed by `get_client_ip`, which honours forwarded headers only behind a
 trusted proxy (TRUST_PROXY_HEADERS). Ingest uses the key id as the bucket."""
 
+from fastapi import HTTPException
+from limits import parse
 from slowapi import Limiter
 from starlette.requests import Request
 
@@ -10,6 +12,10 @@ from app.core.client_ip import get_client_bucket
 
 LOGIN_LIMIT = "10/minute"
 INGEST_LIMIT = "60/minute"
+# Per client address on the ingest route, counted BEFORE the key lookup: the route is reachable
+# without a session (the tunnel lets it past the login gate), so guesses with made-up keys are
+# throttled too. Above INGEST_LIMIT so one phone with a valid key never reaches it.
+INGEST_IP_LIMIT = "120/minute"
 PUBLIC_LIMIT = "60/minute"
 
 
@@ -20,3 +26,12 @@ def key_bucket(request: Request) -> str:
 
 
 limiter = Limiter(key_func=get_client_bucket)
+
+
+_INGEST_IP_ITEM = parse(INGEST_IP_LIMIT)
+
+
+async def ingest_ip_gate(request: Request) -> None:
+    """429 when this client address made more than INGEST_IP_LIMIT ingest requests, valid key or not."""
+    if limiter.enabled and not limiter.limiter.hit(_INGEST_IP_ITEM, "ingest-ip", get_client_bucket(request)):
+        raise HTTPException(status_code=429, detail="Too many requests", headers={"Retry-After": "60"})

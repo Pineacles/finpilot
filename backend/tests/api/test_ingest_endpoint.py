@@ -231,6 +231,16 @@ async def test_rate_limited(agent_client):
     assert (await post(other, body("Sonderbarer neuer Text", event_id="r0"))).status_code == 202
 
 
+async def test_unknown_keys_are_rate_limited_per_address_before_the_lookup(client):
+    """The route is reachable without a session, so made-up keys must not get unlimited lookups."""
+    limiter.enabled = True
+    limiter.reset()
+    fake = {"X-API-Key": "fp_i_" + "A" * 43}
+    codes = [(await post(client, body(), fake)).status_code for _ in range(121)]
+    assert codes[:120] == [401] * 120
+    assert codes[120] == 429
+
+
 async def test_posting_never_logs_the_text(agent_client, caplog):
     client = await agent_client("ingest")
     with caplog.at_level("DEBUG"):

@@ -164,33 +164,33 @@ export const api = {
   trade: (data: { symbol: string; type: string; quantity: number; price?: number; currency?: string; date?: string; fees?: number; deduct_from_cash?: boolean; confirm_currency?: boolean }) =>
     request<{ status: string; cash_balance?: number; symbol?: string; type?: string; quantity?: number; price?: number; currency?: string }>("/api/dashboard/portfolio/trade", { method: "POST", body: JSON.stringify(data) }),
   trades: (symbol?: string) =>
-    request<Trade[]>(`/api/dashboard/portfolio/trades${symbol ? `?symbol=${symbol}` : ""}`),
+    request<Trade[]>(`/api/dashboard/portfolio/trades${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
   updatePosition: (id: string, data: { quantity?: number; avg_cost_price?: number }) =>
     request<{ status: string }>(`/api/dashboard/portfolio/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deletePosition: (id: string) =>
     request<{ status: string }>(`/api/dashboard/portfolio/${id}`, { method: "DELETE" }),
   priceChart: (ticker: string, range = "1y") =>
-    request<{ ticker: string; range: string; data: { date: string; close: number }[] }>(`/api/dashboard/portfolio/chart/${ticker}?range=${range}`),
+    request<{ ticker: string; range: string; data: { date: string; close: number }[] }>(`/api/dashboard/portfolio/chart/${encodeURIComponent(ticker)}?range=${encodeURIComponent(range)}`),
   livePrices: () =>
     request<Record<string, { price: number; change: number; change_pct: number }>>("/api/dashboard/portfolio/live-prices"),
   stockTransactions: (symbol?: string) =>
-    request<StockTransaction[]>(`/api/dashboard/portfolio/transactions${symbol ? `?symbol=${symbol}` : ""}`),
+    request<StockTransaction[]>(`/api/dashboard/portfolio/transactions${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
 
   // Public sharing
   publicPortfolioStatus: () => request<{ enabled: boolean; token: string | null }>("/api/dashboard/portfolio/public/status"),
   publicPortfolioToggle: () => request<{ enabled: boolean; token: string | null }>("/api/dashboard/portfolio/public/toggle", { method: "POST" }),
   publicPortfolio: (token: string) =>
-    fetch(`/api/public/portfolio/${token}`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<PublicPortfolio>; }),
+    fetch(`/api/public/portfolio/${encodeURIComponent(token)}`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<PublicPortfolio>; }),
   publicChart: (token: string, ticker: string, range = "1y") =>
-    fetch(`/api/public/portfolio/${token}/chart/${ticker}?range=${range}`).then(r => { if (!r.ok) throw new Error("No data"); return r.json() as Promise<{ ticker: string; range: string; data: { date: string; close: number }[] }>; }),
+    fetch(`/api/public/portfolio/${encodeURIComponent(token)}/chart/${encodeURIComponent(ticker)}?range=${encodeURIComponent(range)}`).then(r => { if (!r.ok) throw new Error("No data"); return r.json() as Promise<{ ticker: string; range: string; data: { date: string; close: number }[] }>; }),
   publicTrades: (token: string, symbol?: string) =>
-    fetch(`/api/public/portfolio/${token}/trades${symbol ? `?symbol=${symbol}` : ""}`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<Trade[]>; }),
+    fetch(`/api/public/portfolio/${encodeURIComponent(token)}/trades${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<Trade[]>; }),
   publicPortfolioHistory: (token: string, days = 365) =>
-    fetch(`/api/public/portfolio/${token}/history?days=${days}`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<PortfolioSnapshot[]>; }),
+    fetch(`/api/public/portfolio/${encodeURIComponent(token)}/history?days=${days}`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<PortfolioSnapshot[]>; }),
   publicValueTimeline: (token: string) =>
-    fetch(`/api/public/portfolio/${token}/value-timeline`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<ValueTimelinePoint[]>; }),
+    fetch(`/api/public/portfolio/${encodeURIComponent(token)}/value-timeline`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<ValueTimelinePoint[]>; }),
   publicLivePrices: (token: string) =>
-    fetch(`/api/public/portfolio/${token}/live-prices`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<Record<string, { price: number; change: number; change_pct: number }>>; }),
+    fetch(`/api/public/portfolio/${encodeURIComponent(token)}/live-prices`).then(r => { if (!r.ok) throw new Error("Not found"); return r.json() as Promise<Record<string, { price: number; change: number; change_pct: number }>>; }),
 
   // Transactions
   transactions: (params?: { category_id?: string; from_date?: string; to_date?: string; search?: string; limit?: number; offset?: number }) => {

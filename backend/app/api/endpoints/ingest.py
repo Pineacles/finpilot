@@ -2,7 +2,7 @@
 
 `POST /api/ingest/notifications` with `X-API-Key: fp_i_...`: only an `ingest` key whose bound source
 is a live connector that reads pushes. Read and write keys and browser sessions are refused. The
-body is JSON, at most 8 KB, rate limited per key. The contract is documented in
+body is JSON, at most 8 KB, rate limited per key, and per client address before the key is checked. The contract is documented in
 docs/notification-ingest.md.
 """
 
@@ -22,7 +22,7 @@ from app.connectors import registry
 from app.connectors.base import NotSupported, PushPayload
 from app.core import clock
 from app.core.database import get_db
-from app.core.ratelimit import INGEST_LIMIT, key_bucket, limiter
+from app.core.ratelimit import INGEST_LIMIT, ingest_ip_gate, key_bucket, limiter
 from app.ingest import live
 from app.models.agent_key import AgentKey
 from app.models.enums import NotificationStatus
@@ -107,7 +107,7 @@ def _status_code(status: str, created: bool) -> int:
     return 201
 
 
-@router.post("/notifications")
+@router.post("/notifications", dependencies=[Depends(ingest_ip_gate)])
 @limiter.limit(INGEST_LIMIT, key_func=key_bucket)
 async def post_notification(
     request: Request,
