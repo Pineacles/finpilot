@@ -102,7 +102,10 @@ Useful operator commands (`python -m app.cli --help` lists all): `create-user --
 (non-interactive: `printf '%s\n' "$PASSWORD" | docker compose exec -T api python -m app.cli
 create-user ... --password-stdin`), `reset-password`, `unlock-user`, `list-users`,
 `create-agent-key`, `revoke-agent-key`, and `demo-data` to look around with invented data (refuses a
-user that already has transactions; never use it on a real account).
+user that already has transactions; never use it on a real account). `backfill-instrument-types --email you@example.com`
+re-reads stored Saxo imports (or `--file export.xlsx`) to sort holdings into ETFs and stocks, and
+`rebalance-category-colors --email you@example.com` gives the six most-spent categories six
+different colours (both take `--dry-run`).
 
 ### Two-factor login (TOTP)
 

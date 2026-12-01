@@ -30,6 +30,7 @@ from app.services.market.prices import get_history
 from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.market.yahoo import is_valid_ticker
 from app.services.portfolio import valuation
+from app.services.portfolio.instrument_types import instrument_type_map
 from app.services.user_time import get_base_currency, user_today
 
 # range -> (feed range, feed interval, days back for the trade-price fallback or None = everything)
@@ -164,6 +165,7 @@ def _combine(rows: list[dict[str, Any]], base: str) -> dict[str, Any]:
         "name": first["name"],
         "currency": first["currency"],
         "asset_type": first["asset_type"],
+        "instrument_type": first.get("instrument_type"),
         "units": units,
         "last_price": first["last_price"],
         "last_price_at": first["last_price_at"],
@@ -217,6 +219,7 @@ async def holding_detail(db: AsyncSession, user_id: str, symbol: str, range_key:
             "name": ticker,
             "currency": currency,
             "asset_type": "equity",
+            "instrument_type": (await instrument_type_map(db, user_id, {ticker})).get(ticker),
             "units": ZERO,
             "last_price": last_price_major(stored),
             "last_price_at": stored.as_of.isoformat() if stored else None,

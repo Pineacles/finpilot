@@ -42,10 +42,18 @@ def make_xlsx(
     return buf.getvalue()
 
 
-def saxo_workbook() -> bytes:
+SAXO_TYPES = {"ACME:xpar": "Etf", "BETA:xlon": "Stock", "GAMA:xnas": "CfdOnStock"}
+
+
+def saxo_workbook(
+    types: dict[str, str] | None = None, types_on: str = "Transactions", header: str = "Type"
+) -> bytes:
     """A three-sheet Saxo workbook in the real layout, all values invented: a deposit, a buy in
     euros, a sell in pence with a commission credit, a dividend with withholding tax and a
-    dividend reinvestment. Booked amounts are in CHF and equal the sum of their bookings."""
+    dividend reinvestment. Booked amounts are in CHF and equal the sum of their bookings.
+
+    `types` maps an instrument symbol to its raw Saxo instrument type; it is written as an extra
+    column (named `header`) on the sheet `types_on`, next to that sheet's "Instrument Symbol"."""
     tx_head = [
         "Client ID", "Trade Date", "Value Date", "Account ID", "Trade ID", "Position ID", "Corporate Action Id",
         "Bk\xa0Record\xa0Id", "Booking\xa0Id", "Transaction Type", "Event", "Booked Amount", "Currency",
@@ -85,12 +93,16 @@ def saxo_workbook() -> bytes:
         ["A1", "", "C1", "Cash dividend", "Additional Swiss Withholding Tax USA", -0.06, day(2026, 4, 4), "GAMA:xnas"],
         ["A1", "", "C2", "Dividend reinvestment", "Corporate Actions - Cash Dividends", 0.62, day(2026, 4, 5), "BETA:xlon"],
     ]  # fmt: skip
+    sheets = [
+        ("Transactions", tx_head, [cash, buy, sell, div, reinv], 18),
+        ("Trades", trades_head, trades, 6),
+        ("Bookings", book_head, bookings, 7),
+    ]
     wb = Workbook()
-    for title, head, body in (
-        ("Transactions", tx_head, [cash, buy, sell, div, reinv]),
-        ("Trades", trades_head, trades),
-        ("Bookings", book_head, bookings),
-    ):
+    for title, head, body, symbol_col in sheets:
+        if types is not None and title == types_on:
+            head = [*head, header]
+            body = [[*row, types.get(row[symbol_col], "")] for row in body]
         ws = wb.active if title == "Transactions" else wb.create_sheet(title)
         ws.title = title
         for row in [head, *body]:

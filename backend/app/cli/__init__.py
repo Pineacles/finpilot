@@ -20,11 +20,11 @@ CHECK_CONFIG = "check-config"
 def build_parser() -> argparse.ArgumentParser:
     # Imported here, not at module level: `check-config` must run (and report) even when the
     # configuration is so broken that importing the app's settings fails.
-    from app.cli import backfill, demo, jobs, keys, totp, users
+    from app.cli import backfill, colors, demo, instrument_types, jobs, keys, totp, users
 
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="FinPilot operator commands")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    for module in (users, totp, keys, demo, jobs, backfill):
+    for module in (users, totp, keys, demo, jobs, backfill, instrument_types, colors):
         module.register(sub)
     sub.add_parser(CHECK_CONFIG, help="validate the environment as startup does (no database needed)")
     return parser

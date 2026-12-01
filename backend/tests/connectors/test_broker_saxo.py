@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+
 from app.connectors.broker_events import EventKind
 from app.connectors.broker_export import parse_export
-from tests.fixtures.broker import saxo_workbook
+from app.connectors.broker_saxo import instrument_type_word
+from tests.fixtures.broker import SAXO_TYPES, saxo_workbook
 
 
 def _events():
@@ -81,3 +84,61 @@ def test_saxo_exchange_ids_map_to_price_feed_tickers_without_overrides():
         "CDR:xwar": "CDR.WA", "SONY:xnys": "SONY", "XIACY:xnas": "XIACY", "GOOGL:xnas": "GOOGL",
     }  # fmt: skip
     assert {k: resolve_symbol(k, None).ticker for k in wanted} == wanted
+
+
+def _types(**kwargs):
+    parsed = parse_export(saxo_workbook(SAXO_TYPES, **kwargs), "Transactions_1_2026.xlsx")
+    return [(e.symbol, e.instrument_type) for e in parsed.events]
+
+
+def test_the_type_column_is_carried_per_instrument_and_cash_rows_have_none():
+    assert _types() == [
+        (None, None),
+        ("ACME:xpar", "etf"),
+        ("BETA:xlon", "stock"),
+        ("GAMA:xnas", "cfd"),
+        ("BETA:xlon", "stock"),
+    ]
+
+
+@pytest.mark.parametrize(("sheet", "header"), [("Trades", "Type"), ("Transactions", "Instrument Type")])
+def test_the_type_is_found_on_any_sheet_with_an_instrument_symbol_column(sheet, header):
+    found = dict(_types(types_on=sheet, header=header))
+    # the Trades sheet only lists traded instruments, so the dividend instrument has no type there
+    assert found["ACME:xpar"] == "etf" and found["BETA:xlon"] == "stock"
+
+
+def test_a_workbook_without_the_column_has_no_instrument_types():
+    assert all(e.instrument_type is None for e in _events().events)
+
+
+def test_the_type_column_does_not_change_the_event_columns():
+    plain = [
+        e.model_copy(update={"instrument_type": None})
+        for e in parse_export(saxo_workbook(SAXO_TYPES), "t.xlsx").events
+    ]
+    assert plain == _events().events
+
+
+@pytest.mark.parametrize(
+    ("raw", "word"),
+    [
+        ("Etf", "etf"),
+        ("ETF", "etf"),
+        ("Stock", "stock"),
+        ("CfdOnStock", "cfd"),
+        ("CfdOnEtf", "cfd"),
+        ("Bond", "bond"),
+        ("CorporateBond", "bond"),
+        ("MutualFund", "fund"),
+        ("Fund", "fund"),
+        ("Etn", "etn"),
+        ("Warrant", "warrant"),
+        ("Structured Product", "structuredproduct"),
+        ("", None),
+        ("  ", None),
+        (None, None),
+    ],
+)
+def test_instrument_type_values_map_to_short_lowercase_words(raw, word):
+    assert instrument_type_word(raw) == word

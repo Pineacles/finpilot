@@ -13,6 +13,7 @@ from app.core import clock
 from app.core.database import Base
 from app.core.passwords import verify_password
 from app.core.tokens import sha256_hex
+from app.models.account import Account
 from app.models.agent_key import AgentKey
 from app.models.audit import AuditLog
 from app.models.categorization import Category, Merchant
@@ -371,6 +372,8 @@ async def test_every_command_writes_audit(db):
         ["demo-data", "--email", EMAIL],
         ["run-job", "session_cleanup"],
         ["backfill-creditor-refs", "--email", EMAIL],
+        ["backfill-instrument-types", "--email", EMAIL],
+        ["rebalance-category-colors", "--email", EMAIL],
     ]
     expected = [
         "user.create",
@@ -382,6 +385,8 @@ async def test_every_command_writes_audit(db):
         "demo.generate",
         "job.run",
         "backfill.creditor_refs",
+        "backfill.instrument_types",
+        "colors.rebalance",
     ]
     seen: set[str] = set()
     for argv, action in zip(commands, expected, strict=True):
@@ -453,3 +458,63 @@ async def test_delete_user_redacts_audit_payloads_and_evicts_the_model(db):
     assert "Private Clinic" not in str([(r.before, r.after) for r in leftovers])
     tombstone = (await db.execute(select(AuditLog).where(AuditLog.action == "user.delete"))).scalar_one()
     assert tombstone.actor_email == EMAIL and tombstone.user_id is None
+
+
+async def test_rebalance_category_colors_prints_counts_only(db, user):
+    owner = await user()
+    acct = Account(user_id=owner.id, name="Bank", kind="bank", currency="CHF")
+    db.add(acct)
+    await db.flush()
+    cats = []
+    for name, amount in (("Secret Alpha", 300), ("Secret Beta", 200)):
+        cat = Category(user_id=owner.id, name=name, type="expense", color_index=3)
+        db.add(cat)
+        await db.flush()
+        cats.append(cat)
+        db.add(
+            Transaction(
+                user_id=owner.id, account_id=acct.id, date=clock.utcnow().date(), merchant="m",
+                amount=-amount, currency="CHF", category_id=cat.id,
+            )
+        )  # fmt: skip
+    await db.flush()
+    dry = await run(db, ["rebalance-category-colors", "--email", owner.email, "--dry-run"])
+    assert dry.code == 0 and "2 categories would change colour" in dry.out
+    await db.refresh(cats[1])
+    assert cats[1].color_index == 3
+    real = await run(db, ["rebalance-category-colors", "--email", owner.email])
+    assert real.code == 0 and "2 categories changed colour" in real.out and "Secret" not in real.out
+    await db.refresh(cats[1])
+    assert cats[1].color_index != 3
+    assert (await run(db, ["rebalance-category-colors", "--email", "nobody@example.test"])).code == 1
+
+
+async def test_backfill_instrument_types_defaults_to_all_users_and_prints_counts_only(db, user, tmp_path):
+    await user()
+    await user()
+    done = await run(db, ["backfill-instrument-types", "--dry-run"])
+    assert done.code == 0 and "2 users" in done.out and "Dry run" in done.out
+    from tests.fixtures.broker import SAXO_TYPES, saxo_workbook
+
+    path = tmp_path / "export.xlsx"
+    path.write_bytes(saxo_workbook(SAXO_TYPES))
+    owner = await user()
+    real = await run(db, ["backfill-instrument-types", "--email", owner.email, "--file", str(path)])
+    assert real.code == 0 and "set 3." in real.out and "ACME" not in real.out
+    assert (
+        await run(db, ["backfill-instrument-types", "--email", owner.email, "--file", str(path)])
+    ).out.count("set 0.") == 1
+    assert (
+        await run(
+            db,
+            ["backfill-instrument-types", "--email", owner.email, "--file", str(tmp_path / "missing.xlsx")],
+        )
+    ).code == 1
+
+
+async def test_backfill_instrument_types_file_needs_an_email(db, user, tmp_path):
+    await user()
+    path = tmp_path / "export.xlsx"
+    path.write_bytes(b"x")
+    result = await run(db, ["backfill-instrument-types", "--file", str(path)])
+    assert result.code == 1 and "--file needs --email" in result.err

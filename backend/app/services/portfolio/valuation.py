@@ -41,6 +41,7 @@ from app.services.market.currency import get_cached_fx_rate, get_fx_rate, normal
 from app.services.market.prices import get_history, get_quotes_batch
 from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.portfolio import cost_basis
+from app.services.portfolio.instrument_types import instrument_type_map
 from app.services.user_time import get_base_currency, user_today
 
 # A position is flagged `price_stale` when its live quote fetch failed *this
@@ -214,6 +215,8 @@ async def build_holdings_payload(
     # entirely, instead of fetching and then discarding a failed result.
     classifications = await _classification_map(db, user_id, {p.symbol for p in stock_positions})
 
+    instrument_types = await instrument_type_map(db, user_id, {p.symbol for p in stock_positions})
+
     quotes, failed_symbols, price_warnings = await _price_stock_positions(
         db, stock_positions, classifications
     )
@@ -341,6 +344,7 @@ async def build_holdings_payload(
                 "earnings_date": None,
                 "sparkline": sparklines.get(p.symbol, []),
                 "asset_type": classifications.get(p.symbol, "equity"),
+                "instrument_type": instrument_types.get(p.symbol),
                 "price_stale": is_stale,
                 "fx_unavailable": fx_unavailable,
                 "manual_price": classifications.get(p.symbol) == "private",

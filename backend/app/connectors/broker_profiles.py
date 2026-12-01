@@ -34,6 +34,7 @@ FIELDS = (
     "account_currency",
     "fees",
     "external_ref",
+    "instrument_type",
 )
 REQUIRED = ("date", "type")
 
@@ -119,6 +120,7 @@ SAXO_TRANSACTIONS = BrokerProfile(
                  "Total Fees", "Total Costs", "Costs", "Charges"),
         "external_ref": ("Transaction ID", "Trade ID", "Booking ID", "Posting ID", "Reference ID",
                          "Reference", "Order ID", "Tran ID", "Ticket", "ID"),
+        "instrument_type": ("Saxo Instrument Type", "Instrument Type"),
     },
 )  # fmt: skip
 

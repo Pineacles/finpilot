@@ -33,7 +33,7 @@ from app.connectors.broker_profiles import (
     norm_header,
     profile_from_mapping,
 )
-from app.connectors.broker_saxo import merge_saxo
+from app.connectors.broker_saxo import instrument_type_word, merge_saxo
 from app.connectors.broker_values import cell_date, cell_decimal, cell_text, valid_isin
 from app.connectors.broker_xlsx import is_xlsx, read_workbook
 from app.connectors.generic_csv import sniff_delimiter
@@ -154,6 +154,7 @@ def _row_event(
         "fees": abs(cell_decimal(raw("fees"), sep) or Decimal(0)),
         "event_id": cell_text(raw("external_ref")),
         "raw_type": raw_type[:40],
+        "instrument_type": instrument_type_word(raw("instrument_type")),
     }
 
 

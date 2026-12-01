@@ -54,6 +54,7 @@ class PortfolioEvent(BaseModel, frozen=True):
     fees: Decimal = Decimal(0)  # account currency, already part of `amount`
     external_ref: str  # idempotency key: the broker's id plus the kind, else a content hash
     raw_type: str = ""  # what the file called the row, trimmed
+    instrument_type: str | None = None  # the instrument's kind as a lowercase word (etf, stock, ...)
 
 
 class ParsedExport(BaseModel, frozen=True):

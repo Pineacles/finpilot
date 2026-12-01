@@ -47,6 +47,7 @@ class HoldingDetail(BaseModel):
     currency: str  # of the price, average cost and series
     base_currency: str  # of value, cost basis, P/L, today's change, weight and dividends
     asset_type: str
+    instrument_type: str | None = None  # the broker's type as a lowercase word: etf, stock, bond, ...
     color_index: int | None
     position_id: str | None  # null once the holding is fully sold
     closed: bool

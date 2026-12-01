@@ -227,8 +227,13 @@ export type InstrumentGroup = "etf" | "stock" | "other";
  *  priced by hand (`private`), whose type the price feed never saw. */
 const FUND_NAME = /\b(etf|ucits|etc|index fund|ishares|vanguard|xtrackers|spdr|amundi|lyxor|invesco|wisdomtree|ubs etf|swisscanto|vaneck|franklin ftse)\b/i;
 
-/** ETF, stock or other, from the symbol's classification; a fund name wins over a default `equity`. */
-export function instrumentGroup(p: { asset_type?: string | null; name?: string | null }): InstrumentGroup {
+/** ETF, stock or other. The broker's stored type (`instrument_type`, from the Saxo import) decides;
+ *  without one, the symbol's classification does, and a fund name wins over a default `equity`. */
+export function instrumentGroup(p: { instrument_type?: string | null; asset_type?: string | null; name?: string | null }): InstrumentGroup {
+  const broker = (p.instrument_type ?? "").toLowerCase();
+  if (broker === "etf") return "etf";
+  if (broker === "stock") return "stock";
+  if (broker && broker !== "cash") return "other";
   const type = (p.asset_type ?? "equity").toLowerCase();
   if (type === "etf" || type === "index") return "etf";
   if (type === "equity" || type === "private") return FUND_NAME.test(p.name ?? "") ? "etf" : "stock";
@@ -252,7 +257,7 @@ export interface HoldingGroup<T> {
   partial: boolean;
 }
 
-type Groupable = { symbol: string; name?: string | null; asset_type?: string | null; market_value: number; weight_pct: number; unrealized_pnl: number; fx_unavailable?: boolean };
+type Groupable = { symbol: string; name?: string | null; asset_type?: string | null; instrument_type?: string | null; market_value: number; weight_pct: number; unrealized_pnl: number; fx_unavailable?: boolean };
 
 /** Holdings split into ETFs, Stocks and Other (in that order, empty groups left out), each by weight. */
 export function groupHoldings<T extends Groupable>(positions: ReadonlyArray<T>): HoldingGroup<T>[] {

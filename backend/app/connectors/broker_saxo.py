@@ -21,6 +21,32 @@ Sheet = tuple[str, list[list[Any]]]
 
 _EVENT_CCY = re.compile(r"@\s*[\d.,' ]+\s+([A-Za-z]{3})\s*$")
 _ADDED = ("Traded Quantity", "Price", "Fees", "Transaction ID")
+# The instrument's kind ("Etf", "Stock", ...) sits on whichever sheet lists instruments by symbol.
+# It is copied to the Transactions rows under this header, which only the Saxo profile reads.
+INSTRUMENT_TYPE_COLUMN = "Saxo Instrument Type"
+_TYPE_HEADERS = ("Instrument Type", "Asset Type", "Type")
+_MAX_TYPE = 20
+
+
+def instrument_type_word(raw: Any) -> str | None:
+    """Saxo's instrument type as a short lowercase word: etf, stock, bond, fund, cfd, etn, or the
+    type's own letters and digits in lower case. None for an empty value."""
+    word = re.sub(r"[^a-z0-9]", "", cell_text(raw).lower())
+    if not word:
+        return None
+    if "cfd" in word:
+        return "cfd"
+    if "etf" in word or word == "exchangetradedfund":
+        return "etf"
+    if word in ("etn", "exchangetradednote"):
+        return "etn"
+    if "bond" in word:
+        return "bond"
+    if "fund" in word:
+        return "fund"
+    if word in ("stock", "equity", "share", "shares", "commonstock"):
+        return "stock"
+    return word[:_MAX_TYPE]
 
 
 def _header(rows: list[list[Any]], needs: tuple[str, ...]) -> tuple[int, dict[str, int]] | None:
@@ -41,6 +67,25 @@ def _dec(value: Any) -> Decimal:
         return cell_decimal(value) or Decimal(0)
     except ValueError:
         return Decimal(0)
+
+
+def _instrument_types(sheets: list[Sheet]) -> dict[str, str]:
+    """symbol -> type word from every sheet that has an instrument symbol column and a type column."""
+    found: dict[str, str] = {}
+    for _name, rows in sheets:
+        for i, row in enumerate(rows[:40]):
+            keys = {norm_header(c): j for j, c in enumerate(row) if c is not None}
+            sym_col = keys.get(norm_header("Instrument Symbol"))
+            type_col = next((keys[norm_header(h)] for h in _TYPE_HEADERS if norm_header(h) in keys), None)
+            if sym_col is None or type_col is None:
+                continue
+            for body in rows[i + 1 :]:
+                symbol = cell_text(body[sym_col] if sym_col < len(body) else None)
+                word = instrument_type_word(body[type_col] if type_col < len(body) else None)
+                if symbol and word:
+                    found.setdefault(symbol, word)
+            break
+    return found
 
 
 def merge_saxo(sheets: list[Sheet]) -> list[Sheet]:
@@ -76,9 +121,12 @@ def merge_saxo(sheets: list[Sheet]) -> list[Sheet]:
             tid = cell_text(_get(row, b_keys, "Trade ID"))
             if tid and norm_header(cell_text(_get(row, b_keys, "Amount Type"))) != "shareamount":
                 costs[tid] = costs.get(tid, Decimal(0)) + _dec(_get(row, b_keys, "Booked Amount"))
+    types = _instrument_types(sheets)
+    added = (*_ADDED, INSTRUMENT_TYPE_COLUMN) if types else _ADDED
+    symbol_col = keys.get(norm_header("Instrument Symbol"))
     width = max(len(r) for r in rows)
     ccy_col = keys.get(norm_header("Instrument currency"))
-    out: list[list[Any]] = [*rows[:head], [*rows[head], *([None] * (width - len(rows[head]))), *_ADDED]]
+    out: list[list[Any]] = [*rows[:head], [*rows[head], *([None] * (width - len(rows[head]))), *added]]
     for row in rows[head + 1 :]:
         padded = [*row, *([None] * (width - len(row)))]
         tid = cell_text(_get(row, keys, "Trade ID"))
@@ -103,5 +151,9 @@ def merge_saxo(sheets: list[Sheet]) -> list[Sheet]:
             ),
             "",
         )
-        out.append([*padded, qty, price, fees, ref])
+        extra = [qty, price, fees, ref]
+        if types:
+            symbol = cell_text(padded[symbol_col]) if symbol_col is not None else ""
+            extra.append(types.get(symbol))
+        out.append([*padded, *extra])
     return [(n, out) if n == name else (n, r) for n, r in sheets]

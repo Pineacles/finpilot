@@ -53,6 +53,8 @@ export interface Position {
   sparkline: number[];
   // asset_type groups holdings into ETFs vs Stocks on the portfolio page.
   asset_type: AssetType;
+  /** The broker's own type from the import (Saxo: etf, stock, bond, ...); null when unknown. */
+  instrument_type?: string | null;
   // Quote fetch failed this request AND the last known price is >15min old.
   price_stale: boolean;
   // No CHF exchange rate is known for this position's currency: market_value

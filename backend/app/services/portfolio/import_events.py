@@ -20,6 +20,7 @@ from app.connectors.broker_profiles import MAPPED_CODE, PROFILES
 from app.core import clock
 from app.core.errors import Conflict, Invalid, NotFound
 from app.core.money import quantize_to
+from app.ingest.batches import raw_token_for
 from app.models.account import Account
 from app.models.ledger import ImportBatch
 from app.models.portfolio import StockTransaction, SymbolClassification
@@ -34,7 +35,7 @@ from app.services import audit
 from app.services.actor import Actor
 from app.services.market.symbols import SymbolOverride
 from app.services.ownership import get_owned
-from app.services.portfolio import ledger
+from app.services.portfolio import instrument_types, ledger
 from app.services.portfolio.import_fx import RateBook
 from app.services.portfolio.import_plan import (
     PlannedEvent,
@@ -203,6 +204,8 @@ async def commit(
         report={"counts": counts.model_dump(), "unresolved": [u.key for u in unresolved]},
         committed_at=clock.utcnow(),
     )  # fmt: skip
+    if batch.part_index == 0:  # one encrypted copy per file; the retention job purges it later
+        batch.raw_enc = raw_token_for(data)
     try:
         async with db.begin_nested():
             db.add(batch)
@@ -224,6 +227,12 @@ async def commit(
         await ledger.recompute_cash(db, user_id, account.id)
     await _mark_manual(
         db, user_id, {p.symbol for p, _ in rows if p.resolution and p.resolution.status == "manual"}
+    )
+    await instrument_types.apply_instrument_types(
+        db,
+        user_id,
+        instrument_types.symbol_types((p.symbol, p.event.instrument_type) for p, _ in rows),
+        manual={p.symbol for p, _ in rows if p.resolution and p.resolution.status == "manual"},
     )
     await audit.record_for_actor(
         db, actor, "portfolio.import.commit", entity_type="import_batch", entity_id=batch.id,

@@ -184,3 +184,11 @@ test("range trend: up is gain, down is loss, flat or too short is flat", () => {
   assert.equal(rangeTrend([10]), "flat");
   assert.equal(rangeTrend([]), "flat");
 });
+
+test("instrument group: the broker's stored type wins, the name is only a fallback", () => {
+  assert.equal(instrumentGroup({ instrument_type: "etf", asset_type: "private", name: "Some Fund" }), "etf");
+  assert.equal(instrumentGroup({ instrument_type: "stock", asset_type: "private", name: "Leveraged ETF Holdings Inc." }), "stock");
+  assert.equal(instrumentGroup({ instrument_type: "bond", asset_type: "private", name: "Confederation 2030" }), "other");
+  assert.equal(instrumentGroup({ instrument_type: null, asset_type: "private", name: "iShares Core SPI ETF" }), "etf");
+  assert.equal(instrumentGroup({ instrument_type: "cash", asset_type: "equity", name: "Apple" }), "stock");
+});

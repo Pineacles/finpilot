@@ -138,6 +138,9 @@ class SymbolClassification(Base):
         String(20), nullable=False
     )  # equity|etf|index|crypto|bond|commodity|cash
     source: Mapped[str] = mapped_column(String(10), nullable=False)  # auto|user|agent
+    # What the broker calls the instrument (etf, stock, bond, fund, cfd, ...). Display only: unlike
+    # asset_type ("private" stops the quote job) nothing is decided by it.
+    instrument_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )

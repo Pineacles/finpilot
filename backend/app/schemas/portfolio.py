@@ -33,6 +33,7 @@ class PositionOut(BaseModel):
     earnings_date: str | None
     sparkline: list[MoneyOut]
     asset_type: str = "equity"  # equity|etf|index|crypto|bond|commodity|cash, from SymbolClassification
+    instrument_type: str | None = None  # the broker's type as a lowercase word: etf, stock, bond, ...
     color_index: int | None = None  # data hue 0 to 5, fixed per holding (also after a sell)
     price_stale: bool = False  # quote fetch failed this request AND last known price is >15min old
     fx_unavailable: bool = (
