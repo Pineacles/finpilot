@@ -36,7 +36,7 @@ from app.connectors.pdf_sandbox import extract_pages
 from app.core import clock
 from app.core.config import settings
 from app.core.errors import DomainError, Invalid, NotFound, Unprocessable
-from app.ingest import apply, batches, categorize_step, dedup, matching, reconcile, routing, settle
+from app.ingest import apply, batches, card_gaps, categorize_step, dedup, matching, reconcile, routing, settle
 from app.ingest.normalize import normalize_lines
 from app.ingest.report import ImportReport, LogEntry, StatementReport
 from app.models.account import Account
@@ -242,6 +242,9 @@ async def _import_statement_rows(
     sr.uncategorized = outcome.uncategorized
     sr.merges = applied.notes[:MAX_MERGE_NOTES]
     await batches.commit_part(db, batch, sr, parts_total)
+    if account.kind == "card" and settle.uses_bills(account):
+        # the bill is a committed anchor now: fill the periods no bill covers before the chain is judged
+        await card_gaps.recompute(db, user_id, account)
     # The chain refresh decides the statement's status (and applies statement authority when it is
     # `balanced`), so the report below carries the status AFTER it, not an earlier guess.
     refreshed = await reconcile.refresh_detailed(db, account)

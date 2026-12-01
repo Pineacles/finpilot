@@ -44,6 +44,8 @@ class SettlementRequest(BaseModel):
     settlement_account_id: str | None = None
     patterns: list[Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=50)
     counterparty_ibans: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=50)
+    # purchases come from uploaded bills: months without a bill get placeholder rows
+    bills: bool | None = None
 
 
 @router.get("/{card_id}/statements", response_model=list[CardStatementOut])

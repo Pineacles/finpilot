@@ -370,6 +370,7 @@ async def test_every_command_writes_audit(db):
         ["list-agent-keys", "--email", EMAIL],
         ["demo-data", "--email", EMAIL],
         ["run-job", "session_cleanup"],
+        ["backfill-creditor-refs", "--email", EMAIL],
     ]
     expected = [
         "user.create",
@@ -380,6 +381,7 @@ async def test_every_command_writes_audit(db):
         "agent_key.list",
         "demo.generate",
         "job.run",
+        "backfill.creditor_refs",
     ]
     seen: set[str] = set()
     for argv, action in zip(commands, expected, strict=True):

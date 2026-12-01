@@ -159,9 +159,12 @@ async def configure_settlement(
     settlement_account_id: str | None = _UNSET,
     patterns: list[str] | None = _UNSET,
     counterparty_ibans: list[str] | None = _UNSET,
+    bills: bool | None = _UNSET,
 ) -> Account:
     """Set the bank account that pays a card and how its bill is recognised; arguments left out stay.
-    Debits already imported on that account are scanned for bills straight away."""
+    `bills` marks a card whose purchases come from uploaded bills (placeholder rows then keep months
+    without a bill from moving net worth). Debits already imported on that account are scanned for
+    bills straight away."""
     card = await _owned_card(db, user_id, card_id)
     if settlement_account_id is not _UNSET and settlement_account_id is not None:
         bank = await get_owned(db, Account, user_id, settlement_account_id)
@@ -177,6 +180,8 @@ async def configure_settlement(
     if counterparty_ibans is not _UNSET:
         cleaned_ibans = ["".join(i.split()).upper() for i in (counterparty_ibans or []) if i and i.strip()]
         match["counterparty_ibans"] = cleaned_ibans
+    if bills is not _UNSET:
+        match[settle.BILLS_KEY] = bool(bills)
     match = {k: v for k, v in match.items() if v}
     card.settlement_match = match or None
     if settlement_account_id is not _UNSET:

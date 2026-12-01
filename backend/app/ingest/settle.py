@@ -49,7 +49,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors import registry
-from app.connectors.base import AccountKind
+from app.connectors.base import AccountHint, AccountKind
 from app.core import clock
 from app.core.money import ZERO
 from app.ingest import apply, batches
@@ -70,6 +70,9 @@ DERIVED_SOURCE = "derived"
 STAND_IN_PREFIX = "bill:"
 PAYMENT_DAYS_BEFORE = 2  # a real payment credit may be dated this many days before the bank debit
 PAYMENT_DAYS_AFTER = 10  # ... or this many days after it
+BILLS_KEY = "bills"  # in `settlement_match`: the card's history comes from uploaded bills (see `card_gaps`)
+REFERENCES_KEY = "references"  # in `settlement_match`: payment references (digits) of the card account
+BILL_DATE_SLACK = dt.timedelta(days=2)
 AMBIGUOUS = "settlement_ambiguous"
 AMOUNT_DIFFERS = "payment_amount_differs"
 LIVE = ("booked", "pending")
@@ -104,10 +107,32 @@ def card_ibans(card: Account) -> set[str]:
     return {i for i in (_clean_iban(str(v)) for v in raw) if i}
 
 
+def uses_bills(card: Account) -> bool:
+    """True when the card's purchases come from uploaded bills: months without a bill are then filled
+    with placeholder rows (`card_gaps`) and a payment is checked against the known bill totals."""
+    return bool((card.settlement_match or {}).get(BILLS_KEY))
+
+
+def _digits(value: object) -> str:
+    return "".join(ch for ch in str(value or "") if ch.isalnum()).upper()
+
+
+def card_references(card: Account) -> set[str]:
+    raw = (card.settlement_match or {}).get(REFERENCES_KEY, [])
+    return {r for r in (_digits(v) for v in raw) if r}
+
+
+def row_reference(row: Transaction) -> str:
+    return _digits((row.source_refs or {}).get("creditor_ref"))
+
+
 def is_bill_of(card: Account, row: Transaction) -> bool:
     """B.6.1: does this bank debit look like the bill of `card`?"""
     iban = _clean_iban(row.counterparty_iban)
     if iban and iban in card_ibans(card):
+        return True
+    ref = row_reference(row)
+    if ref and ref in card_references(card):
         return True
     haystack = " ".join(t for t in (row.description, row.counterparty_name, row.merchant_raw) if t).lower()
     return any(p in haystack for p in card_patterns(card))
@@ -282,8 +307,20 @@ async def assess(db: AsyncSession, user_id: str, statement: CardStatement) -> No
 
 
 async def refresh_card(db: AsyncSession, user_id: str, card_id: str) -> None:
-    """Re-verify the matched bills of a card and check every mismatched one again, oldest first."""
+    """Re-verify the matched bills of a card and check every mismatched one again, oldest first.
+    A card whose history comes from uploaded bills is checked against the known bill totals instead
+    and its placeholder rows are brought up to date."""
     statements = await _live_statements(db, user_id, card_id)
+    card = await db.get(Account, card_id)
+    if card is not None and uses_bills(card):
+        from app.ingest import card_gaps  # card_gaps reads this module's constants
+
+        totals = await card_gaps.known_bill_totals(db, card_id)
+        for statement in statements:
+            _assess_by_bills(statement, totals)
+        await db.flush()
+        await card_gaps.recompute(db, user_id, card)
+        return
     for statement in statements:
         if statement.status != MATCHED:
             continue
@@ -300,6 +337,24 @@ async def refresh_card(db: AsyncSession, user_id: str, card_id: str) -> None:
         if statement.status == MISMATCH:
             await assess(db, user_id, statement)
             await db.flush()
+
+
+def _assess_by_bills(statement: CardStatement, totals: Sequence[tuple[dt.date, Decimal]]) -> None:
+    """A payment of a bills card: `matched` when it pays a bill total the uploaded bills show (the
+    closing balance of a bill, or the previous total the next one prints), else `manual`: nothing
+    to compare it with (a part payment, or the bill was not uploaded), which is no mismatch."""
+    _unassign_sync(statement)
+    known = any(
+        amount == statement.amount_due and day <= statement.bill_date + BILL_DATE_SLACK
+        for day, amount in totals
+    )
+    statement.status = MATCHED if known else MANUAL
+    statement.items_total = statement.amount_due if known else None
+    statement.difference = ZERO if known else None
+
+
+def _unassign_sync(statement: CardStatement) -> None:
+    statement.covered_from = statement.covered_to = None
 
 
 async def explain(db: AsyncSession, user_id: str, statement: CardStatement) -> dict[str, Any]:
@@ -488,6 +543,11 @@ async def detect_bank_rows(
         if not eligible:
             continue
         hits = [c for c in cards if c.currency == row.currency and is_bill_of(c, row)]
+        ref = row_reference(row)
+        if len(hits) > 1 and ref:
+            # two cards of one issuer share the creditor IBAN: the payment reference names the card
+            named = [c for c in hits if ref in card_references(c)]
+            hits = named or hits
         if not hits:
             continue
         out.append(await link_bill(db, user_id, hits[0], row, ambiguous=len(hits) > 1))
@@ -616,15 +676,107 @@ async def after_card_import(db: AsyncSession, user_id: str, card: Account, ctx: 
 # --------------------------------------------------------------------------- pipeline hook
 
 
+async def ensure_opening(db: AsyncSession, card: Account) -> None:
+    """A bills card with a settlement account starts at zero the day that account's history starts,
+    unless the owner set an opening balance. (A statement-derived anchor is replaced: it would hide
+    the spending before the first bill instead of showing it as a placeholder.)"""
+    if not uses_bills(card) or card.settlement_account_id is None:
+        return
+    if card.opening_balance is not None and card.opening_balance_source == "manual":
+        return
+    bank = await db.get(Account, card.settlement_account_id)
+    if bank is not None and bank.opening_balance_date is not None:
+        card.opening_balance, card.opening_balance_date = ZERO, bank.opening_balance_date
+        card.opening_balance_source = "manual"
+
+
+async def adopt_settlement_account(
+    db: AsyncSession, user_id: str, bank: Account, rows: Iterable[Transaction]
+) -> None:
+    """Bank debits arrived that pay the IBAN of a bills card which has no settlement account yet (its
+    bills were uploaded first): that bank account becomes its settlement account."""
+    paid = {_clean_iban(r.counterparty_iban) for r in rows if r.amount < 0 and r.counterparty_iban}
+    if not paid:
+        return
+    cards = (
+        (
+            await db.execute(
+                select(Account).where(
+                    Account.user_id == user_id,
+                    Account.kind == "card",
+                    Account.settlement_account_id.is_(None),
+                    Account.currency == bank.currency,
+                    Account.archived_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for card in cards:
+        if uses_bills(card) and card_ibans(card) & paid:
+            await lock_with_linked(db, [card.id, bank.id])
+            card.settlement_account_id = bank.id
+            await ensure_opening(db, card)
+    await db.flush()
+
+
+async def adopt_bill_identity(db: AsyncSession, user_id: str, card: Account, hint: AccountHint) -> None:
+    """A bill was uploaded for `card`: remember where its bills are paid (the payee IBAN and the card
+    account's payment reference), mark it as a bills card, and pair the bank debits that already
+    exist. Nothing is configured that the owner set: a settlement account stays, an opening balance
+    stays. Without a settlement account the one bank account that paid this IBAN becomes it, and a
+    card without an opening balance starts at zero the day that bank account's history starts, so
+    that creating and pairing the card cannot move net worth (the placeholder rows of `card_gaps`
+    stand for the spending the bills do not show)."""
+    match = dict(card.settlement_match or {})
+    ibans = list(match.get("counterparty_ibans", []))
+    if hint.settlement_iban and _clean_iban(hint.settlement_iban) not in {_clean_iban(i) for i in ibans}:
+        ibans.append(_clean_iban(hint.settlement_iban))
+    refs = list(match.get(REFERENCES_KEY, []))
+    if hint.settlement_reference and _digits(hint.settlement_reference) not in {_digits(r) for r in refs}:
+        refs.append(_digits(hint.settlement_reference))
+    match.update({"counterparty_ibans": ibans, REFERENCES_KEY: refs, BILLS_KEY: True})
+    card.settlement_match = {k: v for k, v in match.items() if v}
+    if card.settlement_account_id is None and ibans:
+        banks = (
+            (
+                await db.execute(
+                    select(Account)
+                    .join(Transaction, Transaction.account_id == Account.id)
+                    .where(
+                        Account.user_id == user_id,
+                        Account.kind == "bank",
+                        Account.currency == card.currency,
+                        Account.archived_at.is_(None),
+                        Transaction.counterparty_iban.in_(ibans),
+                    )
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(banks) == 1:
+            await lock_with_linked(db, [card.id, banks[0].id])
+            card.settlement_account_id = banks[0].id
+    await ensure_opening(db, card)
+    await db.flush()
+    await rescan_bank(db, user_id, card)
+
+
 async def run(ctx: StatementContext) -> None:
     """Registered in `pipeline.AFTER_APPLY`: runs after the lines are written and categorized."""
     account = ctx.account
     if account.kind == "bank":
         rows = [r for r in (*ctx.inserted, *ctx.merged) if r.user_id == ctx.user_id]
+        await adopt_settlement_account(ctx.db, ctx.user_id, account, rows)
         bills = await detect_bank_rows(ctx.db, ctx.user_id, account.id, rows)
         ctx.bills_linked = len(bills)
         ctx.bills_mismatched = sum(1 for b in bills if b.status == MISMATCH)
     elif account.kind == "card":
+        if ctx.connector.code == "viseca_pdf":
+            await adopt_bill_identity(ctx.db, ctx.user_id, account, ctx.statement.account)
         await after_card_import(ctx.db, ctx.user_id, account, ctx)
 
 

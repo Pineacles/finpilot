@@ -32,9 +32,20 @@ def entry(
     ref: str | None = None,
     value: str | None = None,
     sign: str | None = None,
+    iban: str | None = None,
+    qrr: str | None = None,
 ) -> dict[str, Any]:
-    """One camt entry. `amount` is signed (`-12.30`); `ref` None leaves the reference out."""
-    return {"day": day, "amount": amount, "text": text, "ref": ref, "value": value or day}
+    """One camt entry. `amount` is signed (`-12.30`); `ref` None leaves the reference out; `iban` is the
+    creditor account and `qrr` the structured QR reference of a payment."""
+    return {
+        "day": day,
+        "amount": amount,
+        "text": text,
+        "ref": ref,
+        "value": value or day,
+        "iban": iban,
+        "qrr": qrr,
+    }
 
 
 def _ntry(e: dict[str, Any]) -> str:
@@ -42,11 +53,22 @@ def _ntry(e: dict[str, Any]) -> str:
     indicator = "DBIT" if amount < 0 else "CRDT"
     ref = f"<AcctSvcrRef>{e['ref']}</AcctSvcrRef>" if e["ref"] else ""
     detail_ref = f"<Refs><AcctSvcrRef>{e['ref']}</AcctSvcrRef></Refs>" if e["ref"] else ""
+    parties = (
+        f"<RltdPties><CdtrAcct><Id><IBAN>{e['iban']}</IBAN></Id></CdtrAcct></RltdPties>"
+        if e.get("iban")
+        else ""
+    )
+    strd = (
+        "<Strd><CdtrRefInf><Tp><CdOrPrtry><Prtry>QRR</Prtry></CdOrPrtry></Tp>"
+        f"<Ref>{e['qrr']}</Ref></CdtrRefInf></Strd>"
+        if e.get("qrr")
+        else ""
+    )
     return (
         f'<Ntry><Amt Ccy="CHF">{abs(amount):.2f}</Amt><CdtDbtInd>{indicator}</CdtDbtInd><Sts>BOOK</Sts>'
         f"<BookgDt><Dt>{e['day']}</Dt></BookgDt><ValDt><Dt>{e['value']}</Dt></ValDt>{ref}"
         "<BkTxCd><Domn><Cd>PMNT</Cd><Fmly><Cd>CCRD</Cd><SubFmlyCd>POSD</SubFmlyCd></Fmly></Domn></BkTxCd>"
-        f"<NtryDtls><TxDtls>{detail_ref}<RmtInf><Ustrd>{escape(e['text'])}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>"
+        f"<NtryDtls><TxDtls>{detail_ref}{parties}<RmtInf>{strd}<Ustrd>{escape(e['text'])}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>"
     )
 
 

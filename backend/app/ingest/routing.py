@@ -102,6 +102,8 @@ async def _free_name(db: AsyncSession, user_id: str, base: str) -> str:
 
 
 def _account_name(hint: AccountHint, connector: StatementConnector) -> str:
+    if hint.name:
+        return hint.name
     family = (connector.institution or hint.institution or "").strip()
     if hint.iban:
         return f"{family or 'Bank'} {hint.iban[-4:]}"

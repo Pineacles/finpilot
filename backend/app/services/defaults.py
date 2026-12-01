@@ -165,6 +165,7 @@ SWISS_MERCHANTS = {
     "AXA": ("axa ", "Insurance"),
     # Finance
     "Viseca": ("viseca payment|viseca card", "Transfer"),
+    "Viseca fees": ("viseca fee|viseca interest", "Bank Fees"),
     "PostFinance": ("postfinance", "Transfer"),
     "PayPal": ("paypal", "Online Shopping"),
     "Revolut": ("revolut", "Transfer"),
