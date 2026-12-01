@@ -1,5 +1,7 @@
 "use client";
 
+import { useId } from "react";
+import { motion } from "motion/react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +32,8 @@ export function SegmentedControl<T extends string>({
   className,
   ...rest
 }: SegmentedControlProps<T>) {
+  // The selected segment's fill slides to the new segment (shared layout, 220 ms ease-out).
+  const pill = useId();
   return (
     <ToggleGroup
       value={[value]}
@@ -48,10 +52,18 @@ export function SegmentedControl<T extends string>({
           aria-label={o.ariaLabel}
           size={size}
           className={cn(
-            "rounded-[9px] px-3 text-muted-foreground hover:text-foreground aria-pressed:bg-control aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-[0_1px_2px_rgb(0_0_0/.12)] data-[pressed]:bg-control data-[pressed]:text-foreground",
+            "relative isolate rounded-[9px] px-3 text-muted-foreground transition-colors duration-150 hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:font-semibold aria-pressed:text-foreground data-[pressed]:bg-transparent data-[pressed]:text-foreground",
             size === "sm" ? "h-7" : "h-9 md:h-8",
           )}
         >
+          {o.value === value && (
+            <motion.span
+              layoutId={pill}
+              aria-hidden="true"
+              className="absolute inset-0 -z-10 rounded-[9px] bg-control shadow-[0_1px_2px_rgb(0_0_0/.12),inset_0_1px_0_var(--sheen)]"
+              transition={{ type: "tween", duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            />
+          )}
           {o.label}
         </ToggleGroupItem>
       ))}

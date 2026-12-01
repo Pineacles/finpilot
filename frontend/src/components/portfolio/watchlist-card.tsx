@@ -66,7 +66,6 @@ export function WatchlistCard() {
         icon={Eye}
         kind="invest"
         title="Watchlist"
-        description="Tracking only, no recommendations."
         action={<LivePill live={live} />}
       />
       <CardContent className="flex flex-col gap-3">

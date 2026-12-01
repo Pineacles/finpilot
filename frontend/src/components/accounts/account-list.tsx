@@ -44,7 +44,7 @@ export function AccountList({
                 aria-current={selected ? "true" : undefined}
                 onClick={() => onSelect(a.id)}
                 className={cn(
-                  "flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left outline-none transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
+                  "press flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
                   selected ? "bg-accent" : "hover:bg-muted/60",
                 )}
               >

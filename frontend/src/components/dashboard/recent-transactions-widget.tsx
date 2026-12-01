@@ -56,7 +56,7 @@ export function RecentTransactionsWidget() {
               const idx = t.category_id ? tone.get(t.category_id) : null;
               return (
                 <li key={t.id}>
-                  <Link href={`/transactions?tx=${encodeURIComponent(t.id)}`} className="flex min-h-[52px] items-center gap-3 rounded-lg py-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <Link href={`/transactions?tx=${encodeURIComponent(t.id)}`} className="press -mx-2 flex min-h-[52px] items-center gap-3 rounded-lg px-2 py-2 outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                     <span className={cn("tone-chip size-9 shrink-0 text-[13px] font-semibold text-foreground", state === "pending" && "border-[1.5px] border-dashed border-pending/60 bg-transparent shadow-none")} aria-hidden="true">
                       {initial(t.merchant)}
                     </span>

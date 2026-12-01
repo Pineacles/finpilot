@@ -1,5 +1,5 @@
 import { AccountsSkeleton } from "@/components/fp/page-skeletons";
 
 export default function Loading() {
-  return <AccountsSkeleton />;
+  return <AccountsSkeleton delay={0} />;
 }

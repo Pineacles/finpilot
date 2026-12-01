@@ -9,7 +9,7 @@
 :root {
   --background: #eef0f5;
   --foreground: #12151f;
-  --card: rgba(255,255,255,.9);
+  --card: rgba(255,255,255,.64);
   --card-foreground: #12151f;
   --popover: rgba(255,255,255,.95);
   --popover-foreground: #12151f;
@@ -33,7 +33,7 @@
   --chart-5: #8b5cd6;
   --chart-6: #c94f8a;
   --chart-muted: #a2a7b4;
-  --sidebar: rgba(255,255,255,.66);
+  --sidebar: rgba(255,255,255,.5);
   --sidebar-foreground: #12151f;
   --sidebar-primary: #2f5bff;
   --sidebar-primary-foreground: #ffffff;
@@ -58,12 +58,15 @@
   --control: #ffffff;
   --control-track: rgba(18,21,31,0.14);
   --background-2: #eef0f5;
-  --glass: rgba(255,255,255,.66);
+  --glass: rgba(255,255,255,.5);
   --glass-strong: rgba(255,255,255,.94);
   --rim-hi: rgba(255,255,255,.95);
   --rim-lo: rgba(255,255,255,.35);
   --rim-a: rgba(255,255,255,.95);
   --rim-b: rgba(47,91,255,0.16);
+  /* Glass: the highlight along a surface's top edge and the strength of the background field. */
+  --sheen: rgba(255,255,255,.75);
+  --field-strength: 18%;
   --shadow-color: rgba(24,32,64,0.16);
   --tone-ink-base: #0c0d12;
   --scrim: rgba(12,16,30,0.32);
@@ -74,7 +77,7 @@
   color-scheme: dark;
   --background: #070810;
   --foreground: #eef0f8;
-  --card: rgba(18,21,34,0.86);
+  --card: rgba(22,26,42,0.58);
   --card-foreground: #eef0f8;
   --popover: rgba(22,26,40,0.97);
   --popover-foreground: #eef0f8;
@@ -98,7 +101,7 @@
   --chart-5: #9b7cf0;
   --chart-6: #d65c9c;
   --chart-muted: #5d6275;
-  --sidebar: rgba(20,24,38,0.62);
+  --sidebar: rgba(20,24,40,0.46);
   --sidebar-foreground: #eef0f8;
   --sidebar-primary: #7a95ff;
   --sidebar-primary-foreground: #070810;
@@ -121,12 +124,14 @@
   --control: #2a3046;
   --control-track: rgba(255,255,255,0.16);
   --background-2: #070810;
-  --glass: rgba(20,24,38,0.62);
+  --glass: rgba(20,24,40,0.46);
   --glass-strong: rgba(20,24,38,0.94);
   --rim-hi: rgba(255,255,255,.09);
   --rim-lo: rgba(255,255,255,.03);
   --rim-a: rgba(255,255,255,.22);
   --rim-b: rgba(122,149,255,0.22);
+  --sheen: rgba(255,255,255,.10);
+  --field-strength: 30%;
   --shadow-color: rgba(0,0,0,.6);
   --tone-ink-base: #ffffff;
   --scrim: rgba(0,0,0,.55);
@@ -229,18 +234,41 @@
   ::-webkit-scrollbar-thumb:hover { background: var(--input); }
 }
 
-/* Page background: one calm colour, no decorative washes (DESIGN.md section 3). */
+/* Page background: the base colour under a slow, low-contrast field of the kind colours, so the glass
+   has something to refract (DESIGN.md section 3). One fixed layer, no blur; it drifts over 60 s on
+   larger screens and stands still on phones and under reduced motion. */
 body { background-color: var(--background); }
+body::before {
+  content: "";
+  position: fixed;
+  inset: -12%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42% 38% at 52% 10%, color-mix(in srgb, var(--kind-bank) var(--field-strength), transparent), transparent 70%),
+    radial-gradient(34% 34% at 92% 46%, color-mix(in srgb, var(--kind-worth) calc(var(--field-strength) * .75), transparent), transparent 70%),
+    radial-gradient(40% 36% at 62% 96%, color-mix(in srgb, var(--kind-invest) calc(var(--field-strength) * .7), transparent), transparent 70%),
+    radial-gradient(32% 34% at 10% 70%, color-mix(in srgb, var(--kind-bills) calc(var(--field-strength) * .6), transparent), transparent 70%);
+}
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  body::before { animation: field-drift 60s var(--ease-in-out) infinite alternate; }
+}
+@keyframes field-drift {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-3%, 2%, 0) scale(1.06); }
+}
 ::selection { background: color-mix(in srgb, var(--primary) 24%, transparent); }
 :where(html) { caret-color: var(--primary); accent-color: var(--primary); }
 
 /* Materials (DESIGN.md section 3). Glass is for chrome, surface is for content. */
 @layer components {
+  /* Depth, back to front: page field, cards (blur 20), chrome (sidebar and tab bar, blur 32,
+     thinner), overlays (glass-strong, blur 40, nearly opaque for text). */
   .glass {
     position: relative;
     background: var(--glass);
-    -webkit-backdrop-filter: blur(30px) saturate(190%);
-    backdrop-filter: blur(30px) saturate(190%);
+    -webkit-backdrop-filter: blur(32px) saturate(180%);
+    backdrop-filter: blur(32px) saturate(180%);
     box-shadow: var(--shadow-lg);
   }
   .glass::after {
@@ -255,14 +283,33 @@ body { background-color: var(--background); }
     -webkit-mask-composite: xor;
     mask-composite: exclude;
   }
-  .glass-strong { background: var(--glass-strong); }
+  .glass-strong {
+    background: var(--glass-strong);
+    -webkit-backdrop-filter: blur(40px) saturate(180%);
+    backdrop-filter: blur(40px) saturate(180%);
+  }
 
   .surface {
+    position: relative;
     background: var(--card);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    backdrop-filter: blur(20px) saturate(160%);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-md);
+    -webkit-backdrop-filter: blur(20px) saturate(170%);
+    backdrop-filter: blur(20px) saturate(170%);
+    border: 1px solid color-mix(in srgb, var(--border) 70%, var(--sheen));
+    box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-md);
+  }
+  /* A soft wash of the card's kind colour in its top-left corner (from the header chip). */
+  .surface:has(> [data-slot="card-header"] .tone-chip[data-kind]) {
+    background-image: radial-gradient(90% 70% at 0% 0%, color-mix(in srgb, var(--card-kind) 12%, transparent), transparent 62%);
+  }
+  .surface:has(> [data-slot="card-header"] [data-kind="worth"]) { --card-kind: var(--kind-worth); }
+  .surface:has(> [data-slot="card-header"] [data-kind="invest"]) { --card-kind: var(--kind-invest); }
+  .surface:has(> [data-slot="card-header"] [data-kind="card"]) { --card-kind: var(--kind-card); }
+  .surface:has(> [data-slot="card-header"] [data-kind="bank"]) { --card-kind: var(--kind-bank); }
+  .surface:has(> [data-slot="card-header"] [data-kind="budget"]) { --card-kind: var(--kind-budget); }
+  .surface:has(> [data-slot="card-header"] [data-kind="bills"]) { --card-kind: var(--kind-bills); }
+  /* Phones: lighter blur on cards to keep scrolling smooth. */
+  @media (max-width: 767px) {
+    .surface { -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%); }
   }
   /* flat row group on phone lists */
   .surface-flat { box-shadow: var(--shadow-sm); border-radius: 18px; }
@@ -374,13 +421,40 @@ body { background-color: var(--background); }
 @keyframes reveal { from { opacity: 0; } to { opacity: 1; } }
 .skeleton-reveal { animation: reveal 220ms var(--ease-out) var(--reveal-delay, 200ms) both; }
 
-/* Route change: the new page settles in with a short fade, no slide (app/template.tsx). */
-@keyframes route-in { from { opacity: 0; } to { opacity: 1; } }
-.route-enter { animation: route-in 160ms var(--ease-out) both; }
+/* Route change (components/shell/app-shell.tsx): the page content leaves with a quick fade and lift
+   and the new one settles in from 8px below; the sidebar, tab bar and their sliding active pill stay.
+   Uses React's <ViewTransition>; browsers without view transitions get the fade in app/template.tsx. */
+:root { view-transition-name: none; }
+::view-transition-group(*) { animation-duration: 260ms; animation-timing-function: var(--ease-out); }
+::view-transition-old(.page-out) { animation: page-out 150ms var(--ease-out) both; }
+::view-transition-new(.page-in) { animation: page-in 260ms var(--ease-out) 50ms both; }
+::view-transition-old(.header-swap) { animation: page-out 120ms var(--ease-out) both; }
+::view-transition-new(.header-swap) { animation: page-in 220ms var(--ease-out) 40ms both; }
+@keyframes page-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes route-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@supports not (view-transition-name: none) {
+  .route-enter { animation: route-in 220ms var(--ease-out) both; }
+}
+
+/* Rows that appear (a filter, a new month, more loaded) fade up 4px; rows that stay do not move. */
+@keyframes row-in { from { opacity: 0; transform: translateY(4px); } }
+.row-in { animation: row-in 220ms var(--ease-out) both; }
+
+/* Press feedback for rows and tappable cards. */
+.press { transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out); }
+.press:active { transform: scale(.985); }
 
 /* First load only: cards fade up 8px with a 40ms stagger, six at most. The shell sets
    data-first-load on <main> for the first second after the app mounts. */
 [data-first-load] .enter { animation: enter-up 360ms var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 5) * 40ms); }
+/* The same settle for every direct child of a .stagger grid, 45ms apart, at most 6 steps. */
+[data-first-load] .stagger > * { animation: enter-up 380ms var(--ease-out) both; }
+[data-first-load] .stagger > :nth-child(2) { animation-delay: 45ms; }
+[data-first-load] .stagger > :nth-child(3) { animation-delay: 90ms; }
+[data-first-load] .stagger > :nth-child(4) { animation-delay: 135ms; }
+[data-first-load] .stagger > :nth-child(5) { animation-delay: 180ms; }
+[data-first-load] .stagger > :nth-child(n+6) { animation-delay: 225ms; }
 
 .live-dot { position: relative; width: 6px; height: 6px; border-radius: 50%; background: var(--gain); flex: none; }
 .live-dot::before {
@@ -409,6 +483,8 @@ body { background-color: var(--background); }
     scroll-behavior: auto !important;
   }
   .skeleton::after, .live-dot::before { animation: none; }
-  [data-first-load] .enter { animation: none; }
-  .skeleton-reveal, .route-enter { animation: none; }
+  [data-first-load] .enter, [data-first-load] .stagger > * { animation: none; }
+  .skeleton-reveal, .route-enter, .row-in { animation: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .press:active { transform: none; }
 }

@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { ActivitySkeleton } from "@/components/fp/page-skeletons";
+import { PageActions } from "@/components/shell/page-actions";
 import { ActivityList } from "@/components/activity/activity-list";
 import { DetailSheet } from "@/components/activity/detail-sheet";
 import { FilterBar } from "@/components/activity/filter-bar";
@@ -90,13 +91,12 @@ function ActivityInner() {
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
       <div className="flex min-w-0 flex-col gap-5">
-        <div className="flex items-center justify-between gap-3">
-          <p className="type-meta text-muted-foreground">All accounts, newest first</p>
-          <Button variant="outline" nativeButton={false} render={<Link href="/import" />}>
+        <PageActions>
+          <Button variant="outline" nativeButton={false} render={<Link href="/import" />} aria-label="Import statement">
             <FilePlus2 aria-hidden="true" />
             <span className="max-md:sr-only">Import statement</span>
           </Button>
-        </div>
+        </PageActions>
         <AddTransactionDialog accounts={overview.data?.accounts ?? []} categories={categories} onCreated={refresh} />
 
         <FilterBar

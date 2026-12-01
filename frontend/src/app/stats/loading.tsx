@@ -1,5 +1,5 @@
 import { StatsSkeleton } from "@/components/fp/page-skeletons";
 
 export default function Loading() {
-  return <StatsSkeleton />;
+  return <StatsSkeleton delay={0} />;
 }

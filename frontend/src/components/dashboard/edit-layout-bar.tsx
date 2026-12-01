@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { SPANS, type WidgetSpan } from "@/lib/dashboard";
 import { cn } from "@/lib/utils";
+import { PageActions } from "@/components/shell/page-actions";
 import { useDashboardLayout } from "./use-dashboard-layout";
 import { WIDGET_BY_ID } from "./widget-registry";
 
@@ -15,22 +16,21 @@ const SPAN_LABEL: Record<WidgetSpan, string> = { 4: "Third", 6: "Half", 8: "Two 
 /** "Edit layout" toggle and the panel it opens: show or hide each widget, Move up, Move down and
  *  Size (a third, half, two thirds or full width on desktop). Saved through useDashboardLayout,
  *  so the grid re-renders from the shared settings query. */
-export function EditLayoutBar({ lead }: { lead?: React.ReactNode }) {
+export function EditLayoutBar() {
   const [editing, setEditing] = useState(false);
   const { layout, saving, toggleVisible, moveUp, moveDown, setSpan, resetToDefault } = useDashboardLayout();
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">{lead}</div>
-        <Button variant="outline" onClick={() => setEditing((v) => !v)} aria-expanded={editing} aria-controls="layout-editor">
+    <>
+      <PageActions>
+        <Button variant="outline" onClick={() => setEditing((v) => !v)} aria-expanded={editing} aria-controls="layout-editor" aria-label={editing ? "Done editing the layout" : "Edit layout"}>
           {editing ? <X aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
-          {editing ? "Done" : "Edit layout"}
+          <span className="max-md:sr-only">{editing ? "Done" : "Edit layout"}</span>
         </Button>
-      </div>
+      </PageActions>
 
       {editing && (
-        <Card id="layout-editor">
+        <Card id="layout-editor" className="mb-1">
           <CardContent className="flex flex-col gap-1">
             <div className="mb-2 flex items-center justify-between gap-3">
               <p className="type-meta text-muted-foreground">Show, hide, reorder and resize the widgets. Sizes apply on larger screens.</p>
@@ -80,6 +80,6 @@ export function EditLayoutBar({ lead }: { lead?: React.ReactNode }) {
           </CardContent>
         </Card>
       )}
-    </div>
+    </>
   );
 }

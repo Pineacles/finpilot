@@ -13,7 +13,8 @@ import { EmptyState } from "@/components/fp/empty-state";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatsSkeleton } from "@/components/fp/page-skeletons";
-import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, chartTheme, steadyTooltip, trendStroke } from "@/components/fp/chart";
+import { PageActions } from "@/components/shell/page-actions";
+import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, chartTheme, steadyTooltip, trendStroke, chartMotion } from "@/components/fp/chart";
 import { screensApi } from "@/lib/api";
 import { amount, amountInt, fullDate, signed } from "@/lib/format";
 import { categoryBars, monthLong, monthShort, stackMonths } from "@/lib/plan";
@@ -106,7 +107,7 @@ function PerMonth({ data }: { data: NonNullable<ReturnType<typeof useSpending>["
                 content={<StackTooltipContent series={series.map((s) => ({ key: s.key, label: s.label, color: toneVar(s.tone ?? -1) }))} labelKey="longLabel" note={(r) => (r.running ? "so far" : undefined)} />}
               />
               {series.map((s, i) => (
-                <Bar key={s.key} dataKey={s.key} stackId="m" fill={toneVar(s.tone ?? -1)} stroke="var(--card)" strokeWidth={1} radius={i === series.length - 1 ? chartTheme.bar.radius : 0} isAnimationActive={false}>
+                <Bar key={s.key} dataKey={s.key} stackId="m" fill={toneVar(s.tone ?? -1)} stroke="var(--card)" strokeWidth={1} radius={i === series.length - 1 ? chartTheme.bar.radius : 0} {...chartMotion()}>
                   {chartRows.map((r) => <Cell key={String(r.month)} fillOpacity={r.running ? 0.55 : 1} />)}
                 </Bar>
               ))}
@@ -150,7 +151,7 @@ function NetWorth({ months }: { months: Months }) {
                 <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={40} ticks={long ? monthTicks(rows.map((r) => r.date)) : undefined} tickFormatter={(d: string) => long ? monthShort(d.slice(0, 7)) : `${d.slice(8, 10)}.${d.slice(5, 7)}.`} />
                 <YAxis {...chartTheme.yAxis} domain={[balanceDomain(rows.map((r) => r.net_worth))[0], scale.domain[1]]} ticks={scale.ticks.filter((t) => t >= balanceDomain(rows.map((r) => r.net_worth))[0])} width={52} />
                 <MoneyTooltip data={rows} dataKey="net_worth" xKey="date" formatLabel={(d) => fullDate(String(d))} />
-                <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke={stroke} strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={{ ...chartTheme.activeDot, fill: stroke }} isAnimationActive={false} />
+                <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke={stroke} strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={{ ...chartTheme.activeDot, fill: stroke }} {...chartMotion()} />
               </AreaChart>
             </ChartFrame>
             {first && rows[0].date < first && <p className="type-caption text-muted-foreground">The portfolio counts as 0 before {first}, the day of its first snapshot, so the line before that date shows bank and card only.</p>}
@@ -166,16 +167,15 @@ export function StatsScreen() {
   const spending = useSpending(Number(months));
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="type-meta text-muted-foreground">Variable spending, without transfers and card bill payments.</p>
-        <SegmentedControl<Months> aria-label="Period" value={months} onValueChange={setMonths} options={[{ value: "3", label: "3 months" }, { value: "6", label: "6 months" }, { value: "12", label: "12 months" }]} />
-      </div>
+      <PageActions>
+        <SegmentedControl<Months> aria-label="Period" value={months} onValueChange={setMonths} options={[{ value: "3", label: "3M" }, { value: "6", label: "6M" }, { value: "12", label: "12M" }]} />
+      </PageActions>
       {spending.isLoading ? (
-        <StatsSkeleton withTabs={false} />
+        <StatsSkeleton />
       ) : spending.isError || !spending.data ? (
         <ErrorState title="Spending could not be loaded" onRetry={() => spending.refetch()} />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+        <div className="stagger grid gap-4 lg:grid-cols-2 lg:items-start">
           <CategoryBars months={spending.data.months} />
           <PerMonth data={spending.data} />
           <NetWorth months={months} />

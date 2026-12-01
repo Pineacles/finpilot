@@ -85,7 +85,6 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
         icon={BarChart3}
         kind="invest"
         title="Holdings"
-        action={<span className="type-meta hidden text-muted-foreground md:inline">Select a holding to see it on the right</span>}
       />
       {rows.length === 0 ? (
         <div className="px-(--card-spacing)">
@@ -199,7 +198,7 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                     aria-current={isSel ? "true" : undefined}
                     onClick={() => onSelect(p.symbol)}
                     className={cn(
-                      "flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
+                      "press flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
                       isSel && "relative bg-[color-mix(in_srgb,var(--primary)_9%,transparent)] before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-primary",
                     )}
                   >

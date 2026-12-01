@@ -62,18 +62,18 @@ export function SpendingWidget() {
                 const tone = toneVar(r.tone ?? -1);
                 const label = `${r.name}: ${amount(r.total)}${previous ? `, ${monthLong(previous.month)} ${amount(r.previous)}` : ""}${r.folded ? `, ${r.folded} smaller categories` : ""}`;
                 return (
-                  <li key={r.key}>
+                  <li key={r.key} className="row-in">
                     <Link
                       href={spendingHref(current!.month, r)}
                       aria-label={`${label}. ${r.key === "other" ? "Open Statistics" : "Show these transactions"}`}
-                      className="group/row grid grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 outline-none transition-colors duration-120 hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:grid-cols-[minmax(0,150px)_minmax(0,1fr)_auto_16px]"
+                      className="press group/row grid grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 outline-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:grid-cols-[minmax(0,150px)_minmax(0,1fr)_auto_16px]"
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="tone-dot" data-tone={toneSlot(r.tone ?? -1)} aria-hidden="true" />
                         <span className="truncate text-[14px] font-[560]">{r.name}{r.folded ? <span className="font-normal text-muted-foreground"> ({r.folded})</span> : null}</span>
                       </span>
                       <span className="col-span-3 row-start-2 flex flex-col gap-[3px] md:col-span-1 md:col-start-2 md:row-start-1" aria-hidden="true">
-                        <span className="h-2 rounded-full bg-muted">
+                        <span className="h-2 rounded-full" style={{ background: `color-mix(in srgb, ${tone} 14%, var(--muted))` }}>
                           <span className="block h-full min-w-1 rounded-full" style={{ width: `${(r.total / scale) * 100}%`, background: tone }} />
                         </span>
                         {previous && (

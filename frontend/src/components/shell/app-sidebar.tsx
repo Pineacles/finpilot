@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { motion } from "motion/react";
 import { ChevronsUpDown, Settings } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
@@ -21,6 +22,18 @@ import { useAuth } from "@/lib/auth";
 import { DESKTOP_NAV, SETTINGS_NAV, isActive } from "@/lib/nav";
 import { useReviewCount } from "@/hooks/use-review-count";
 import { setNavTarget, useNavTarget } from "@/hooks/use-nav-target";
+
+/** The active item's background. It slides from the old item to the new one (shared layout). */
+function ActivePill() {
+  return (
+    <motion.span
+      layoutId="sidebar-active"
+      aria-hidden="true"
+      className="absolute inset-0 -z-10 rounded-lg bg-sidebar-accent shadow-[inset_0_1px_0_var(--sheen)]"
+      transition={{ type: "tween", duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+    />
+  );
+}
 
 /** Desktop and tablet navigation: floating glass sidebar, collapsing to the 76px icon rail on tablets. */
 export function AppSidebar() {
@@ -52,7 +65,9 @@ export function AppSidebar() {
                       isActive={active}
                       aria-current={active ? "page" : undefined}
                       tooltip={item.label}
+                      className="isolate data-active:bg-transparent"
                     >
+                      {active && <ActivePill />}
                       <Icon aria-hidden="true" />
                       <span className="group-data-[collapsible=icon]:hidden">{item.label}</span>
                     </SidebarMenuButton>

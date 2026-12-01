@@ -10,7 +10,7 @@ import { ChangePill } from "@/components/fp/change-pill";
 import { Money } from "@/components/fp/money";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import {
-  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, lastPointDot, trendStroke,
+  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, lastPointDot, trendStroke, chartMotion,
 } from "@/components/fp/chart";
 import { amount, amountInt, dayMonth, pct, signed } from "@/lib/format";
 import { closeLine, inRange, niceScale, rangeTrend, type ValueRange } from "@/lib/portfolio";
@@ -111,7 +111,7 @@ export function PortfolioValueCard({ value, currency, timeline, timelineLoading 
                 fill="url(#pf-value)"
                 dot={lastPointDot(rows.length - 1, stroke)}
                 activeDot={{ ...chartTheme.activeDot, fill: stroke }}
-                isAnimationActive={false}
+                {...chartMotion()}
               />
             </AreaChart>
           </ChartFrame>

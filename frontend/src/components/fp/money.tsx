@@ -1,5 +1,8 @@
+"use client";
+
 import { cn } from "@/lib/utils";
 import { moneyParts } from "@/lib/format";
+import { useCountUp } from "@/hooks/use-count-up";
 
 // Money is never ambiguous (DESIGN.md sections 4 and 8). One component renders every amount:
 // the sign is U+2212, the currency is a raised span in figures and absent in rows and tables,
@@ -48,7 +51,10 @@ export function Money({ value, size = "row", currency, state = "booked", tone, s
   const figure = FIGURES.has(size);
   const plus = showPlus || state === "income";
   const cur = currency === undefined ? (figure ? "CHF" : false) : currency;
-  const { sign, digits, currency: code } = moneyParts(value, { currency: cur, showPlus: plus });
+  // Figures count to a new value; the label always says the real one.
+  const shown = useCountUp(value, figure);
+  const { sign, digits, currency: code } = moneyParts(shown, { currency: cur, showPlus: plus });
+  const real = moneyParts(value, { currency: cur, showPlus: plus });
 
   let toneClass = "text-foreground";
   if (state === "pending") toneClass = "amount-pending";
@@ -57,7 +63,7 @@ export function Money({ value, size = "row", currency, state = "booked", tone, s
   if (tone === "auto") toneClass = value > 0 ? "text-gain" : value < 0 ? "text-loss" : "text-foreground";
   else if (tone) toneClass = TONE_CLASS[tone];
 
-  const spoken = `${sign === "−" ? "minus " : sign === "+" ? "plus " : ""}${digits}${code ? ` ${code}` : ""}${
+  const spoken = `${real.sign === "−" ? "minus " : real.sign === "+" ? "plus " : ""}${real.digits}${real.currency ? ` ${real.currency}` : ""}${
     state === "pending" ? ", pending" : state === "estimate" ? ", estimate" : ""
   }`;
 

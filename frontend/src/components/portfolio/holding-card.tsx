@@ -12,7 +12,7 @@ import { Money } from "@/components/fp/money";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState } from "@/components/fp/states";
 import {
-  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme,
+  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, chartMotion,
 } from "@/components/fp/chart";
 import { HoldingChip } from "@/components/portfolio/holdings-list";
 import { amount, amountInt, dayMonth, fullDate, pctPoints, signed, time } from "@/lib/format";
@@ -246,7 +246,7 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
                   fill={`url(#${gradientId})`}
                   dot={false}
                   activeDot={chartTheme.activeDot}
-                  isAnimationActive={false}
+                  {...chartMotion()}
                 />
                 {markers.map((m) => {
                   const y = points.find((p) => p.date === m.at)?.close;

@@ -28,9 +28,6 @@ export function TripsScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="type-meta text-muted-foreground">
-        A trip takes its payments out of your everyday budgets and averages. Nothing becomes a trip until you confirm it.
-      </p>
 
       <Card>
         <CardHeading icon={Plane} title="Looks like a trip" />

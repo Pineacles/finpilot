@@ -72,7 +72,7 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
   if (state === "pending") meta.push(listDate(t.date));
 
   return (
-    <li className="group/row relative overflow-hidden first:rounded-t-[inherit] last:rounded-b-[inherit]">
+    <li className="row-in group/row relative overflow-hidden first:rounded-t-[inherit] last:rounded-b-[inherit]">
       {/* swipe actions, behind the row; hidden until the row moves */}
       <div
         className={cn("absolute inset-y-0 right-0 flex md:hidden", !open && !dragging && "invisible")}
@@ -111,7 +111,7 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
           type="button"
           data-tx={t.id}
           onClick={() => { if (suppressClick.current) return; if (open) { close(); return; } onOpen(t.id); }}
-          className="flex min-h-[60px] w-full items-center gap-3 rounded-[inherit] px-1.5 py-2.5 text-left outline-none transition-colors duration-120 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:px-2"
+          className="press flex min-h-[60px] w-full items-center gap-3 rounded-[inherit] px-1.5 py-2.5 text-left outline-none hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:px-2"
         >
           <span
             className={cn(

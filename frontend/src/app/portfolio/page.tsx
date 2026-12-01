@@ -15,6 +15,7 @@ import { HoldingCard } from "@/components/portfolio/holding-card";
 import { TradeList } from "@/components/portfolio/trade-list";
 import { TradeDialog, type TradeInitial } from "@/components/portfolio/trade-dialog";
 import { PortfolioToolbar } from "@/components/portfolio/portfolio-toolbar";
+import { PageActions } from "@/components/shell/page-actions";
 import { WatchlistCard } from "@/components/portfolio/watchlist-card";
 import { api, screensApi } from "@/lib/api";
 import type { HoldingRange } from "@/lib/finance-types";
@@ -113,13 +114,15 @@ function PortfolioScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PortfolioToolbar
+      <PageActions primary>
+        <PortfolioToolbar
         updatedAt={updated ? time(updated) : null}
         live={live}
         refreshing={refreshing}
         onRefresh={() => void refresh()}
         onAdd={() => setDialog({ open: true })}
       />
+      </PageActions>
       {warnings.length > 0 && (
         <Alert>
           <AlertTitle>Some prices could not be refreshed</AlertTitle>
@@ -136,7 +139,7 @@ function PortfolioScreen() {
           action={<Button onClick={() => setDialog({ open: true })}>Add trade</Button>}
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-12">
+        <div className="stagger grid gap-4 lg:grid-cols-12">
           <div className="lg:col-span-7">
             <PortfolioValueCard value={totals.value} currency={currency} timeline={timeline.data ?? []} timelineLoading={timeline.isLoading} day={totals.day} total={totals.total} today={zurichDay(new Date())} />
           </div>

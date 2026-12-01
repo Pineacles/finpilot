@@ -4,7 +4,8 @@ import { LoadingBlock } from "@/components/fp/states";
 import { cn } from "@/lib/utils";
 
 // Loading shapes per screen, used both by the route's loading.tsx (shown the moment a link is
-// tapped) and by the screen while its data loads, so the two hand over without a jump.
+// tapped, with no delay so the page transition never crossfades into an empty frame) and by the
+// screen while its data loads (after a short delay, so fast loads never flash).
 
 /** A card outline with a heading line and a body: the real card's frame, empty. */
 export function CardSkeleton({ className, rows = 0, figure = false, chart = false }: { className?: string; rows?: number; figure?: boolean; chart?: boolean }) {
@@ -21,9 +22,9 @@ export function CardSkeleton({ className, rows = 0, figure = false, chart = fals
   );
 }
 
-export function OverviewSkeleton() {
+export function OverviewSkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
+    <LoadingBlock delay={delay} className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
       <CardSkeleton className="h-[300px] md:col-span-8" figure chart />
       <CardSkeleton className="h-[300px] md:col-span-4" figure rows={2} />
       <CardSkeleton className="h-[320px] md:col-span-8" rows={4} />
@@ -32,9 +33,9 @@ export function OverviewSkeleton() {
   );
 }
 
-export function ActivitySkeleton() {
+export function ActivitySkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+    <LoadingBlock delay={delay} className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
       <div className="flex min-w-0 flex-col gap-5">
         <Skeleton className="h-10 w-full rounded-lg" />
         <div className="flex gap-2">
@@ -50,10 +51,9 @@ export function ActivitySkeleton() {
   );
 }
 
-export function PortfolioSkeleton() {
+export function PortfolioSkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock className="flex flex-col gap-4">
-      <div className="flex justify-end gap-2"><Skeleton className="h-9 w-40 rounded-full" /><Skeleton className="h-9 w-28 rounded-lg" /></div>
+    <LoadingBlock delay={delay} className="flex flex-col gap-4">
       <div className="grid gap-4 lg:grid-cols-12">
         <CardSkeleton className="h-[380px] lg:col-span-7" figure chart />
         <CardSkeleton className="h-[640px] max-lg:hidden lg:col-span-5 lg:row-span-2" figure chart />
@@ -63,14 +63,9 @@ export function PortfolioSkeleton() {
   );
 }
 
-function PlanTabsSkeleton() {
-  return <Skeleton className="mb-4 h-10 w-full rounded-lg md:hidden" />;
-}
-
-export function PlanSkeleton() {
+export function PlanSkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock>
-      <PlanTabsSkeleton />
+    <LoadingBlock delay={delay}>
       <div className="grid gap-4 lg:grid-cols-12 lg:items-start">
         <CardSkeleton className="h-[460px] lg:col-span-8" rows={5} />
         <CardSkeleton className="h-[300px] lg:col-span-4" rows={3} />
@@ -79,12 +74,10 @@ export function PlanSkeleton() {
   );
 }
 
-export function StatsSkeleton({ withTabs = true }: { withTabs?: boolean }) {
+export function StatsSkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock>
-      {withTabs && <PlanTabsSkeleton />}
+    <LoadingBlock delay={delay}>
       <div className="flex flex-col gap-4">
-        {withTabs && <div className="flex items-center justify-between gap-3"><Skeleton className="h-3.5 w-64 max-w-[60%]" /><Skeleton className="h-9 w-56 rounded-lg" /></div>}
         <div className="grid gap-4 lg:grid-cols-2">
           <CardSkeleton className="h-[420px]" rows={5} />
           <CardSkeleton className="h-[420px]" chart />
@@ -95,18 +88,18 @@ export function StatsSkeleton({ withTabs = true }: { withTabs?: boolean }) {
   );
 }
 
-export function AccountsSkeleton() {
+export function AccountsSkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock className="grid gap-4 md:grid-cols-12">
+    <LoadingBlock delay={delay} className="grid gap-4 md:grid-cols-12">
       <CardSkeleton className="h-72 md:col-span-5" rows={3} />
       <CardSkeleton className="h-96 max-md:hidden md:col-span-7" figure rows={4} />
     </LoadingBlock>
   );
 }
 
-export function SettingsSkeleton() {
+export function SettingsSkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock className="grid gap-4 lg:grid-cols-[200px_minmax(0,720px)] lg:gap-8">
+    <LoadingBlock delay={delay} className="grid gap-4 lg:grid-cols-[200px_minmax(0,720px)] lg:gap-8">
       <div className="hidden flex-col gap-2 lg:flex">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-8 w-full rounded-lg" />)}</div>
       <div className="flex flex-col gap-4">
         <CardSkeleton className="h-[260px]" rows={2} />
@@ -116,9 +109,9 @@ export function SettingsSkeleton() {
   );
 }
 
-export function ListSkeleton() {
+export function ListSkeleton({ delay }: { delay?: number } = {}) {
   return (
-    <LoadingBlock className="flex flex-col gap-4">
+    <LoadingBlock delay={delay} className="flex flex-col gap-4">
       <CardSkeleton rows={6} />
     </LoadingBlock>
   );

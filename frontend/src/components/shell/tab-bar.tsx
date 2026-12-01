@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { motion } from "motion/react";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TAB_NAV, isActive, type NavItem } from "@/lib/nav";
@@ -16,10 +17,18 @@ function Tab({ item, active, badge }: { item: NavItem; active: boolean; badge?: 
       onClick={() => setNavTarget(item.href)}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex h-14 min-w-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-[22px] text-[11px] font-semibold transition-colors duration-120",
-        active ? "bg-accent text-accent-foreground" : "text-muted-foreground",
+        "relative isolate flex h-14 min-w-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-[22px] text-[11px] font-semibold transition-[color,transform] duration-150 active:scale-[.96]",
+        active ? "text-accent-foreground" : "text-muted-foreground",
       )}
     >
+      {active && (
+        <motion.span
+          layoutId="tab-active"
+          aria-hidden="true"
+          className="absolute inset-0 -z-10 rounded-[22px] bg-accent"
+          transition={{ type: "tween", duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+        />
+      )}
       <Icon className="size-[22px]" strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />
       <span>{item.label}</span>
       {badge ? (

@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { ViewTransition, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { MotionConfig } from "motion/react";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -9,6 +11,8 @@ import { AddSheetProvider } from "@/components/shell/add-sheet";
 import { AppSidebar } from "@/components/shell/app-sidebar";
 import { PageHeader } from "@/components/shell/page-header";
 import { SettingsTabs } from "@/components/shell/settings-tabs";
+import { HeaderSlotsProvider } from "@/components/shell/page-actions";
+import { PlanTabs } from "@/components/plan/plan-tabs";
 import { TabBar } from "@/components/shell/tab-bar";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
@@ -20,6 +24,7 @@ import { useMediaQuery } from "@/hooks/use-media-query";
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const wide = useMediaQuery("(min-width: 1024px)", true);
+  const pathname = usePathname();
   // First load only: `.enter` cards animate while this is set, never on later navigations.
   const [firstLoad, setFirstLoad] = useState(true);
   useEffect(() => {
@@ -28,6 +33,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
+    <MotionConfig reducedMotion="user">
     <TooltipProvider>
       <Toaster>
         <AddSheetProvider>
@@ -47,9 +53,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 data-first-load={firstLoad ? "" : undefined}
                 className="mx-auto w-full min-w-0 px-[18px] pt-[calc(54px+env(safe-area-inset-top))] pb-[calc(112px+env(safe-area-inset-bottom))] outline-none md:px-6 md:pt-6 md:pb-9 lg:px-9 min-[1600px]:max-w-[1320px]"
               >
-                <PageHeader />
-                <SettingsTabs />
-                {children}
+                {/* Keyed by route: on navigation the old page fades out and the new one settles in
+                    (view transition classes page-out and page-in in globals.css). */}
+                <HeaderSlotsProvider>
+                  {/* The header row stays; its text crossfades in place. */}
+                  <ViewTransition update="header-swap" default="none">
+                    <div>
+                      <PageHeader />
+                    </div>
+                  </ViewTransition>
+                  <SettingsTabs />
+                  <PlanTabs />
+                  {/* Keyed by route: on navigation the old page fades out and the new one settles
+                      in (view transition classes page-out and page-in in globals.css). */}
+                  <ViewTransition key={pathname} enter="page-in" exit="page-out" default="none">
+                    <div>{children}</div>
+                  </ViewTransition>
+                </HeaderSlotsProvider>
               </main>
             </div>
             <TabBar />
@@ -57,5 +77,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </AddSheetProvider>
       </Toaster>
     </TooltipProvider>
+    </MotionConfig>
   );
 }

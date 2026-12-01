@@ -8,5 +8,5 @@ import { OverviewSkeleton } from "@/components/fp/page-skeletons";
 export default function Loading() {
   const pathname = usePathname();
   if (pathname !== "/") return null;
-  return <OverviewSkeleton />;
+  return <OverviewSkeleton delay={0} />;
 }

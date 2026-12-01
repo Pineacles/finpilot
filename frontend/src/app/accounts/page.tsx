@@ -9,8 +9,7 @@ import { AccountsSkeleton } from "@/components/fp/page-skeletons";
 import { EmptyState } from "@/components/fp/empty-state";
 import { AccountList } from "@/components/accounts/account-list";
 import { AccountDetail } from "@/components/accounts/account-detail";
-import { api, screensApi } from "@/lib/api";
-import { amount } from "@/lib/format";
+import { screensApi } from "@/lib/api";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
 function AccountsScreen() {
@@ -23,7 +22,6 @@ function AccountsScreen() {
   const month = useQuery({ queryKey: ["month-summary"], queryFn: screensApi.monthSummary });
   const reconcile = useQuery({ queryKey: ["reconcile-status"], queryFn: () => screensApi.reconcileStatus(6) });
   const txs = useQuery({ queryKey: ["transactions", "accounts-screen"], queryFn: () => screensApi.transactionsFull(300) });
-  const overview = useQuery({ queryKey: ["overview"], queryFn: api.overview });
 
   if (accounts.isLoading) {
     return (
@@ -55,10 +53,7 @@ function AccountsScreen() {
   const showDetail = !!selected && (desktop || !!requested);
   return (
     <div className="flex flex-col gap-4">
-      <p className="type-meta -mt-3 text-muted-foreground md:-mt-4">
-        {list.length} accounts{overview.data ? `, net worth ${amount(overview.data.net_worth)}` : ""}
-      </p>
-      <div className="grid gap-4 md:grid-cols-12 md:items-start">
+      <div className="stagger grid gap-4 md:grid-cols-12 md:items-start">
         {showList && (
           <div className="md:col-span-5 xl:col-span-4">
             <AccountList accounts={list} selectedId={selected?.id ?? null} onSelect={select} />

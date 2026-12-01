@@ -7,7 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading, ToneDot } from "@/components/fp/card-heading";
 import { ChangePill } from "@/components/fp/change-pill";
-import { AreaGradient, ChartFrame, MoneyTooltip, chartTheme, lastPointDot, trendStroke } from "@/components/fp/chart";
+import { AreaGradient, ChartFrame, MoneyTooltip, chartTheme, lastPointDot, trendStroke, chartMotion } from "@/components/fp/chart";
 import { rangeTrend } from "@/lib/portfolio";
 import { ErrorState } from "@/components/fp/states";
 import { Money } from "@/components/fp/money";
@@ -123,7 +123,7 @@ export function NetWorthWidget() {
                 <XAxis dataKey="date" ticks={view.ticks} tickFormatter={(d: string) => monthShort.format(new Date(`${d}T12:00:00Z`))} {...chartTheme.xAxis} />
                 <YAxis hide domain={view.domain} />
                 <MoneyTooltip data={view.rows} dataKey="value" xKey="date" formatLabel={(d) => dayMonth(String(d))} />
-                <Area dataKey="value" stroke={stroke} fill="url(#nw-fill)" {...chartTheme.line} type={balanceLineType(series.data?.resolution)} dot={lastPointDot(view.rows.length - 1, stroke)} activeDot={{ ...chartTheme.activeDot, fill: stroke }} isAnimationActive={false} />
+                <Area dataKey="value" stroke={stroke} fill="url(#nw-fill)" {...chartTheme.line} type={balanceLineType(series.data?.resolution)} dot={lastPointDot(view.rows.length - 1, stroke)} activeDot={{ ...chartTheme.activeDot, fill: stroke }} {...chartMotion()} />
               </AreaChart>
             </ChartFrame>
           ) : (
