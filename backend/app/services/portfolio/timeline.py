@@ -20,6 +20,7 @@ from app.services.market import daily_closes
 from app.services.market.currency import get_cached_fx_rate, get_fx_rate, normalize_currency
 from app.services.market.fx_history import DatedSeries, get_fx_history
 from app.services.market.prices import get_history
+from app.services.market.quote_store import load_quotes
 from app.services.user_time import get_base_currency, user_today
 
 _CASH_TYPES = ("dividend", "fee", "interest")
@@ -110,6 +111,11 @@ async def build_value_timeline(db: AsyncSession, user_id: str) -> list[dict[str,
             price_history[sym] = DatedSeries(merged)
 
     symbol_currency = {t.symbol: t.currency for t in all_trades if t.symbol != "CASH"}
+    # The closes are in the currency the feed quotes (a USD fund can be quoted in CHF on SIX), which
+    # may differ from the one the broker named on the trade.
+    for sym, row in (await load_quotes(db, set(price_history))).items():
+        if row.currency and sym in symbol_currency:
+            symbol_currency[sym] = normalize_currency(row.currency)[0]
     # Subunit codes (GBp) are normalized to their major currency inside `Fx`: a pence trade
     # must be divided by 100 and converted at the GBP rate.
     fx = await build_fx(base, {normalize_currency(c)[0] for c in symbol_currency.values()}, yf_range)

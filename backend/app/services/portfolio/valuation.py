@@ -26,6 +26,7 @@ effect of pricing, which is market data, not user data.
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import and_, func, select
@@ -36,7 +37,7 @@ from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockPosition, StockTransaction, SymbolClassification
 from app.services import colors
 from app.services.market import daily_closes
-from app.services.market.currency import get_cached_fx_rate, get_fx_rate
+from app.services.market.currency import get_cached_fx_rate, get_fx_rate, normalize_currency
 from app.services.market.prices import get_history, get_quotes_batch
 from app.services.market.quote_store import last_price_major, load_quotes
 from app.services.portfolio import cost_basis
@@ -109,6 +110,23 @@ async def _price_stock_positions(
         )
 
     return quotes, failed_symbols, warnings
+
+
+def _price_currencies(
+    positions: Sequence[StockPosition], quotes: dict[str, dict[str, Any]], stored: dict[str, Any]
+) -> dict[str, str]:
+    """The currency each position's last price is in: the quote's (major unit), else the position's."""
+    out: dict[str, str] = {}
+    for p in positions:
+        live = quotes.get(p.symbol)
+        row = stored.get(p.symbol)
+        if live and live.get("currency"):
+            out[p.symbol] = normalize_currency(str(live["currency"]))[0]
+        elif row is not None and row.currency:
+            out[p.symbol] = normalize_currency(row.currency)[0]
+        else:
+            out[p.symbol] = p.currency
+    return out
 
 
 async def _fx_rates_for_positions(
@@ -199,7 +217,18 @@ async def build_holdings_payload(
     quotes, failed_symbols, price_warnings = await _price_stock_positions(
         db, stock_positions, classifications
     )
-    fx_rates, excluded_currencies, fx_warnings = await _fx_rates_for_positions(stock_positions, base)
+    stored = await load_quotes(db, {p.symbol for p in stock_positions})
+    price_ccy = _price_currencies(stock_positions, quotes, stored)
+    # Rates for the currencies of the prices as well: a broker can name another currency for the
+    # instrument than the listing the price feed quotes (a USD fund quoted in CHF on SIX).
+    rate_positions = [
+        *stock_positions,
+        *(SimpleNamespace(symbol=p.symbol, currency=price_ccy[p.symbol]) for p in stock_positions),
+    ]
+    fx_rates, excluded_currencies, fx_warnings = await _fx_rates_for_positions(
+        rate_positions,  # type: ignore[arg-type]
+        base,
+    )
     warnings = [*price_warnings, *fx_warnings]
 
     def to_base(amount: Decimal, ccy: str) -> Decimal | None:
@@ -209,8 +238,6 @@ async def build_holdings_payload(
             return None
         return amount * fx_rates.get(ccy, Decimal(1))
 
-    stored = await load_quotes(db, {p.symbol for p in stock_positions})
-
     def price_now(p: StockPosition) -> Decimal | None:
         live = quotes.get(p.symbol)
         return to_decimal(live["price"]) if live else last_price_major(stored.get(p.symbol))
@@ -218,7 +245,12 @@ async def build_holdings_payload(
     historic_cost = await cost_basis.position_bases(db, user_id, stock_positions, base, fx_rates)
     valued = []
     for p in stock_positions:
-        mv = to_base((price_now(p) or p.avg_cost_price) * p.quantity, p.currency)
+        last_price = price_now(p)
+        mv = (
+            to_base(last_price * p.quantity, price_ccy[p.symbol])
+            if last_price is not None
+            else to_base(p.avg_cost_price * p.quantity, p.currency)
+        )
         cost = (
             historic_cost[p.id]
             if p.id in historic_cost and p.currency not in excluded_currencies
@@ -263,14 +295,16 @@ async def build_holdings_payload(
     pos_list = []
     for p, mv_base, cost_base in valued:
         q_data = quotes.get(p.symbol, {})
-        fx = fx_rates.get(p.currency, Decimal(1))
+        fx = fx_rates.get(price_ccy[p.symbol], Decimal(1))
         td = trade_dates.get(p.symbol, {})
         fx_unavailable = mv_base is None
         mv_base = mv_base or ZERO
         last = price_now(p)
         cost_now = cost_base or ZERO
         pnl_base = mv_base - cost_now if not fx_unavailable else ZERO
-        price_effect, currency_effect = _effects(p, last, cost_now, pnl_base, base, fx_unavailable)
+        price_effect, currency_effect = _effects(
+            p, last, cost_now, pnl_base, base, fx_unavailable or price_ccy[p.symbol] != p.currency
+        )
         stored_row = stored.get(p.symbol)
         last_price_at = _as_aware_utc(stored_row.as_of) if stored_row else None
         is_stale = p.symbol in failed_symbols and (
@@ -282,9 +316,15 @@ async def build_holdings_payload(
                 "symbol": p.symbol,
                 "name": q_data.get("name", p.name),
                 "quantity": p.quantity,
-                "avg_cost_price": p.avg_cost_price,
-                "currency": p.currency,
-                "fx_rate": fx if p.currency != base else None,
+                "avg_cost_price": (
+                    p.avg_cost_price
+                    if price_ccy[p.symbol] == p.currency
+                    else quantize_to(cost_now / (p.quantity * fx), "0.000001")
+                    if p.quantity and fx
+                    else p.avg_cost_price
+                ),
+                "currency": price_ccy[p.symbol],
+                "fx_rate": fx if price_ccy[p.symbol] != base else None,
                 "last_price": last,
                 "last_price_at": last_price_at.isoformat() if last_price_at else None,
                 "change": to_decimal(q_data.get("change", 0)),

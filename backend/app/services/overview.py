@@ -12,7 +12,10 @@ from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.dashboard import AccountBalance, OverviewResponse, RecentTransaction
 from app.services import accounts as account_service
+from app.services import paid_in
+from app.services.portfolio.account_values import values_from_payload
 from app.services.portfolio.valuation import build_holdings_payload
+from app.services.user_time import user_today
 
 
 async def build_overview(db: AsyncSession, user: User) -> OverviewResponse:
@@ -29,11 +32,22 @@ async def build_overview(db: AsyncSession, user: User) -> OverviewResponse:
     # Accounts with computed balances
     raw_accounts = (await db.execute(select(Account).where(Account.user_id == user.id))).scalars().all()
 
+    tracks = await paid_in.tracks(db, user.id)
+    today = await user_today(db, user.id)
+    broker_value = values_from_payload(payload, positions, [a.id for a in raw_accounts if a.kind == "broker"])
     accounts = []
     bank_balance = ZERO
     cc_balance = ZERO
+    paid_in_total = ZERO
     for acct in raw_accounts:
-        balance = await account_service.compute_account_balance(db, user.id, acct)
+        track = tracks.get(acct.id)
+        balance = (
+            track.value_on(today)
+            if track is not None
+            else broker_value[acct.id]
+            if acct.kind == "broker"
+            else await account_service.compute_account_balance(db, user.id, acct)
+        )
 
         accounts.append(
             AccountBalance(
@@ -42,12 +56,15 @@ async def build_overview(db: AsyncSession, user: User) -> OverviewResponse:
                 type=account_service.api_account_type(acct.kind),
                 currency=acct.currency,
                 balance=balance,
+                basis=track.basis(today) if track is not None else None,
             )
         )
+        if track is not None and balance is not None:
+            paid_in_total += balance
 
-        if acct.kind == "bank":
+        if acct.kind == "bank" and balance is not None:
             bank_balance += balance
-        elif acct.kind == "card":
+        elif acct.kind == "card" and balance is not None:
             cc_balance += balance  # Will be negative (debt)
 
     # Recent transactions
@@ -85,7 +102,7 @@ async def build_overview(db: AsyncSession, user: User) -> OverviewResponse:
 
     return OverviewResponse(
         display_name=user.display_name,
-        net_worth=portfolio_value + bank_balance + cc_balance,
+        net_worth=portfolio_value + bank_balance + cc_balance + paid_in_total,
         portfolio_value=portfolio_value,
         portfolio_pnl=portfolio_pnl,
         portfolio_pnl_pct=portfolio_pnl_pct,

@@ -159,11 +159,23 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
     """Every account with its computed (anchor-aware) balance: the
     "what accounts exist and what do they hold" view shared by the dashboard
     and the agent surface."""
+    from app.services.portfolio.account_values import broker_values  # late: valuation imports this package
+
     accounts = await get_accounts(db, user_id)
+    from app.services import paid_in
+    from app.services.user_time import user_today
+
+    broker_value = await broker_values(db, user_id, [a.id for a in accounts if a.kind == "broker"])
+    held_tracks = await paid_in.tracks(db, user_id)
+    today = await user_today(db, user_id)
     out = []
     for acct in accounts:
         booked = await booked_balance(db, user_id, acct)
         balance = await available_balance(db, user_id, acct)
+        if acct.id in held_tracks:  # a pension-like account: what was paid in, or the value entered
+            booked = balance = held_tracks[acct.id].value_on(today)
+        elif acct.kind == "broker":  # holdings at market plus cash; no positions means no value yet
+            booked = balance = broker_value.get(acct.id) or Decimal(0)
         owed = await card_owed(db, user_id, acct) if acct.kind == "card" else None
         out.append(
             {
