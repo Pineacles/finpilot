@@ -12,7 +12,7 @@ dependencies = [
     "alembic==1.15.2",
     "pydantic[email]==2.11.2",
     "pydantic-settings==2.9.1",
-    "python-multipart==0.0.33",
+    "python-multipart==0.0.34",
     "httpx==0.28.1",
     "python-dateutil==2.9.0",
     "thefuzz==0.22.1",
