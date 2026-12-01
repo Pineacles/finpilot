@@ -1,7 +1,9 @@
-# Finpilot design: refined glass
+# Finpilot design: cobalt glass
 
-The final design for the new frontend. Mockups of every screen: `refined.html` next to this file
-(desktop 1440 and phone 390, light and dark). This file is the spec to build from. Where the
+The spec for the frontend. The November 2026 build ("refined glass, graphite and iris") keeps its
+structure, type and restraint; the December 2026 revision replaces its colour world with **cobalt
+glass**: a cobalt accent, coloured kind chips, a flat page and green or red value lines. `refined.html`
+still shows the layouts (in the old iris colours). This file is the spec to build from; where the
 mockups and this file disagree, this file wins.
 
 Stack: Next.js 16, React 19, Tailwind 4, shadcn with style `base-nova` (Base UI primitives),
@@ -10,136 +12,152 @@ pick them up without a parallel system. Edit only `src/app/globals.css` for toke
 
 ## 1. Principles
 
-1. **Same app, finished.** Glass, the colour mesh, Geist, light and dark stay. The accent is iris
-   (graphite neutrals, one accent hue); the electric cobalt is gone. Nothing is coloured for decoration.
+1. **Same app, more alive.** Glass chrome, Geist, light and dark stay. The accent is cobalt
+   (`#2f5bff` light, `#7a95ff` dark, on a deep navy page). The page itself is one flat colour: no
+   mesh blobs, no gradient washes. Nothing is coloured for decoration.
 2. **Glass is for chrome, not for text blocks.** Sidebar, tab bar, sheets, dialogs, popovers and
    toasts are glass. Content sits on calmer, more opaque cards so figures read cleanly.
 3. **One loud thing per screen.** On the dashboard that is the net worth figure, on the portfolio the
    portfolio value. Everything else is quiet: one weight step, one colour step.
-6. **Colour means something, or it is not there.** Hue is for data series, gain and loss, and status.
-   Chips, avatars, dates and tags are neutral. The colour analysis behind this is `COLOR.md`, the
-   three systems that were compared are in `colors.html`.
+6. **Colour means something, or it is not there.** Hue is for data series, gain and loss, status, and
+   the *kind* of a card (net worth green, investments orange, cards red, banks cobalt, budgets amber,
+   bills teal) on its icon chip. Avatars, dates and tags stay neutral. Value lines are green when the
+   shown range ends higher and red when it ends lower. Background in `COLOR.md`.
 4. **Money is never ambiguous.** Pending, booked, transfer and estimate each have a shape, a word
    and a colour, never colour alone.
 5. **Every gesture has a button.** Swipe, drag and hover actions also exist as visible controls.
 
 ## 2. Tokens (Tailwind 4, `globals.css`)
 
-Replace the current `:root` and `.dark` blocks with these. Keep hex and rgba as written.
+The `:root` and `.dark` blocks as built (`src/app/globals.css` is the source of truth):
 
 ```css
 :root {
-  --background: #f1f2f6;
-  --foreground: #16171e;
-  --card: rgba(255,255,255,.84);
-  --card-foreground: #16171e;
-  --popover: rgba(255,255,255,.90);
-  --popover-foreground: #16171e;
-  --primary: #6050b3;
+  --background: #eef0f5;
+  --foreground: #12151f;
+  --card: rgba(255,255,255,.9);
+  --card-foreground: #12151f;
+  --popover: rgba(255,255,255,.95);
+  --popover-foreground: #12151f;
+  --primary: #2f5bff;
   --primary-foreground: #ffffff;
-  --secondary: rgba(22,23,30,0.05);
-  --secondary-foreground: #16171e;
-  --muted: rgba(22,23,30,0.045);
-  --muted-foreground: #595a64;
-  --accent: rgba(96,80,179,0.085);
-  --accent-foreground: #51429c;
-  --destructive: #9e2729;
-  --border: rgba(22,23,30,0.11);
-  --input: rgba(22,23,30,0.18);
-  --ring: #6e60c3;
-  --chart-1: #807dc3;
-  --chart-2: #a97e33;
-  --chart-3: #06999a;
-  --chart-4: #ba714f;
-  --chart-5: #528ac3;
-  --chart-6: #b76a89;
-  --chart-muted: #a3a4ac;
-  --sidebar: rgba(255,255,255,.58);
-  --sidebar-foreground: #16171e;
-  --sidebar-primary: #6050b3;
+  --secondary: rgba(18,21,31,0.05);
+  --secondary-foreground: #12151f;
+  --muted: rgba(18,21,31,0.045);
+  --muted-foreground: #565b6a;
+  --accent: rgba(47,91,255,0.09);
+  --accent-foreground: #2146d9;
+  --destructive: #c62a36;
+  --border: rgba(18,21,31,0.10);
+  --input: rgba(18,21,31,0.17);
+  --ring: #2f5bff;
+  /* Categorical data hues, validated (dataviz validate_palette, light on #ffffff). */
+  --chart-1: #3a5ef0;
+  --chart-2: #e08a1e;
+  --chart-3: #0f9e8e;
+  --chart-4: #e2574c;
+  --chart-5: #8b5cd6;
+  --chart-6: #c94f8a;
+  --chart-muted: #a2a7b4;
+  --sidebar: rgba(255,255,255,.66);
+  --sidebar-foreground: #12151f;
+  --sidebar-primary: #2f5bff;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgba(96,80,179,0.085);
-  --sidebar-accent-foreground: #51429c;
-  --sidebar-border: rgba(22,23,30,0.06);
-  --sidebar-ring: #6e60c3;
-  --gain: #02613b;
-  --loss: #9e2729;
-  --warning: #78490b;
-  --pending: #595a64;
-  --background-2: #f9f9fb;
-  --mesh-1: rgba(124,109,217,0.14);
-  --mesh-2: rgba(96,167,214,0.08);
-  --mesh-3: rgba(220,184,122,0.1);
-  --glass: rgba(255,255,255,.58);
-  --glass-strong: rgba(255,255,255,.86);
+  --sidebar-accent: rgba(47,91,255,0.09);
+  --sidebar-accent-foreground: #2146d9;
+  --sidebar-border: rgba(18,21,31,0.06);
+  --sidebar-ring: #2f5bff;
+  --gain: #0b7d44;
+  --loss: #c62a36;
+  --warning: #8a5300;
+  --pending: #565b6a;
+  /* Kind colours: what a card is about (net worth, investments, cards, banks, budgets, bills). */
+  --kind-worth: #0f8f4c;
+  --kind-invest: #d9650a;
+  --kind-card: #d8323e;
+  --kind-bank: #2f5bff;
+  --kind-budget: #b07208;
+  --kind-bills: #0b8f81;
+  --kind-neutral: #565b6a;
+  --switch-knob: #ffffff;
+  /* Raised control fill: the selected segment, a switch track that is off. */
+  --control: #ffffff;
+  --control-track: rgba(18,21,31,0.14);
+  --background-2: #eef0f5;
+  --glass: rgba(255,255,255,.66);
+  --glass-strong: rgba(255,255,255,.94);
   --rim-hi: rgba(255,255,255,.95);
   --rim-lo: rgba(255,255,255,.35);
   --rim-a: rgba(255,255,255,.95);
-  --rim-b: rgba(124,111,212,0.2);
-  --shadow-color: rgba(31,32,48,0.16);
+  --rim-b: rgba(47,91,255,0.16);
+  --shadow-color: rgba(24,32,64,0.16);
   --tone-ink-base: #0c0d12;
-  --scrim: rgba(20,21,31,0.3);
+  --scrim: rgba(12,16,30,0.32);
   --radius: 0.75rem;
 }
 
 .dark {
   color-scheme: dark;
-  --background: #0a0b0f;
-  --foreground: #f3f3f6;
-  --card: rgba(24,25,31,0.78);
-  --card-foreground: #f3f3f6;
-  --popover: rgba(29,30,36,0.92);
-  --popover-foreground: #f3f3f6;
-  --primary: #aca7f1;
-  --primary-foreground: #0a0b0f;
+  --background: #070810;
+  --foreground: #eef0f8;
+  --card: rgba(18,21,34,0.86);
+  --card-foreground: #eef0f8;
+  --popover: rgba(22,26,40,0.97);
+  --popover-foreground: #eef0f8;
+  --primary: #7a95ff;
+  --primary-foreground: #070810;
   --secondary: rgba(255,255,255,.06);
-  --secondary-foreground: #f3f3f6;
+  --secondary-foreground: #eef0f8;
   --muted: rgba(255,255,255,.055);
-  --muted-foreground: #aaacb5;
-  --accent: rgba(172,167,241,0.14);
-  --accent-foreground: #cac8f7;
-  --destructive: #ed807e;
-  --border: rgba(255,255,255,.10);
-  --input: rgba(255,255,255,.14);
-  --ring: #aca7f1;
-  --chart-1: #8b88d3;
-  --chart-2: #b7893b;
-  --chart-3: #12a7a7;
-  --chart-4: #ca7b57;
-  --chart-5: #5b97d3;
-  --chart-6: #c77596;
-  --chart-muted: #62636a;
-  --sidebar: rgba(34,35,43,0.46);
-  --sidebar-foreground: #f3f3f6;
-  --sidebar-primary: #aca7f1;
-  --sidebar-primary-foreground: #0a0b0f;
-  --sidebar-accent: rgba(172,167,241,0.14);
-  --sidebar-accent-foreground: #cac8f7;
+  --muted-foreground: #a3a9bd;
+  --accent: rgba(122,149,255,0.15);
+  --accent-foreground: #b9c7ff;
+  --destructive: #ff7b7f;
+  --border: rgba(255,255,255,.09);
+  --input: rgba(255,255,255,.15);
+  --ring: #7a95ff;
+  /* Categorical data hues, validated (dark on #141826). */
+  --chart-1: #6f8cff;
+  --chart-2: #c98228;
+  --chart-3: #17a893;
+  --chart-4: #e2625a;
+  --chart-5: #9b7cf0;
+  --chart-6: #d65c9c;
+  --chart-muted: #5d6275;
+  --sidebar: rgba(20,24,38,0.62);
+  --sidebar-foreground: #eef0f8;
+  --sidebar-primary: #7a95ff;
+  --sidebar-primary-foreground: #070810;
+  --sidebar-accent: rgba(122,149,255,0.15);
+  --sidebar-accent-foreground: #b9c7ff;
   --sidebar-border: rgba(255,255,255,.06);
-  --sidebar-ring: #aca7f1;
-  --gain: #6dd39c;
-  --loss: #ed807e;
-  --warning: #e5ba6f;
-  --pending: #aaacb5;
-  --background-2: #0f1015;
-  --mesh-1: rgba(110,96,195,0.17);
-  --mesh-2: rgba(49,121,166,0.08);
-  --mesh-3: rgba(169,138,85,0.05);
-  --glass: rgba(34,35,43,0.46);
-  --glass-strong: rgba(26,27,33,0.82);
-  --rim-hi: rgba(255,255,255,.12);
+  --sidebar-ring: #7a95ff;
+  --gain: #4ad491;
+  --loss: #ff7b7f;
+  --warning: #f0b44c;
+  --pending: #a3a9bd;
+  --kind-worth: #4ad491;
+  --kind-invest: #ff9f4a;
+  --kind-card: #ff7b7f;
+  --kind-bank: #7a95ff;
+  --kind-budget: #f0b44c;
+  --kind-bills: #2cc2ad;
+  --kind-neutral: #a3a9bd;
+  --switch-knob: #eef0f8;
+  --control: #2a3046;
+  --control-track: rgba(255,255,255,0.16);
+  --background-2: #070810;
+  --glass: rgba(20,24,38,0.62);
+  --glass-strong: rgba(20,24,38,0.94);
+  --rim-hi: rgba(255,255,255,.09);
   --rim-lo: rgba(255,255,255,.03);
-  --rim-a: rgba(255,255,255,.28);
-  --rim-b: rgba(172,167,241,0.22);
-  --shadow-color: rgba(0,0,0,.55);
+  --rim-a: rgba(255,255,255,.22);
+  --rim-b: rgba(122,149,255,0.22);
+  --shadow-color: rgba(0,0,0,.6);
   --tone-ink-base: #ffffff;
-  --scrim: rgba(0,0,0,.5);
+  --scrim: rgba(0,0,0,.55);
 }
-```
 
-Register the FinPilot additions in the existing `@theme inline` block (keep the shadcn ones):
-
-```css
 @theme inline {
   --color-gain: var(--gain);
   --color-loss: var(--loss);
@@ -182,132 +200,86 @@ Register the FinPilot additions in the existing `@theme inline` block (keep the 
 
 ### Contrast on glass (checked)
 
-Ratios are computed on the composed surface: the token's fill over the strongest mesh blob over
-the background, which is the worst case.
+Ratios are computed on the composed surface: the token's fill over the flat page background.
 
-| Theme | Surface | Text token | Ratio |
-|---|---|---|---|
-| light | card | `--foreground` | 17.15:1 |
-| light | card | `--muted-foreground` | 6.56:1 |
-| light | card | `--accent-foreground` | 7.72:1 |
-| light | card | `--primary` | 6.12:1 |
-| light | card | `--gain` | 7.26:1 |
-| light | card | `--loss` | 7.26:1 |
-| light | card | `--warning` | 7.31:1 |
-| light | glass | `--foreground` | 16.02:1 |
-| light | glass | `--muted-foreground` | 6.13:1 |
-| light | glass | `--accent-foreground` | 7.22:1 |
-| light | glass | `--primary` | 5.71:1 |
-| light | glass | `--gain` | 6.78:1 |
-| light | glass | `--loss` | 6.78:1 |
-| light | glass | `--warning` | 6.83:1 |
-| light | popover | `--foreground` | 17.41:1 |
-| light | popover | `--muted-foreground` | 6.66:1 |
-| light | popover | `--accent-foreground` | 7.84:1 |
-| light | popover | `--primary` | 6.21:1 |
-| light | popover | `--gain` | 7.37:1 |
-| light | popover | `--loss` | 7.37:1 |
-| light | popover | `--warning` | 7.43:1 |
-| dark | card | `--foreground` | 15.75:1 |
-| dark | card | `--muted-foreground` | 7.71:1 |
-| dark | card | `--accent-foreground` | 10.9:1 |
-| dark | card | `--primary` | 7.94:1 |
-| dark | card | `--gain` | 9.51:1 |
-| dark | card | `--loss` | 6.64:1 |
-| dark | card | `--warning` | 9.62:1 |
-| dark | glass | `--foreground` | 14.85:1 |
-| dark | glass | `--muted-foreground` | 7.27:1 |
-| dark | glass | `--accent-foreground` | 10.27:1 |
-| dark | glass | `--primary` | 7.48:1 |
-| dark | glass | `--gain` | 8.96:1 |
-| dark | glass | `--loss` | 6.26:1 |
-| dark | glass | `--warning` | 9.07:1 |
-| dark | popover | `--foreground` | 15.05:1 |
-| dark | popover | `--muted-foreground` | 7.36:1 |
-| dark | popover | `--accent-foreground` | 10.41:1 |
-| dark | popover | `--primary` | 7.58:1 |
-| dark | popover | `--gain` | 9.08:1 |
-| dark | popover | `--loss` | 6.34:1 |
-| dark | popover | `--warning` | 9.19:1 |
+| Theme | Surface | foreground | muted-fg | accent-fg | primary | gain | loss | warning |
+|---|---|---|---|---|---|---|---|---|
+| light | card | 17.98 | 6.69 | 7.05 | 5.10 | 5.14 | 5.48 | 6.25 |
+| light | glass | 17.43 | 6.48 | 6.83 | 4.95 | 4.99 | 5.31 | 6.06 |
+| light | popover | 18.10 | 6.73 | 7.09 | 5.14 | 5.18 | 5.51 | 6.29 |
+| dark | card | 16.22 | 7.88 | 11.14 | 6.66 | 9.77 | 7.38 | 9.97 |
+| dark | glass | 16.41 | 7.97 | 11.27 | 6.73 | 9.88 | 7.46 | 10.08 |
+| dark | popover | 15.31 | 7.44 | 10.51 | 6.28 | 9.22 | 6.96 | 9.40 |
+
+Buttons: white on `#2f5bff` 5.17:1, navy `#070810` on `#7a95ff` 7.2:1. Kind icons on their 13% tint
+(non-text, 3:1 needed): light 3.1 (invest) to 4.3 (bank), dark 5.4 to 7.7.
 
 Rule: on `glass` use only `foreground`, `muted-foreground` and `accent-foreground` for text. Active
 nav and active tabs therefore use `accent-foreground`, not `primary`. Focus rings and non-text
 marks need 3:1 and all pass.
 
-## 2b. Colour: one accent, six equal data hues, neutral everything else
+## 2b. Colour: cobalt accent, kind chips, six data hues
 
-The full analysis (what was wrong, three candidate systems, why this one) is `COLOR.md`; the
-systems side by side, with samples in both themes, are in `colors.html`. This is the chosen
-system, **graphite and iris**.
+The owner rejected the November iris world as flat and violet. This revision brings back the July
+colour world (cobalt, coloured type tiles, deep navy dark mode) inside the November structure.
 
-**Neutrals** are graphite: hue 280 at chroma 0.004 to 0.016, so the page is not blue-tinted any more
-(the old dark background was hue 277 at chroma 0.018). **The accent** is iris, `--primary`
-`#6050b3` (OKLCH 0.50 0.151 287) light and `#aca7f1` dark. It is the only hue used
-for interaction: primary button, focus ring, active nav, selected segment, selected row, links,
-count badges, the month tile tint, the net worth and portfolio value lines, and the mesh.
+**Neutrals** are cool grey on `#eef0f5` (light) and deep navy `#070810` (dark); cards are white glass
+at 90% (light) and navy `rgba(18,21,34,.86)` (dark). **The accent** is cobalt, `--primary` `#2f5bff`
+light and `#7a95ff` dark. It is the only hue used for interaction: primary button, focus ring, active
+nav, links, count badges, text selection and the caret.
 
-**Data palette.** Six hues at one lightness and one chroma (light OKLCH L 0.62, C 0.105; dark L 0.66,
-C 0.11), so no series shouts and none fades. Slot 1 is the accent hue at data strength, which ties
-the charts to the brand. Built and ordered with the dataviz method and run through its validator
-(`validate_palette.js`) on the composed card surface (light `#fafafd`, dark `#191922`).
+**Kind colours** (`--kind-*`) say what a card or account is about. They appear only on the 30px
+card header chip and the account row chip (`.tone-chip[data-kind]`: 13% tint, 20% inner ring, icon
+in the kind colour), never on text or data marks.
 
-| Slot | Hue | Light | Dark | Light OKLCH (L C H) | Default entities |
-|---|---|---|---|---|---|
-| `--chart-1` | iris | `#807dc3` | `#8b88d3` | 0.62 0.105 285 | bank, Transport, holding 1 |
-| `--chart-2` | ochre | `#a97e33` | `#b7893b` | 0.62 0.106 78 | credit card, Eating out, holding 2 |
-| `--chart-3` | teal | `#06999a` | `#12a7a7` | 0.62 0.105 196 | savings, Groceries, holding 3 |
-| `--chart-4` | clay | `#ba714f` | `#ca7b57` | 0.62 0.104 45 | depot, Electronics, holding 4 |
-| `--chart-5` | steel | `#528ac3` | `#5b97d3` | 0.62 0.105 250 | Phone and internet, holding 5 |
-| `--chart-6` | rose | `#b76a89` | `#c77596` | 0.62 0.105 355 | Shopping, holding 6 |
-| `--chart-muted` | grey | `#a3a4ac` | `#62636a` | 0.72 0.012 280 | Other, previous period |
+| Kind | Light | Dark | Used for |
+|---|---|---|---|
+| `worth` | `#0f8f4c` | `#4ad491` | Net worth, savings and pensions |
+| `invest` | `#d9650a` | `#ff9f4a` | Portfolio, holdings, trades, watchlist, depots |
+| `card` | `#d8323e` | `#ff7b7f` | Credit cards |
+| `bank` | `#2f5bff` | `#7a95ff` | Banks, accounts, spending, the month tile |
+| `budget` | `#b07208` | `#f0b44c` | Budgets and the plan |
+| `bills` | `#0b8f81` | `#2cc2ad` | Upcoming payments |
 
-Validator, adjacent pairs (bars, stacks, lines, lists): light worst CVD Delta E 9.3 (target 8),
-normal vision 16.6 (floor 15), all six at least 3:1 on the card; dark CVD 9.6, normal vision 17.4,
-all at least 3:1. Every check passes in both themes. Under `--pairs all` (scatter-like views) slots 1
-and 3 sit in the 6 to 8 band (6.6 light, 7.2 dark): there, direct-label every series or fold to two.
+**Data palette.** Six hues, run through the dataviz validator (`validate_palette.js`) against the
+card (light `#ffffff`, dark `#141826`); every check passes in both themes, adjacent CVD Delta E at
+least 9.1, normal vision at least 16. Amber sits under 3:1 on white, so amber series always carry a
+label or the table view.
 
-**Semantic colours** are tuned to the same set, never used as a series:
-gain `#02613b` / `#6dd39c`, loss `#9e2729` / `#ed807e`, warning `#78490b` /
-`#e5ba6f`, pending = `muted-foreground` plus the dashed shape. Light gain and loss are dark
-enough to keep 4.5:1 even straight on the mesh; dark gain is chroma 0.125 instead of the old neon 0.18.
+| Slot | Hue | Light | Dark |
+|---|---|---|---|
+| `--chart-1` | cobalt | `#3a5ef0` | `#6f8cff` |
+| `--chart-2` | amber | `#e08a1e` | `#c98228` |
+| `--chart-3` | teal | `#0f9e8e` | `#17a893` |
+| `--chart-4` | coral | `#e2574c` | `#e2625a` |
+| `--chart-5` | violet | `#8b5cd6` | `#9b7cf0` |
+| `--chart-6` | rose | `#c94f8a` | `#d65c9c` |
+| `--chart-muted` | grey | `#a2a7b4` | `#5d6275` |
 
-**Entity colours are fixed, never by rank.** A colour belongs to the entity and stays when filters
-change the set:
+**Semantic colours**, never a series: gain `#0b7d44` / `#4ad491`, loss `#c62a36` / `#ff7b7f`,
+warning `#8a5300` / `#f0b44c`, pending = `muted-foreground` plus the dashed shape. Gains and losses
+are plainly green and red.
 
-- Account types: bank `c1`, savings `c3`, credit card `c2`, depot `c4` (used in the net worth split
-  bar and charts only, not on the account rows).
-- Categories: stored per category (`categories.color`, one of the slot names). Defaults:
-  Groceries `c3`, Eating out `c2`, Shopping `c6`, Transport `c1`, Phone and internet `c5`,
-  Electronics `c4`, everything else `chart-muted`.
-- Holdings: assigned in the order they were first bought, slot 1 to 6, stored on the position so
-  it survives sells. Used in the allocation bar, the weight bar, the corner dot on the ticker chip and
-  the holding's price line. Past 6 holdings the smallest fold into "Other" in charts.
+**Value lines** (net worth, portfolio value) use `trendStroke(rangeTrend(values))`: `gain` when the
+shown range ends above its start, `loss` when below, `primary` when flat. The area gradient and the
+last-point dot follow the line.
 
-**Where colour goes, and where it does not.**
+**Entity colours are fixed, never by rank.** Categories carry their stored slot, holdings theirs
+(first bought order). A filter never repaints the survivors.
 
-| Carries colour | Stays neutral |
-|---|---|
-| Chart marks, legends, allocation and split bars | Card header chips (muted fill, muted icon) |
-| 8px identity dot before a category; 10px corner dot on a holding chip | Row avatars and initials (muted fill, foreground letter) |
-| Gain and loss amounts, with sign | Date chips (muted fill) |
-| Status badges with word and icon (On track, Close, Over) | Review kind tags, Transfer badge, live pill (gain dot only) |
-| Accent: primary actions, selection, focus, links, month tile | Trade markers (ink), account icons |
-| Budget bars: accent fill, warning when Close, hatched loss end when Over | Text: never painted in a series colour |
-
-One tinted delta pill per card (the card's main change); changes in rows and tables are plain
-`gain` or `loss` text.
+**Controls in dark mode.** Raised controls use `--control` (`#ffffff` / `#2a3046`): the selected
+segment of every segmented control. A switch's off track is `--control-track`, its knob
+`--switch-knob` (white / `#eef0f8`), so no control reads as an empty black pill.
 
 ```css
-/* chips are neutral; identity is a dot */
-.tone-chip {
-  display: grid; place-items: center; border-radius: 11px;          /* 9px in card headers */
-  background: var(--muted); box-shadow: inset 0 0 0 1px var(--border);
-  color: var(--muted-foreground);                                    /* letters: var(--foreground) */
+.tone-chip[data-kind] {
+  --k: var(--kind-neutral);
+  background: color-mix(in srgb, var(--k) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 20%, transparent);
+  color: var(--k);
 }
-[data-tone="c1"] { --tone: var(--chart-1); } /* ...c2 to c6, cm = --chart-muted */
+.tone-chip[data-kind="worth"] { --k: var(--kind-worth); } /* invest, card, bank, budget, bills */
 .tone-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
-.holding-chip .tone-dot { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px;
-  box-shadow: 0 0 0 2px var(--card); }
 ```
 
 ## 3. Materials
@@ -340,34 +312,27 @@ One tinted delta pill per card (the card's main change); changes in rows and tab
   }
 }
 
-/* page background: keep the existing body::before, with these values */
-body { background: linear-gradient(180deg, var(--background), var(--background-2)) fixed; }
-body::before {
-  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background:
-    radial-gradient(ellipse 60% 42% at 10% 6%, var(--mesh-1), transparent 62%),
-    radial-gradient(ellipse 46% 36% at 92% 18%, var(--mesh-2), transparent 58%),
-    radial-gradient(ellipse 52% 40% at 78% 94%, var(--mesh-3), transparent 58%);
-}
+/* page background: one flat colour (the mesh is gone) */
+body { background-color: var(--background); }
 @supports not (backdrop-filter: blur(1px)) { .glass { background: var(--glass-strong); } }
 ```
 
 Apply them through the shadcn components, not ad hoc: `Card` gets `surface` in its base class,
 `Sheet`, `Drawer`, `Dialog`, `AlertDialog`, `Popover`, `DropdownMenu`, `Tooltip` content and the
 Sonner toaster get `glass glass-strong`. The `Sidebar` and the phone tab bar get `glass`.
-Performance: at most 3 backdrop-filter layers stacked in one viewport (mesh, chrome, one overlay);
+Performance: at most 3 backdrop-filter layers stacked in one viewport (cards, chrome, one overlay);
 list rows and table cells never get blur.
 
 | Layer | Material | Radius | Elevation |
 |---|---|---|---|
-| Page | mesh on `background` | none | none |
+| Page | flat `background` | none | none |
 | Sidebar (desktop), tab bar (phone) | glass | 24 / 32 | shadow-lg |
 | Card, widget | surface (`card`) | 20 (phone 22) | shadow-md |
 | Row group inside a page (phone lists) | surface, flat | 18 | shadow-sm |
 | Pending group | transparent, 1.5px dashed `foreground/18%` | 18 | none |
 | Side sheet, dialog | glass-strong | 24 | shadow-lg + scrim |
 | Bottom sheet | glass-strong, inset 8px | 34 top, 40 bottom | shadow-lg + scrim |
-| Controls (button, input, seg) | `card` or `primary` | 12 | none (primary: 0 8px 18px -10px primary) |
+| Controls (button, input, seg) | `card`, `control` (selected segment) or `primary` | 12 | none (primary: 0 8px 18px -10px primary) |
 | Badge, chip, pill | tint | full | none |
 
 Scrim: `var(--scrim)` (light 28% navy, dark 50% black). Nested radius rule: inner = outer minus
@@ -548,15 +513,19 @@ export const chartConfig = {
 };
 ```
 
-- **Lines and areas:** `strokeWidth={2.25}`, `type="monotone"`, `dot={false}`, `activeDot={{ r: 4.5, strokeWidth: 2.5, stroke: "var(--card)" }}`;
+- **Lines and areas:** `strokeWidth={2.25}`, `type="monotone"`, `dot={false}`, `activeDot={{ r: 5, strokeWidth: 2.5, stroke: "var(--card)" }}`;
   area fill is a vertical gradient from the series colour at 24% to 0%; the last point always shows a dot.
 - **Grid:** `<CartesianGrid vertical={false} strokeDasharray="3 4" stroke="var(--border)" />`.
   3 to 4 horizontal lines with round values (70'000, 75'000).
 - **Axes:** `tickLine={false} axisLine={false}`, ticks 11px `muted-foreground`, y ticks formatted
   without decimals (`75'000`), x as `Nov` or `12.11.`.
-- **Tooltip:** `ChartTooltipContent` styled as glass-strong, radius 12, padding 8/10, shows the
-  period, the amount in `type-body` 600 with `CHF`, and the change vs the previous point in `gain`/`loss`.
-  Cursor: dashed vertical line `foreground` at 25%.
+- **Hover (crosshair):** one solid 1px vertical hairline (`foreground` at 28%) snaps to the nearest
+  point; the active dot sits on the line. The tooltip (`MoneyTooltip`, glass-strong, radius 12, at
+  least 168px wide) shows the date, the amount (15px, 640) and the change since the first point of the
+  shown range with its percentage, in `gain`/`loss`. It is pinned to the top of the plot
+  (`steadyTooltip`: `position.y = 0`, no animation), so it only slides sideways with the crosshair and
+  never jumps up and down with the line. Stacked bars use a soft band cursor and `StackTooltipContent`
+  (month, total, every series largest first with a line key).
 - **Text in charts** wears text tokens (`muted-foreground` ticks, `foreground` direct labels), never a
   series colour.
 - **Bars:** radius 5 (columns) or 7 (horizontal); horizontal category bars sorted descending with
@@ -565,9 +534,12 @@ export const chartConfig = {
   2.5px stripes at 45 degrees, and a caption says why.
 - **Part of whole:** stacked bar (10 to 14px, 2px gaps) in entity colours with a labelled list; no donuts.
 - **Area fill:** vertical gradient, series colour at 38% at the top, 10% at 65%, 0 at the base.
-- **Portfolio value:** one area line in `primary` (gradient 22% to 0), y not from zero, 3 gridlines
-  (40'000, 45'000, 50'000). Not stacked: composition is the allocation bar and the weight column.
-- **Net worth:** area line in `primary`, same spec.
+- **Portfolio value:** one area line, green or red by the range's direction (see 2b), y not from zero,
+  3 gridlines. X ticks are the first point of each month (`monthTicks`), never the same month twice.
+  Not stacked: composition is the allocation bar and the weight column.
+- **Net worth:** same spec as the portfolio value line.
+- **Mount animation is off** on every chart: a chart appears drawn, it never re-draws itself on each
+  visit.
 - **Spending per month:** columns stacked by category in category colours with 2px gaps; the
   running month at 55% opacity with a caption. Legend lists the categories.
 - **Spending by category:** each bar in its category colour, previous month as a 2px
@@ -580,7 +552,7 @@ export const chartConfig = {
   their own legend. Tooltip on a marker shows the trade (date, units, price, amount).
 - **Accessibility:** every chart has `role="img"` and an `aria-label` summary, plus a Show as
   table toggle rendering a shadcn `Table` of the same data. Series differ by line style (solid vs
-  dashed) as well as colour. Animations: recharts `isAnimationActive` off under reduced motion.
+  dashed) as well as colour.
 
 ## 10. Motion
 
@@ -593,6 +565,8 @@ export const chartConfig = {
 | sheet in | 320ms | ease-out | Sheet, Drawer, Dialog (opacity + translate) |
 | sheet out | 200ms | ease-in | exits are faster than entrances |
 | page | 360ms | ease-out | first load only: cards fade up 8px, 40ms stagger, max 6 |
+| route | 160ms | ease-out | every route change: the new page fades in (`app/template.tsx`), no slide |
+| skeleton | 220ms after 200ms | ease-out | loading shapes take their space at once and fade in late, so fast loads never flash |
 | number | 600ms | ease-out | net worth counts to a new value; flash `gain`/`loss` text colour 1.2s |
 
 Animate only `transform` and `opacity` (and `background-color`/`color` on hover). Never
@@ -691,9 +665,30 @@ Sentence case everywhere, plain verbs, no exclamation marks, no em dashes. Butto
 happens: "Save changes", "Import statement", "Review 2 items", "Find the gap". Errors say what
 failed and what to do. Numbers as numerals ("4 to review").
 
+## 14b. Overview, holdings and loading (December 2026)
+
+- **The first screen answers three questions.** Default order: Net worth (8) and the month tile (4);
+  "What December cost" (8, spending by category this month with last month beside each bar, every
+  row opening Activity on that month and category, transfers, card bills and trips left out) and
+  Upcoming payments (4); then Accounts, Budgets, Portfolio and Recent activity (6 each). Saved layouts
+  get the spending card after the month tile.
+- **Holdings** are grouped ETFs, Stocks, Other, each by weight under a subtotal line (value, weight,
+  return and its percentage). The group comes from the symbol's classification; hand-priced
+  (`private`) instruments are sorted by their name (ETF, UCITS, iShares, Vanguard and so on).
+- **Loading.** Every route has a `loading.tsx` with the screen's own card shapes
+  (`components/fp/page-skeletons.tsx`), shown the moment a link is tapped; the screen uses the same
+  shapes while its data loads, so the hand-over does not jump. The tapped nav item is marked at once
+  (`useNavTarget`), not when the route has loaded.
+- **Spacing.** Sidebar items have 4px between pills and 12px side padding; the review count is a
+  22px round badge centred on its row. Badges are 24px high with 10px side padding. Budget rows are two
+  lines (name and amount, then the bar) with the status badge and what is left underneath.
+
 ## 15. Known gaps
 
 - The month tile needs a payday setting and a spending plan per user (new settings fields).
 - Safe to spend needs upcoming fixed items before payday from recurring expenses.
 - Statement reconcile needs the statement total stored per card statement import.
 - Desktop Edit layout: keep the current editor, restyled; the mockups show the default layout.
+- The Saxo import does not store its Type column (Etf or Stock); hand-priced holdings are grouped by
+  their name until it does.
+- The public portfolio page (`/p/[token]`) still uses its own older components and colours.

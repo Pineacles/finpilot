@@ -1,5 +1,24 @@
 # Finpilot colour analysis
 
+> **December 2026 revision: cobalt glass replaces graphite and iris.** The owner found the iris world
+> flat and violet ("I liked the old colors so much more than this plain violet") and asked for the
+> July colours back, evolved. What changed, and why:
+>
+> - **Accent:** cobalt `#2f5bff` (light) and `#7a95ff` on deep navy `#070810` (dark), the July
+>   values, now with the November contrast rules (white on cobalt 5.17:1).
+> - **Kind chips:** card header and account chips are tinted by what they are about: net worth green,
+>   investments orange, cards red, banks cobalt, budgets amber, bills teal. Data identity stays on dots.
+> - **No mesh:** the page is one flat colour. The July corner glows and the November mesh are both gone;
+>   colour lives in the chips, the data and the value lines instead of in decoration.
+> - **Data hues:** cobalt, amber, teal, coral, violet, rose, validated with the dataviz script in both
+>   themes. Gain and loss are plain green and red, and value lines take them by the range's direction.
+> - **Dark-mode controls:** a raised `--control` fill for selected segments and a light switch knob, so
+>   nothing reads as an empty black pill.
+>
+> The current tokens are in `DESIGN.md` section 2 and `src/app/globals.css`. The analysis below is the
+> November record and describes the system this revision replaced.
+
+
 Why the last round reads as "many weird ugly combinations", what premium finance products do
 instead, three coherent systems, and the one chosen. The systems are rendered side by side, in
 light and dark, in `colors.html`. The choice is applied in `refined.html` and `DESIGN.md`.
