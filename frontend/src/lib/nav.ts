@@ -7,6 +7,8 @@ import {
   ListChecks,
   ListTree,
   PiggyBank,
+  Plane,
+  Tags,
   Settings,
   TrendingUp,
   ArrowLeftRight,
@@ -50,6 +52,8 @@ export const SETTINGS_NAV: readonly NavItem[] = [
   SETTINGS_ITEM,
   { href: "/categories", label: "Categories", icon: ListTree, match: ["/categories"] },
   { href: "/merchants", label: "Rules", icon: CircleUser, match: ["/merchants"] },
+  { href: "/names", label: "Names", icon: Tags, match: ["/names"] },
+  { href: "/trips", label: "Trips", icon: Plane, match: ["/trips"] },
 ];
 
 export function isActive(pathname: string, item: Pick<NavItem, "match">): boolean {
@@ -69,6 +73,8 @@ export const PAGE_TITLES: Record<string, string> = {
   "/settings": "Settings",
   "/categories": "Settings",
   "/merchants": "Settings",
+  "/names": "Check names",
+  "/trips": "Trips",
   "/share": "Shared file",
   "/import": "Import a statement",
   "/move": "Move money",

@@ -84,6 +84,7 @@ class Transaction(Base):
         owned_fk("import_batch_id", "import_batches", ondelete="SET NULL"),
         owned_fk("card_statement_id", "card_statements", ondelete="SET NULL", use_alter=True),
         owned_fk("transfer_peer_id", "transactions", ondelete="SET NULL"),
+        owned_fk("trip_id", "trips", ondelete="SET NULL"),
         CheckConstraint(in_list("status", TransactionStatus), name="status"),
         CheckConstraint(in_list("kind", TransactionKind), name="kind"),
         CheckConstraint(
@@ -126,6 +127,7 @@ class Transaction(Base):
             postgresql_where=text("dedup_key IS NOT NULL"),
         ),
         Index("ix_txn_category_id", "category_id"),
+        Index("ix_txn_trip_id", "trip_id"),
         Index("ix_txn_merchant_id", "merchant_id"),
         Index("ix_txn_import_batch_id", "import_batch_id"),
         Index("ix_txn_card_statement_id", "card_statement_id"),
@@ -159,6 +161,10 @@ class Transaction(Base):
     card_last4: Mapped[str | None] = mapped_column(CHAR(4), nullable=True)
     category_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     category_source: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    # A confirmed trip owns the row; the category and source it had before are kept to restore them.
+    trip_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
+    trip_prev_category_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
+    trip_prev_category_source: Mapped[str | None] = mapped_column(String(12), nullable=True)
     category_confidence: Mapped[Decimal | None] = mapped_column(CONFIDENCE, nullable=True)
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     # Who wrote `notes` (user | agent | system). Only a person's notes make a row "edited".

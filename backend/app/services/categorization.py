@@ -149,6 +149,18 @@ def _fuzzy_word_score(candidate: list[str], words: list[str]) -> int:
     return best
 
 
+def exact_pattern_match(
+    merchants: list[Merchant], patterns_by_merchant: dict[str, list[str]], search_text: str
+) -> Merchant | None:
+    """The merchant one of whose patterns appears in the text (no fuzziness)."""
+    search_lower = search_text.lower()
+    for m in merchants:
+        for p in patterns_by_merchant.get(m.id, []):
+            if p and p.lower() in search_lower:
+                return m
+    return None
+
+
 def _fuzzy_match_merchant(
     merchants: list[Merchant], patterns_by_merchant: dict[str, list[str]], search_text: str
 ) -> Merchant | None:
@@ -156,10 +168,9 @@ def _fuzzy_match_merchant(
     on whole words (see `_fuzzy_word_score`)."""
     search_lower = search_text.lower()
 
-    for m in merchants:
-        for p in patterns_by_merchant.get(m.id, []):
-            if p and p.lower() in search_lower:
-                return m
+    exact = exact_pattern_match(merchants, patterns_by_merchant, search_text)
+    if exact is not None:
+        return exact
 
     words = _words(search_lower)
     best_match: Merchant | None = None

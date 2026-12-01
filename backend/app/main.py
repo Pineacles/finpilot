@@ -17,6 +17,7 @@ from app.api.endpoints import (
     imports,
     ingest,
     merchants,
+    names,
     portfolio,
     portfolio_holdings,
     portfolio_import,
@@ -26,6 +27,7 @@ from app.api.endpoints import (
     sync,
     transactions,
     transfers,
+    trips,
     user_settings,
     watchlist,
 )
@@ -101,6 +103,8 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(cards.router)
     app.include_router(categorize.router)
     app.include_router(merchants.router)
+    app.include_router(trips.router)
+    app.include_router(names.router)
     app.include_router(docs.router)
     app.include_router(portfolio_sharing.public_router)
     app.include_router(watchlist.router)

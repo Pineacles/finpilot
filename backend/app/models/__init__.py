@@ -23,6 +23,7 @@ from app.models.portfolio import (
     SymbolClassification,
 )
 from app.models.settings import UserSetting
+from app.models.trips import NameCheck, Trip
 from app.models.user import LoginFailure, RecoveryCode, User, UserSession
 from app.models.watchlist import WatchlistItem
 
@@ -46,6 +47,7 @@ __all__ = [
     "MailCursor",
     "Merchant",
     "Milestone",
+    "NameCheck",
     "Notification",
     "PortfolioSnapshot",
     "Quote",
@@ -57,6 +59,7 @@ __all__ = [
     "SymbolClassification",
     "Transaction",
     "TransactionSplit",
+    "Trip",
     "User",
     "UserSession",
     "UserSetting",

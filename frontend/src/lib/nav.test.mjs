@@ -25,7 +25,7 @@ test("the phone Plan tab holds budgets, goals and statistics", () => {
 });
 
 test("Categories and Rules sit under Settings but keep their routes", () => {
-  assert.deepEqual(SETTINGS_NAV.map((i) => i.href), ["/settings", "/categories", "/merchants"]);
+  assert.deepEqual(SETTINGS_NAV.map((i) => i.href), ["/settings", "/categories", "/merchants", "/names", "/trips"]);
   assert.equal(find(DESKTOP_NAV, "Categories"), undefined);
   assert.equal(find(DESKTOP_NAV, "Rules"), undefined);
   assert.equal(titleFor("/categories"), "Settings");

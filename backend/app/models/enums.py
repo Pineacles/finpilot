@@ -57,6 +57,7 @@ class CategorySource(StrEnum):
     AI = "ai"
     AGENT = "agent"
     USER = "user"
+    TRIP = "trip"  # set by confirming a trip
 
 
 class NotesSource(StrEnum):

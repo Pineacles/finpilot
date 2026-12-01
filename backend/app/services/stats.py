@@ -14,6 +14,7 @@ from app.models.enums import CategoryType, TransactionKind, TransactionStatus
 from app.models.ledger import Transaction, TransactionSplit
 from app.models.planning import Budget, RecurringExpense
 from app.models.portfolio import PortfolioSnapshot
+from app.models.trips import Trip
 from app.schemas.finance import CashFlowMonth
 from app.services.accounts import api_account_type
 from app.services.user_time import user_today
@@ -34,14 +35,20 @@ def counts_in_flow(*, lines: bool = False) -> ColumnElement[bool]:
     that sums `line_*` amounts uses it so totals and the category view agree. Without it the rule
     looks at the parent's category only.
 
+    Rows of a confirmed trip are left out (unless that trip counts), so budgets, usual-month figures and
+    category trends describe everyday life; the trip page shows the trip's own totals.
+
     Shared with the agent summary so both surfaces agree on what counts.
     """
     transfer_categories = select(Category.id).where(Category.type == CategoryType.TRANSFER.value)
     category = line_category_id() if lines else Transaction.category_id
+    # A confirmed trip stays out of the everyday figures unless the owner set it to count.
+    counted_trips = select(Trip.id).where(Trip.count_in_averages.is_(True))
     return and_(
         Transaction.kind == TransactionKind.REGULAR.value,
         Transaction.status != TransactionStatus.VOID.value,
         or_(category.is_(None), category.not_in(transfer_categories)),
+        or_(Transaction.trip_id.is_(None), Transaction.trip_id.in_(counted_trips)),
     )
 
 

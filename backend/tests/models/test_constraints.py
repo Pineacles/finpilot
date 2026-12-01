@@ -49,6 +49,7 @@ from app.models import (
     UserSetting,
     WatchlistItem,
 )
+from app.models.trips import NameCheck, Trip
 
 UserFactory = Callable[..., Awaitable[User]]
 TODAY = date(2026, 3, 1)
@@ -390,6 +391,8 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
             user_id=uid, transaction_id=ids["txn"], category_id=ids["category"], amount=-1
         ),
         "watchlist_items": WatchlistItem(user_id=uid, symbol="NVDA"),
+        "trips": Trip(user_id=uid, name="Korea", start_date=NOW.date(), end_date=NOW.date()),
+        "name_checks": NameCheck(user_id=uid, key="migros"),
         "job_runs": JobRun(user_id=uid, job="mail_poll", started_at=NOW, status="ok"),
     }
 
