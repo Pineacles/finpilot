@@ -7,8 +7,8 @@ import { CardHeading } from "@/components/fp/card-heading";
 import { ChangeText } from "@/components/fp/change-pill";
 import { EmptyState } from "@/components/fp/empty-state";
 import { Money } from "@/components/fp/money";
-import { allocation, byWeight, tickerShort, type LivePrices } from "@/lib/portfolio";
-import { amount, pctPoints, signed } from "@/lib/format";
+import { allocation, groupHoldings, tickerShort, type HoldingGroup, type LivePrices } from "@/lib/portfolio";
+import { amount, pct, pctPoints, signed } from "@/lib/format";
 import { toneSlot, toneVar } from "@/lib/tone";
 import type { ColoredPosition } from "@/lib/finance-types";
 import { cn } from "@/lib/utils";
@@ -18,10 +18,10 @@ import { AlertTriangle } from "lucide-react";
 export function HoldingChip({ symbol, tone, className }: { symbol: string; tone: number | null; className?: string }) {
   return (
     <span
-      className={cn("tone-chip holding-chip size-9 shrink-0 rounded-[11px] text-[9.5px] font-bold tracking-tight text-foreground", className)}
+      className={cn("tone-chip holding-chip size-10 shrink-0 rounded-[12px] text-[10px] font-bold tracking-[-0.02em] text-foreground", className)}
       data-tone={toneSlot(tone ?? -1)}
     >
-      <span aria-hidden="true">{tickerShort(symbol)}</span>
+      <span aria-hidden="true" className={tickerShort(symbol).length > 4 ? "text-[8.5px]" : undefined}>{tickerShort(symbol)}</span>
       <span className="tone-dot" aria-hidden="true" />
     </span>
   );
@@ -49,6 +49,18 @@ function WeightBar({ weight, tone }: { weight: number; tone: number | null }) {
   );
 }
 
+function GroupTotal({ g }: { g: HoldingGroup<ColoredPosition> }) {
+  return (
+    <span className={cn("text-[13px] font-semibold tabular-nums", g.pnl > 0 ? "text-gain" : g.pnl < 0 ? "text-loss" : "text-muted-foreground")}>
+      {signed(g.pnl)} <span className="font-medium opacity-80">({pct(g.pnlFraction)})</span>
+    </span>
+  );
+}
+
+function groupSummary(g: HoldingGroup<ColoredPosition>): string {
+  return `${g.label}: ${g.positions.length} ${g.positions.length === 1 ? "holding" : "holdings"}, ${amount(g.value)}, ${g.weight.toFixed(1)} percent, return ${signed(g.pnl)}${g.partial ? ", some holdings have no exchange rate" : ""}`;
+}
+
 function todayFraction(p: ColoredPosition, live: LivePrices): number {
   const q = live[p.symbol];
   return (q ? q.change_pct : p.change_pct) / 100;
@@ -62,13 +74,16 @@ export interface HoldingsListProps {
   onSelect: (symbol: string) => void;
 }
 
-/** Holdings by weight: the allocation bar, then a table (desktop) or rows (phone). The selected row wears the accent. */
+/** Holdings in groups (ETFs, Stocks, Other), each by weight under a subtotal line: the allocation
+ *  bar, then a table (desktop) or rows (phone). The selected row wears the accent. */
 export function HoldingsList({ positions, live, flashes, selected, onSelect }: HoldingsListProps) {
-  const rows = byWeight(positions);
+  const groups = groupHoldings(positions);
+  const rows = groups.flatMap((g) => g.positions);
   return (
     <Card>
       <CardHeading
         icon={BarChart3}
+        kind="invest"
         title="Holdings"
         action={<span className="type-meta hidden text-muted-foreground md:inline">Select a holding to see it on the right</span>}
       />
@@ -90,8 +105,21 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                   <TableHead className="text-right">Total return</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
-                {rows.map((p) => {
+              {groups.map((g) => (
+              <TableBody key={g.key} aria-label={groupSummary(g)} className="[&+tbody>tr:first-child>td]:pt-5">
+                <TableRow className="hover:bg-transparent">
+                  <TableCell className="pb-1.5">
+                    <span className="flex items-baseline gap-2">
+                      <span className="text-[13px] font-semibold tracking-[-0.005em]">{g.label}</span>
+                      <span className="type-caption text-muted-foreground">{g.positions.length}</span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="pb-1.5 text-right type-caption tabular-nums text-muted-foreground">{g.weight.toFixed(1)}%</TableCell>
+                  <TableCell className="pb-1.5 text-right text-[13px] font-semibold tabular-nums">{amount(g.value)}{g.partial ? "*" : ""}</TableCell>
+                  <TableCell className="pb-1.5" />
+                  <TableCell className="pb-1.5 text-right"><GroupTotal g={g} /></TableCell>
+                </TableRow>
+                {g.positions.map((p) => {
                   const isSel = p.symbol === selected;
                   const cell = cn("relative", isSel && "bg-[color-mix(in_srgb,var(--primary)_9%,transparent)]");
                   return (
@@ -145,10 +173,24 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                   );
                 })}
               </TableBody>
+              ))}
             </Table>
           </div>
-          <ul className="flex flex-col px-[calc(var(--card-spacing)-10px)] md:hidden">
-            {rows.map((p) => {
+          <div className="flex flex-col gap-3 px-[calc(var(--card-spacing)-10px)] md:hidden">
+          {groups.map((g) => (
+          <section key={g.key} aria-label={groupSummary(g)} className="flex flex-col">
+            <div className="flex items-baseline justify-between gap-3 px-2.5 pb-1">
+              <span className="flex items-baseline gap-2">
+                <span className="text-[13px] font-semibold">{g.label}</span>
+                <span className="type-caption text-muted-foreground">{g.positions.length}, {g.weight.toFixed(1)}%</span>
+              </span>
+              <span className="flex flex-col items-end">
+                <span className="text-[13px] font-semibold tabular-nums">{amount(g.value)}{g.partial ? "*" : ""}</span>
+                <GroupTotal g={g} />
+              </span>
+            </div>
+          <ul className="flex flex-col">
+            {g.positions.map((p) => {
               const isSel = p.symbol === selected;
               return (
                 <li key={p.id}>
@@ -178,6 +220,12 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
               );
             })}
           </ul>
+          </section>
+          ))}
+          </div>
+          {groups.some((g) => g.partial) && (
+            <p className="px-(--card-spacing) type-caption text-muted-foreground">* Without the holdings that have no exchange rate.</p>
+          )}
         </>
       )}
     </Card>

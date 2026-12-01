@@ -218,3 +218,60 @@ export function allocation<T extends { symbol: string; name: string; weight_pct:
   const rest = sorted.slice(keep).reduce((s, p) => s + p.weight_pct, 0);
   return rest > 0 ? [...head, { key: "other", label: "Other", weight: rest, tone: null }] : head;
 }
+
+// ---- Holding groups --------------------------------------------------------------------------
+
+export type InstrumentGroup = "etf" | "stock" | "other";
+
+/** Fund names from the large issuers, and the words a fund carries in its name. Used only for holdings
+ *  priced by hand (`private`), whose type the price feed never saw. */
+const FUND_NAME = /\b(etf|ucits|etc|index fund|ishares|vanguard|xtrackers|spdr|amundi|lyxor|invesco|wisdomtree|ubs etf|swisscanto|vaneck|franklin ftse)\b/i;
+
+/** ETF, stock or other, from the symbol's classification; a fund name wins over a default `equity`. */
+export function instrumentGroup(p: { asset_type?: string | null; name?: string | null }): InstrumentGroup {
+  const type = (p.asset_type ?? "equity").toLowerCase();
+  if (type === "etf" || type === "index") return "etf";
+  if (type === "equity" || type === "private") return FUND_NAME.test(p.name ?? "") ? "etf" : "stock";
+  return "other";
+}
+
+const GROUP_LABEL: Record<InstrumentGroup, string> = { etf: "ETFs", stock: "Stocks", other: "Other" };
+const GROUP_ORDER: readonly InstrumentGroup[] = ["etf", "stock", "other"];
+
+export interface HoldingGroup<T> {
+  key: InstrumentGroup;
+  label: string;
+  positions: T[];
+  /** Sum of market values in the base currency (holdings without a rate left out). */
+  value: number;
+  weight: number;
+  pnl: number;
+  /** pnl over what the group cost (value minus pnl); 0 when nothing was paid. */
+  pnlFraction: number;
+  /** A holding without an exchange rate is in the group but not in its sums. */
+  partial: boolean;
+}
+
+type Groupable = { symbol: string; name?: string | null; asset_type?: string | null; market_value: number; weight_pct: number; unrealized_pnl: number; fx_unavailable?: boolean };
+
+/** Holdings split into ETFs, Stocks and Other (in that order, empty groups left out), each by weight. */
+export function groupHoldings<T extends Groupable>(positions: ReadonlyArray<T>): HoldingGroup<T>[] {
+  return GROUP_ORDER.flatMap((key) => {
+    const members = byWeight(positions.filter((p) => instrumentGroup(p) === key));
+    if (members.length === 0) return [];
+    const counted = members.filter((p) => !p.fx_unavailable);
+    const value = counted.reduce((s, p) => s + p.market_value, 0);
+    const pnl = counted.reduce((s, p) => s + p.unrealized_pnl, 0);
+    const cost = value - pnl;
+    return [{
+      key,
+      label: GROUP_LABEL[key],
+      positions: members,
+      value: Math.round(value * 100) / 100,
+      weight: Math.round(counted.reduce((s, p) => s + p.weight_pct, 0) * 100) / 100,
+      pnl: Math.round(pnl * 100) / 100,
+      pnlFraction: cost > 0 ? pnl / cost : 0,
+      partial: counted.length !== members.length,
+    }];
+  });
+}

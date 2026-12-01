@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   byWeight, dayTotals, inRange, latestTrades, liveTotal, niceDomain, niceScale, placeMarkers, rangeStart, selectHolding,
-  tickerShort, totalReturn, closeLine,
+  tickerShort, totalReturn, closeLine, groupHoldings, instrumentGroup,
 } from "./portfolio.ts";
 
 const pos = [
@@ -130,3 +130,50 @@ test("allocation keeps the heaviest holdings with their colour and folds the res
   assert.equal(allocation(ps.slice(0, 3), 6).some((s) => s.key === "other"), false);
   assert.deepEqual(allocation([{ symbol: "Z", name: "Z", weight_pct: 0, color_index: 1 }]), []);
 });
+
+test("instrument group: ETFs and stocks from the classification, hand-priced ones from the name", () => {
+  assert.equal(instrumentGroup({ asset_type: "etf", name: "Anything" }), "etf");
+  assert.equal(instrumentGroup({ asset_type: "index", name: "SMI" }), "etf");
+  assert.equal(instrumentGroup({ asset_type: "equity", name: "Apple Inc." }), "stock");
+  assert.equal(instrumentGroup({ asset_type: "private", name: "iShares Core MSCI World UCITS ETF" }), "etf");
+  assert.equal(instrumentGroup({ asset_type: "private", name: "Vanguard FTSE All-World" }), "etf");
+  assert.equal(instrumentGroup({ asset_type: "private", name: "Nestle SA" }), "stock");
+  assert.equal(instrumentGroup({ asset_type: "equity", name: "Xtrackers MSCI USA UCITS ETF 1C" }), "etf");
+  assert.equal(instrumentGroup({ asset_type: "crypto", name: "Bitcoin" }), "other");
+  assert.equal(instrumentGroup({ asset_type: "bond", name: "Swiss Confederation 2030" }), "other");
+  assert.equal(instrumentGroup({ name: "Netflix" }), "stock");
+});
+
+test("holdings group into ETFs, then stocks, then other, each by weight with a subtotal", () => {
+  const p = (symbol, asset_type, name, market_value, weight_pct, unrealized_pnl, extra = {}) =>
+    ({ symbol, asset_type, name, market_value, weight_pct, unrealized_pnl, ...extra });
+  const groups = groupHoldings([
+    p("AAPL", "equity", "Apple", 200, 20, 50),
+    p("VT", "etf", "Vanguard Total World", 500, 50, 100),
+    p("NESN", "private", "Nestle", 100, 10, -20),
+    p("SPI", "private", "iShares SPI ETF", 150, 15, 10),
+    p("BTC", "crypto", "Bitcoin", 50, 5, 5),
+  ]);
+  assert.deepEqual(groups.map((g) => g.key), ["etf", "stock", "other"]);
+  assert.deepEqual(groups.map((g) => g.label), ["ETFs", "Stocks", "Other"]);
+  assert.deepEqual(groups[0].positions.map((x) => x.symbol), ["VT", "SPI"]);
+  assert.deepEqual(groups[1].positions.map((x) => x.symbol), ["AAPL", "NESN"]);
+  assert.equal(groups[0].value, 650);
+  assert.equal(groups[0].weight, 65);
+  assert.equal(groups[0].pnl, 110);
+  assert.ok(Math.abs(groups[0].pnlFraction - 110 / 540) < 1e-9);
+  assert.equal(groups[1].pnl, 30);
+  assert.equal(groups[0].partial, false);
+});
+
+test("holding groups: no empty groups, a holding without a rate stays out of the sums and marks it partial", () => {
+  const groups = groupHoldings([
+    { symbol: "A", asset_type: "equity", name: "A", market_value: 100, weight_pct: 100, unrealized_pnl: 10 },
+    { symbol: "B", asset_type: "equity", name: "B", market_value: 0, weight_pct: 0, unrealized_pnl: 0, fx_unavailable: true },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].value, 100);
+  assert.equal(groups[0].partial, true);
+  assert.deepEqual(groupHoldings([]), []);
+});
+
