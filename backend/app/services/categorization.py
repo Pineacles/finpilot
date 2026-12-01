@@ -122,10 +122,38 @@ def is_person_name(text: str) -> bool:
     return all(w[0].isupper() and w[1:].islower() if len(w) > 1 else True for w in words)
 
 
+_WORD = re.compile(r"[^\W\d_]+")
+FUZZY_MIN_WORD = 5  # shorter words ("salt", "bp") only ever match exactly, never fuzzily
+FUZZY_MAX_LEN_DIFF = 2  # a different length beyond a typo or two is a different word
+
+
+def _words(text: str) -> list[str]:
+    return _WORD.findall(text.lower())
+
+
+def _fuzzy_word_score(candidate: list[str], words: list[str]) -> int:
+    """Best similarity of `candidate` (the words of a merchant name or pattern) to any run of the
+    same number of whole words in `words`, or 0. Whole words only: "swisscom" is never found inside
+    "swisscharge", and the first letter, the length (within a typo or two) and the ratio must agree,
+    so a different brand that shares a prefix or suffix does not match."""
+    joined = "".join(candidate)
+    if len(joined) < FUZZY_MIN_WORD:
+        return 0
+    n = len(candidate)
+    best = 0
+    for i in range(len(words) - n + 1):
+        run = "".join(words[i : i + n])
+        if run[:1] != joined[:1] or abs(len(run) - len(joined)) > FUZZY_MAX_LEN_DIFF:
+            continue
+        best = max(best, fuzz.ratio(joined, run))
+    return best
+
+
 def _fuzzy_match_merchant(
     merchants: list[Merchant], patterns_by_merchant: dict[str, list[str]], search_text: str
 ) -> Merchant | None:
-    """Match against the merchant DB using exact substring first, then fuzzy."""
+    """Match against the merchant DB: an exact pattern substring first, then a typo-tolerant match
+    on whole words (see `_fuzzy_word_score`)."""
     search_lower = search_text.lower()
 
     for m in merchants:
@@ -133,17 +161,15 @@ def _fuzzy_match_merchant(
             if p and p.lower() in search_lower:
                 return m
 
+    words = _words(search_lower)
     best_match: Merchant | None = None
     best_score = 0
     for m in merchants:
-        score = fuzz.partial_ratio(m.name.lower(), search_lower)
-        if score > best_score:
-            best_score = score
-            best_match = m
-        for p in patterns_by_merchant.get(m.id, []):
-            if not p:
+        for text in (m.name, *patterns_by_merchant.get(m.id, [])):
+            candidate = _words(text) if text else []
+            if not candidate:
                 continue
-            score = fuzz.partial_ratio(p.lower(), search_lower)
+            score = _fuzzy_word_score(candidate, words)
             if score > best_score:
                 best_score = score
                 best_match = m

@@ -44,7 +44,7 @@ CATEGORY_TREE: dict[str, dict] = {
     },
     "Car": {
         "type": "expense",
-        "subs": ["Fuel", "Parking", "Maintenance", "Car Insurance"],
+        "subs": ["Fuel", "Charging", "Parking", "Maintenance", "Car Insurance"],
     },
     "Entertainment": {
         "type": "expense",
@@ -131,6 +131,8 @@ SWISS_MERCHANTS = {
     "Migrol": ("migrol", "Fuel"),
     "Shell": ("shell |shell-", "Fuel"),
     "BP": ("bp tankstelle|bp ", "Fuel"),
+    # Car > Charging
+    "SwissCharge": ("swisscharge", "Charging"),
     # Car > Parking
     "Parkingpay": ("parkingpay", "Parking"),
     # Entertainment > Subscriptions

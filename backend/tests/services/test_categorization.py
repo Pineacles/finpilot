@@ -350,3 +350,79 @@ async def test_long_regex_is_refused(db, user_id):
         await rules.create_rule(
             db, user_id, match_field="description", match_type="regex", pattern="a" * 101, set_kind="transfer"
         )
+
+
+# ---- fuzzy fallback: whole words only, never a different brand ---------------------------------
+
+
+async def _merchant_of(db, user_id, text: str, amount: float = -25.0):
+    cat_id, merchant_name, method, _ = await categorize_transaction(db, user_id, text, amount)
+    return cat_id, merchant_name, method
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Migeos Zuerich Hauptbahnhof",
+        "MIGROS M Zuerich Oerlikon",
+        "Migors Bern",
+        "COOP-1234 Bern",
+        "Swissom Mobile Abo",  # a typo of Swisscom
+    ],
+)
+async def test_fuzzy_still_catches_typos_and_variants(db, user_id, text):
+    await seed_merchants(db, user_id)
+    _, name, method = await _merchant_of(db, user_id, text)
+    assert method == "merchant_db"
+    assert name in {"Migros", "Coop", "Swisscom"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SwissCharge AG Zuerich",  # EV charging, not the telco
+        "Salt Lake Saltimbocca Restaurant",
+        "Sunshine Garden Center",
+        "Sunbeam Imports GmbH",
+    ],
+)
+async def test_fuzzy_does_not_confuse_a_different_brand(db, user_id, text):
+    await seed_merchants(db, user_id)
+    _, name, method = await _merchant_of(db, user_id, text)
+    assert name not in {"Swisscom", "Sunrise", "Salt"}
+
+
+async def test_swisscharge_is_its_own_merchant_under_car_charging(db, user_id):
+    await seed_merchants(db, user_id)
+    cat_id, name, method = await _merchant_of(db, user_id, "SwissCharge AG Zuerich")
+    charging = await _category(db, user_id, "Charging")
+    car = await _category(db, user_id, "Car")
+    assert (method, name) == ("merchant_db", "SwissCharge")
+    assert cat_id == charging.id and charging.parent_id == car.id
+
+
+async def test_seed_adds_charging_and_swisscharge_once_for_an_existing_user(db, user_id):
+    from app.models.categorization import Merchant
+
+    await seed_merchants(db, user_id)
+    charging = await _category(db, user_id, "Charging")
+    await db.delete(charging)  # an older account: the sub and the merchant do not exist yet
+    await db.execute(Merchant.__table__.delete().where(Merchant.name == "SwissCharge"))
+    await db.commit()
+    await seed_merchants(db, user_id)
+    await seed_merchants(db, user_id)
+    cats = (
+        (await db.execute(select(Category).where(Category.user_id == user_id, Category.name == "Charging")))
+        .scalars()
+        .all()
+    )
+    merchants = (
+        (
+            await db.execute(
+                select(Merchant).where(Merchant.user_id == user_id, Merchant.name == "SwissCharge")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(cats) == 1 and len(merchants) == 1
