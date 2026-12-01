@@ -1965,3 +1965,26 @@ before release.
 | P6-08 (money review, fixed) | a recurring item booked early was counted again as still due; moving budget amounts took two requests (a failure between them lost money): `POST /api/dashboard/budgets/move` does both in one transaction; `holding_colors` assignment raced (insert ON CONFLICT DO NOTHING and reread) and never reused the hues of sold symbols |
 | P6-08 (security review, fixed) | a shared file was previewed on arrival (a lure): the import screen now asks first; the share stash is cleared on logout and after an hour; the web proxy now forwards `Idempotency-Key`; category icon and color are bounded |
 | P6-08 | `GET /api/dashboard/stats/net-worth` and the other stats still add amounts of different currencies as stored (see P6-01); the review's multi-currency net worth case is not part of this package |
+
+### H.1 Release review (2026-12-01)
+
+Every row above without "fixed" or "verified" was reviewed before the first deployment. Each is
+either already resolved by later work or accepted for this release, with the reason:
+
+| row | decision |
+|---|---|
+| P2-02 occurrence counter | resolved: `ingest/dedup.py` aligns the per-statement occurrence with the keys already in the ledger (positional alignment and statement handoff), so overlapping statements reproduce the same keys |
+| P1-07 lockout read from the audit log | resolved: the lockout reads its own `login_failures` table (`services/auth/login.py`); pruning the audit log does not change it |
+| P1-09 URL guard resolves DNS once | accepted: the guard checks every resolved address before connecting; the only callers are user-set AI and mail hosts, and `ALLOWED_PRIVATE_HOSTS` stays empty. A DNS rebinding attack needs the account owner to enter a hostile URL |
+| P2-09 writes without routes | accepted: feature gaps, not defects; the agent gets more write tools only on request |
+| P2-09 reminders and review sums | accepted: generic CSV accounts have no statement rhythm to remind about; see the currency row below |
+| P6-01, P6-08 mixed currencies in stats | accepted: a single-currency (CHF) household is the supported case for this release; conversion at the row date is backlog |
+| P6-01 `yearly_stats.net_worth_history` | accepted: the page uses `GET /api/dashboard/stats/net-worth`; the old field stays for compatibility |
+| P6-06 timeline versus spot FX | accepted: a few centimes on the last point, which the page replaces with the live total |
+| P6-06 no split change for month tile, no agent split tools | accepted: the sums are unchanged; split tools are backlog |
+| P6-07 deleting one leg of a transfer | accepted: documented behaviour; the transfer route removes both legs |
+| P6-07 password change keeps agent keys | accepted: agent keys are separate credentials with their own revoke; "sign out everywhere" offers revoking them |
+| release security review: unknown ingest keys were not throttled | fixed: `ingest_ip_gate` limits each client address to 120 requests a minute on the ingest route before the key lookup |
+| release security review: share token, ticker and symbol were put into fetch paths unencoded | fixed: `lib/api.ts` encodes them |
+| release security review: another site can POST a file to `/share-target` while the owner's worker is active | accepted: nothing is imported until the owner confirms on `/share` and checks the preview; a referrer check would not help because the posting page can suppress the referrer |
+| release security review: a stolen phone ingest key can flood notifications (60 a minute) and its merchant text reaches the agent | accepted for now: the key lives only on the owner's phone and can be revoked in Settings; a daily cap per key and marking merchant text as untrusted in the MCP output are backlog |
