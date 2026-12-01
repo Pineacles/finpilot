@@ -88,7 +88,7 @@ export function FilterBar(p: FilterBarProps) {
           type="search"
           value={p.search}
           onChange={(e) => p.onSearch(e.target.value)}
-          placeholder="Search merchant, category or amount…"
+          placeholder="Search merchant, bank text, category or amount…"
           aria-label="Search activity"
           className="pr-10 pl-9 [&::-webkit-search-cancel-button]:hidden"
         />

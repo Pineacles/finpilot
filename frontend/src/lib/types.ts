@@ -85,6 +85,8 @@ export interface TransactionItem {
   original_amount: number | null; original_currency: string | null; category_id: string | null;
   category_name: string | null; parent_category_name: string | null; notes: string | null;
   external_ref: string | null; created_at: string;
+  /** What the bank sent, shown muted under the merchant in lists. */
+  description?: string; merchant_raw?: string | null; counterparty_name?: string | null;
 }
 export interface CreateTransaction { account_id: string; date: string; merchant: string; amount: number; currency?: string; category_id?: string; notes?: string }
 
@@ -275,8 +277,13 @@ export interface TransactionProvenance {
   card_statement_id: string | null;
   transfer_peer_id: string | null;
   review_reason: string | null;
+  fx_rate?: number | null;
 }
-export interface TransactionDetail extends ActivityItem { provenance: TransactionProvenance }
+export interface BankText {
+  description: string; merchant_raw: string | null; counterparty_name: string | null; counterparty_iban: string | null;
+  booking_date: string | null; value_date: string | null; imported_at: string | null;
+}
+export interface TransactionDetail extends ActivityItem { provenance: TransactionProvenance; bank?: BankText | null }
 
 export interface MonthDueItem { id: string; name: string; amount: number; currency: string; frequency: string; due_date: string }
 export interface MonthSummary {

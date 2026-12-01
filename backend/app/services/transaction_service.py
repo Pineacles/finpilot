@@ -8,7 +8,7 @@ parse/validate the request, call into this module, shape the response.
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import ColumnElement, and_, delete, desc, func, select
+from sqlalchemy import ColumnElement, and_, delete, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -88,7 +88,16 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
     if f.to_date:
         conditions.append(Transaction.date <= f.to_date)
     if f.search:
-        conditions.append(Transaction.merchant.ilike(f"%{escape_like(f.search)}%", escape=LIKE_ESCAPE))
+        like = f"%{escape_like(f.search)}%"
+        # The cleaned name and what the bank sent: "SWISSCHARGE" finds the line whatever it was renamed to.
+        conditions.append(
+            or_(
+                Transaction.merchant.ilike(like, escape=LIKE_ESCAPE),
+                Transaction.description.ilike(like, escape=LIKE_ESCAPE),
+                Transaction.merchant_raw.ilike(like, escape=LIKE_ESCAPE),
+                Transaction.counterparty_name.ilike(like, escape=LIKE_ESCAPE),
+            )
+        )
     if f.needs_review is not None:
         conditions.append(Transaction.needs_review.is_(f.needs_review))
     if f.estimated is not None:

@@ -58,6 +58,10 @@ class TransactionResponse(BaseModel):
     account_id: str
     date: date
     merchant: str
+    # What the bank sent, so a list row can show the raw text under the cleaned name.
+    description: str = ""
+    merchant_raw: str | None = None
+    counterparty_name: str | None = None
     amount: MoneyOut
     currency: str
     original_amount: MoneyOut | None

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ledger import ImportBatch, Notification, Transaction
 from app.schemas.agent import (
     AgentTransactionDetail,
+    BankText,
     LookupResult,
     MergeEvent,
     Provenance,
@@ -149,12 +150,34 @@ async def provenance_of(db: AsyncSession, row: Transaction) -> Provenance:
     )
 
 
+async def _bank_text(db: AsyncSession, row: Transaction) -> BankText:
+    imported_at = None
+    if row.import_batch_id is not None:
+        imported_at = (
+            await db.execute(
+                select(ImportBatch.created_at).where(
+                    ImportBatch.id == row.import_batch_id, ImportBatch.user_id == row.user_id
+                )
+            )
+        ).scalar_one_or_none()
+    return BankText(
+        description=row.description,
+        merchant_raw=row.merchant_raw,
+        counterparty_name=row.counterparty_name,
+        counterparty_iban=row.counterparty_iban,
+        booking_date=row.booking_date,
+        value_date=row.value_date,
+        imported_at=imported_at,
+    )
+
+
 async def get_detail(db: AsyncSession, user_id: str, transaction_id: str) -> AgentTransactionDetail:
     """The transaction as the lists show it plus its provenance; 404 for an unknown or foreign id."""
     base = await transaction_service.get_transaction(db, user_id, transaction_id)
     row = await get_owned(db, Transaction, user_id, transaction_id)
     return AgentTransactionDetail(
         **base.model_dump(),
+        bank=await _bank_text(db, row),
         provenance=await provenance_of(db, row),
         splits=await transaction_splits.list_splits(db, user_id, transaction_id),
     )

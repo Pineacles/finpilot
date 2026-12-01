@@ -10,6 +10,7 @@ import { Money } from "@/components/fp/money";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { ToneDot } from "@/components/fp/card-heading";
 import { initial, isTransfer, rowState } from "@/lib/activity";
+import { rawLine } from "@/lib/bank";
 import { listDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { ToneSlot } from "@/lib/tone";
@@ -65,6 +66,7 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
   const open = offset < 0;
   const close = () => setOffset(0);
 
+  const raw = rawLine(t);
   const meta: string[] = [];
   if (accountName) meta.push(accountName);
   if (state === "pending") meta.push(listDate(t.date));
@@ -122,6 +124,7 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[14px] font-[580] leading-tight text-foreground" translate="no">{t.merchant}</span>
+            {raw && <span className="mono truncate text-[11.5px] leading-tight text-muted-foreground/80" title={raw}>{raw}</span>}
             <span className="flex min-w-0 items-center gap-1.5 type-meta text-muted-foreground">
               {isTransfer(t) ? (
                 <span className="truncate">Transfer, not spending{accountName ? `, ${accountName}` : ""}</span>

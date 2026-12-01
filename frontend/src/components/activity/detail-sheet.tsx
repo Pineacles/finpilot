@@ -16,6 +16,7 @@ import { StatusBadge } from "@/components/fp/status-badge";
 import { ErrorState } from "@/components/fp/states";
 import { CategoryPicker } from "@/components/activity/category-picker";
 import { SplitBody } from "@/components/activity/split-body";
+import { BankSection } from "@/components/activity/bank-section";
 import { rowState, initial, isTransfer } from "@/lib/activity";
 import { amount, fullDate } from "@/lib/format";
 import { categoryRuleNote, provenanceSteps, type StepIcon } from "@/lib/provenance";
@@ -199,6 +200,8 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
           {(d.splits?.length ?? 0) > 0 ? "Edit split" : "Split"}
         </Button>
       )}
+
+      <BankSection d={d} />
 
       <section aria-labelledby="provenance-h" className="flex flex-col gap-2.5">
         <h3 id="provenance-h" className="text-[13px] font-[650]">Where this came from</h3>

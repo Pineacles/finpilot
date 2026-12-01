@@ -342,10 +342,24 @@ class Provenance(BaseModel):
     review_reason: str | None
 
 
+class BankText(BaseModel):
+    """Exactly what the bank sent for this line (nothing cleaned), for the detail sheet's
+    "From the bank" section. Fields the bank did not send are null."""
+
+    description: str
+    merchant_raw: str | None
+    counterparty_name: str | None
+    counterparty_iban: str | None
+    booking_date: dt.date | None
+    value_date: dt.date | None
+    imported_at: dt.datetime | None  # when the import batch that brought the line ran
+
+
 class AgentTransactionDetail(TransactionResponse):
     """A transaction as the lists show it plus where it came from and how it is split."""
 
     provenance: Provenance
+    bank: BankText | None = None
     splits: list[SplitOut] = Field(default_factory=list)  # empty = not split
 
 
