@@ -12,22 +12,19 @@ from app.models.portfolio import StockPosition
 from app.models.user import User
 from app.schemas.dashboard import AccountBalance, OverviewResponse, RecentTransaction
 from app.services import accounts as account_service
-from app.services.market.quote_store import last_price_major, load_quotes
+from app.services.portfolio.valuation import build_holdings_payload
 
 
 async def build_overview(db: AsyncSession, user: User) -> OverviewResponse:
-    # Portfolio
+    # Portfolio: the shared valuation (live prices, each holding converted to the base currency, cash
+    # of every broker account included), so net worth never adds up numbers in different currencies.
     positions = (
         (await db.execute(select(StockPosition).where(StockPosition.user_id == user.id))).scalars().all()
     )
-    stored = await load_quotes(db, {p.symbol for p in positions})
-    portfolio_value = sum(
-        ((last_price_major(stored.get(p.symbol)) or p.avg_cost_price) * p.quantity for p in positions),
-        ZERO,
-    )
-    portfolio_cost = sum((p.avg_cost_price * p.quantity for p in positions), ZERO)
-    portfolio_pnl = portfolio_value - portfolio_cost
-    portfolio_pnl_pct = quantize_to(portfolio_pnl / portfolio_cost * 100, "0.01") if portfolio_cost else ZERO
+    payload = await build_holdings_payload(db, user.id, positions)
+    portfolio_value = payload["total_value"] + payload["cash_balance"]
+    portfolio_pnl = payload["total_pnl"]
+    portfolio_pnl_pct = quantize_to(payload["total_pnl_pct"], "0.01")
 
     # Accounts with computed balances
     raw_accounts = (await db.execute(select(Account).where(Account.user_id == user.id))).scalars().all()
