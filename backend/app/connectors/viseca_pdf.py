@@ -67,6 +67,7 @@ _ROW = re.compile(rf"^({_DATE}) ({_DATE}) (.+?) ({_AMOUNT})(-?)$")
 _CARD_HEAD = re.compile(r"^(?:\d{4}|[\dX]{4}) [\dX]{4} [\dX]{4} (\d{4})\s+\S")
 _CARD_TOTAL = re.compile(rf"^Total Karte .* ({_AMOUNT})(-?)$")
 _BILL_TOTAL = re.compile(rf"^Total Rechnungsbetrag(?: zu (unseren|Ihren) Gunsten)? ({_AMOUNT})(-?)$")
+_CREDIT_TOTAL = re.compile(rf"^Zu Ihren Gunsten ({_AMOUNT})$")
 _CARRY = re.compile(r"^(?:Zwischensumme|Übertrag) (?:Karte|Total)\b")
 _RATE = re.compile(rf"^Umrechnungskurs ([\d.]+) vom ({_DATE}) CHF ({_AMOUNT})(-?)$")
 _FOREIGN_TAIL = re.compile(r"^(.*\S) ([A-Z]{3}) ([\d']+(?:\.\d{2})?)$")
@@ -216,6 +217,11 @@ def _read(raw_lines: list[str]) -> _Bill:
         if bill_total:
             owed = _money(bill_total.group(2), bool(bill_total.group(3)))
             bill.total_owed = -owed if bill_total.group(1) == "Ihren" else owed
+            entry = None
+            continue
+        credit_total = _CREDIT_TOTAL.match(line)
+        if credit_total and bill.total_owed is None:
+            bill.total_owed = -_money(credit_total.group(1))
             entry = None
             continue
         if _CARRY.match(line):

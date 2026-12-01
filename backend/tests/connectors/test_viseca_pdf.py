@@ -205,6 +205,23 @@ def test_credit_balance_bill_is_negative_owed():
     assert stmt.closing_balance == D("20.00")  # the card is in credit
 
 
+def test_credit_balance_bill_with_short_total_line_is_negative_owed():
+    # A bill paid twice shows only "Zu Ihren Gunsten <amount>" and no "Total Rechnungsbetrag" line.
+    bill = vt.Bill(
+        previous_total=D("10.00"), payments=[("06.05.26", "06.05.26", D("30.00"))], fees=[], purchases=[]
+    )
+    lines = []
+    for ln in vt.lines(bill):
+        if ln.startswith("Total Rechnungsbetrag"):
+            lines.append("Zu Ihren Gunsten 20.00")
+        elif ln.startswith("Fälliger Betrag") or ln.startswith("Total Karte"):
+            continue
+        else:
+            lines.append(ln)
+    stmt = parse_pages(["\n".join(lines)])
+    assert stmt.closing_balance == D("20.00")
+
+
 # --- recognising the PDF -----------------------------------------------------------------
 
 
