@@ -16,7 +16,8 @@ import { DropZone } from "@/components/import/drop-zone";
 import { ImportResult, type ResultSummary } from "@/components/import/import-result";
 import { Field, selectClass } from "@/components/settings/fields";
 import { fullDate } from "@/lib/format";
-import { fileProblem, previewTotals, reconciliationWord, reportFailure } from "@/lib/settings-logic";
+import { failedOutcome, fileOutcome, fileProblem, importOrder, previewTotals, reconciliationWord, reportFailure, type FileOutcome } from "@/lib/settings-logic";
+import { ImportBatchResult } from "@/components/import/import-batch-result";
 import { settingsApi, type ImportReport, type StatementPreview } from "@/lib/settings-api";
 import { clearSharedFiles, readSharedFiles, shareNotice } from "@/lib/share-stash";
 import { invalidateMoney } from "@/hooks/use-screen-data";
@@ -49,6 +50,9 @@ export function ImportFlow() {
   const [importError, setImportError] = useState<string | null>(null);
   const [result, setResult] = useState<ResultSummary | null>(null);
   const [mapping, setMapping] = useState(false);
+  // "Import all": every waiting file in turn, oldest first; a refused file does not stop the others.
+  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const [outcomes, setOutcomes] = useState<FileOutcome[] | null>(null);
   const [fromShare, setFromShare] = useState(false);
   // A shared file is only held here: nothing is read or sent to the server until the person says so.
   const [held, setHeld] = useState<File[]>([]);
@@ -140,6 +144,30 @@ export function ImportFlow() {
     }
   };
 
+  const importAll = async () => {
+    const queue = importOrder(files);
+    setImporting(true);
+    setImportError(null);
+    token.current++; // the single-file preview in flight is no longer wanted
+    const results: FileOutcome[] = [];
+    for (const f of queue) {
+      setBulk({ done: results.length, total: queue.length });
+      try {
+        results.push(fileOutcome(f.name, await settingsApi.importStatement(f, accountId)));
+      } catch (err) {
+        results.push(failedOutcome(f.name, err instanceof Error ? err.message : "The import failed."));
+      }
+    }
+    invalidateMoney(qc);
+    void qc.invalidateQueries({ queryKey: ["settings", "accounts"] });
+    if (fromShare) { void clearSharedFiles(); setFromShare(false); }
+    setBulk(null);
+    setImporting(false);
+    setFiles([]);
+    setState({ status: "idle" });
+    setOutcomes(results);
+  };
+
   const onMapped = async (legacy: LegacyResult) => {
     const f = file;
     setMapping(false);
@@ -177,6 +205,10 @@ export function ImportFlow() {
   const csvUnrecognized = preview && !preview.recognized && file?.name.toLowerCase().match(/\.(csv|tsv)$/);
   const canImport = !!preview && preview.recognized && !preview.duplicate_file && !!totals && totals.refused.length < preview.statements.length && online && !importing;
 
+  if (outcomes) {
+    return <ImportBatchResult outcomes={outcomes} onAgain={() => setOutcomes(null)} />;
+  }
+
   if (result) {
     return <ImportResult summary={result} remaining={files.length} onNext={() => setResult(null)} />;
   }
@@ -205,7 +237,7 @@ export function ImportFlow() {
           <DropZone onFiles={addFiles} />
           {problem && <p role="alert" className="text-[13px] text-loss">{problem}</p>}
           <p className="type-meta text-muted-foreground">
-            Valiant, PostFinance and Viseca exports and camt.053 files are recognised. The same file twice does nothing, and lines already in FinPilot are skipped.
+            Valiant, PostFinance and Viseca exports, Viseca card bill PDFs and camt.053 files are recognised. Choose several files at once to import them in order. The same file twice does nothing, and lines already in FinPilot are skipped.
           </p>
         </>
       )}
@@ -288,6 +320,11 @@ export function ImportFlow() {
 
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button variant="outline" onClick={cancelAll} disabled={importing}>Cancel</Button>
+              {files.length > 1 && (
+                <Button variant="outline" onClick={() => void importAll()} disabled={importing || !online}>
+                  {bulk ? `Importing ${bulk.done + 1} of ${bulk.total}…` : `Import all ${files.length} files`}
+                </Button>
+              )}
               <Button onClick={() => void doImport()} disabled={!canImport}>
                 {importing && <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden="true" />}
                 {importing ? "Importing…" : totals && totals.add + totals.merge > 0 ? `Import ${totals.add + totals.merge} new ${totals.add + totals.merge === 1 ? "line" : "lines"}` : "Import"}

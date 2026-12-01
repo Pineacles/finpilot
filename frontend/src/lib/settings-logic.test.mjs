@@ -89,3 +89,27 @@ test("recovery codes file has a header and one code per line", () => {
   assert.ok(lines.includes("AAAA-BBBB") && lines.includes("CCCC-DDDD"));
   assert.ok(text.endsWith("\n"));
 });
+
+import { batchTotals, failedOutcome, fileOutcome, importOrder } from "./settings-logic.ts";
+
+test("files are imported oldest first by their dated names", () => {
+  const names = ["vismyac_20260513_x.pdf", "vismyac_20250514_x.pdf", "vismyac_20260114_x.pdf"].map((name) => ({ name }));
+  assert.deepEqual(importOrder(names).map((f) => f.name), ["vismyac_20250514_x.pdf", "vismyac_20260114_x.pdf", "vismyac_20260513_x.pdf"]);
+});
+
+test("a file outcome says imported, already imported or failed", () => {
+  const report = (o, statements) => ({ duplicate_file: false, filename: "a.pdf", connector: "viseca_pdf", statements, ...o });
+  const ok = fileOutcome("a.pdf", report({}, [stmt({ period_start: "2026-04-15", period_end: "2026-05-14" })]));
+  assert.equal(ok.state, "imported");
+  assert.deepEqual([ok.lines, ok.added, ok.skipped, ok.period, ok.reconciliation], [10, 7, 3, { start: "2026-04-15", end: "2026-05-14" }, "balanced"]);
+  assert.equal(fileOutcome("a.pdf", report({ duplicate_file: true }, [stmt({})])).state, "already");
+  const bad = fileOutcome("a.pdf", report({}, [stmt({ status: "failed", error: "The bill does not add up" })]));
+  assert.deepEqual([bad.state, bad.error], ["failed", "The bill does not add up"]);
+});
+
+test("batch totals count each state once and add the new lines", () => {
+  const ok = fileOutcome("a", { duplicate_file: false, filename: "a", connector: "x", statements: [stmt({ needs_review: true })] });
+  const again = fileOutcome("b", { duplicate_file: true, filename: "b", connector: "x", statements: [stmt({})] });
+  const t = batchTotals([ok, again, failedOutcome("c", "broken")]);
+  assert.deepEqual(t, { files: 3, imported: 1, already: 1, failed: 1, added: 14, review: 1 });
+});

@@ -150,3 +150,63 @@ export function recoveryCodesText(codes: string[], when: Date = new Date()): str
     "",
   ].join("\n");
 }
+
+// ---- Several files in one go ----
+
+export interface FileOutcome {
+  name: string;
+  /** imported: lines were added; already: the same file was imported before; failed: nothing was imported. */
+  state: "imported" | "already" | "failed";
+  lines: number;
+  added: number;
+  skipped: number;
+  review: number;
+  period: { start: string; end: string } | null;
+  reconciliation: string;
+  error: string | null;
+}
+
+/** Oldest file first when the names carry a date (the card bills do), so a chain of bills is checked in order. */
+export function importOrder<T extends { name: string }>(files: T[]): T[] {
+  return [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+export function fileOutcome(name: string, report: ImportReport): FileOutcome {
+  const failure = reportFailure(report);
+  const t = reportTotals(report);
+  const first = report.statements[0];
+  return {
+    name,
+    state: failure ? "failed" : report.duplicate_file ? "already" : "imported",
+    lines: t.read,
+    added: t.added + t.merged,
+    skipped: t.duplicates,
+    review: t.review,
+    period: first?.period_start && first.period_end ? { start: first.period_start, end: first.period_end } : null,
+    reconciliation: first?.reconciliation ?? "not_applicable",
+    error: failure,
+  };
+}
+
+export function failedOutcome(name: string, message: string): FileOutcome {
+  return { name, state: "failed", lines: 0, added: 0, skipped: 0, review: 0, period: null, reconciliation: "not_applicable", error: message };
+}
+
+export interface BatchTotals {
+  files: number;
+  imported: number;
+  already: number;
+  failed: number;
+  added: number;
+  review: number;
+}
+
+export function batchTotals(outcomes: FileOutcome[]): BatchTotals {
+  const t: BatchTotals = { files: outcomes.length, imported: 0, already: 0, failed: 0, added: 0, review: 0 };
+  for (const o of outcomes) {
+    t[o.state] += 1;
+    t.added += o.added;
+    t.review += o.review;
+  }
+  return t;
+}
