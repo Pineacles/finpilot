@@ -12,9 +12,10 @@ pick them up without a parallel system. Edit only `src/app/globals.css` for toke
 
 ## 1. Principles
 
-1. **Same app, more alive.** Glass chrome, Geist, light and dark stay. The accent is cobalt
-   (`#2f5bff` light, `#7a95ff` dark, on a deep navy page). The page itself is one flat colour: no
-   mesh blobs, no gradient washes. Nothing is coloured for decoration.
+1. **Same app, more alive.** Real glass, Geist, light and dark. The accent is cobalt (`#2f5bff`
+   light, `#7a95ff` dark, on a deep navy page). Behind the glass sits a low-contrast field of the kind
+   colours that drifts slowly; cards are translucent with a light top edge, so the surfaces have depth
+   without loud blobs. Motion is calm and short (150 to 300 ms, ease-out, no bounce).
 2. **Glass is for chrome, not for text blocks.** Sidebar, tab bar, sheets, dialogs, popovers and
    toasts are glass. Content sits on calmer, more opaque cards so figures read cleanly.
 3. **One loud thing per screen.** On the dashboard that is the net worth figure, on the portfolio the
@@ -312,7 +313,9 @@ segment of every segmented control. A switch's off track is `--control-track`, i
   }
 }
 
-/* page background: one flat colour (the mesh is gone) */
+/* page background: the base colour under one fixed field of the kind colours (body::before:
+   four soft radial tints at --field-strength, 18% light and 30% dark), drifting over 60 s on
+   screens from 768px, still on phones and under reduced motion */
 body { background-color: var(--background); }
 @supports not (backdrop-filter: blur(1px)) { .glass { background: var(--glass-strong); } }
 ```
@@ -320,12 +323,16 @@ body { background-color: var(--background); }
 Apply them through the shadcn components, not ad hoc: `Card` gets `surface` in its base class,
 `Sheet`, `Drawer`, `Dialog`, `AlertDialog`, `Popover`, `DropdownMenu`, `Tooltip` content and the
 Sonner toaster get `glass glass-strong`. The `Sidebar` and the phone tab bar get `glass`.
+Depth, back to front: field, cards (card at 64% light / 58% dark, blur 20, 14 on phones, an inset
+top highlight `--sheen` and a 12% wash of the card's kind colour in its top-left corner), chrome
+(sidebar and tab bar, 50% / 46%, blur 32), overlays (glass-strong, 94%, blur 40). Worst-case text
+contrast on a tinted card: light foreground 13.5, muted 5.0; dark foreground 9.9, muted 4.8.
 Performance: at most 3 backdrop-filter layers stacked in one viewport (cards, chrome, one overlay);
 list rows and table cells never get blur.
 
 | Layer | Material | Radius | Elevation |
 |---|---|---|---|
-| Page | flat `background` | none | none |
+| Page | `background` plus the kind-colour field (no blur) | none | none |
 | Sidebar (desktop), tab bar (phone) | glass | 24 / 32 | shadow-lg |
 | Card, widget | surface (`card`) | 20 (phone 22) | shadow-md |
 | Row group inside a page (phone lists) | surface, flat | 18 | shadow-sm |
@@ -565,7 +572,12 @@ export const chartConfig = {
 | sheet in | 320ms | ease-out | Sheet, Drawer, Dialog (opacity + translate) |
 | sheet out | 200ms | ease-in | exits are faster than entrances |
 | page | 360ms | ease-out | first load only: cards fade up 8px, 40ms stagger, max 6 |
-| route | 160ms | ease-out | every route change: the new page fades in (`app/template.tsx`), no slide |
+| route | 150 out, 260 in | ease-out | React `<ViewTransition>` keyed by route in the shell: the old page fades and lifts 4px, the new one rises 8px; the header crossfades in place; browsers without view transitions get the `app/template.tsx` fade |
+| nav pill | 240ms | ease-out | sidebar, tab bar, settings tabs and every segmented control: the active fill slides to the new item (`motion` `layoutId`) |
+| numbers | 520ms | ease-out cubic | figures (`Money` hero to sm) count from the old value to the new one, interruptible; the label always reads the real value |
+| charts | 520ms | ease-out | lines draw in on first show and morph between ranges (recharts animation, off under reduced motion) |
+| rows | 220ms | ease-out | rows that appear after a filter or a new month fade up 4px (`.row-in`); presses scale to .985 (`.press`) |
+| overlays | 240 in, 160 out | ease-out | dialogs zoom from .97 and rise 8px, sheets slide 2.5rem, popovers 160 / 110 |
 | skeleton | 220ms after 200ms | ease-out | loading shapes take their space at once and fade in late, so fast loads never flash |
 | number | 600ms | ease-out | net worth counts to a new value; flash `gain`/`loss` text colour 1.2s |
 
@@ -683,12 +695,21 @@ failed and what to do. Numbers as numerals ("4 to review").
   22px round badge centred on its row. Badges are 24px high with 10px side padding. Budget rows are two
   lines (name and amount, then the bar) with the status badge and what is left underneath.
 
+## 14c. Page header (December 2026, round 2)
+
+One compact row per page: the title, an optional short note beside it (the date on the overview, at
+15px), the page's own actions (`PageActions`, portalled into the header) and the general Add only when
+the page has no primary action of its own (Portfolio has Add trade). No intro sentences that restate
+the title. The first card starts right below the row. Settings and Plan tabs sit in the shell, so their
+pill can slide between routes.
+
 ## 15. Known gaps
 
 - The month tile needs a payday setting and a spending plan per user (new settings fields).
 - Safe to spend needs upcoming fixed items before payday from recurring expenses.
 - Statement reconcile needs the statement total stored per card statement import.
 - Desktop Edit layout: keep the current editor, restyled; the mockups show the default layout.
-- The Saxo import does not store its Type column (Etf or Stock); hand-priced holdings are grouped by
-  their name until it does.
-- The public portfolio page (`/p/[token]`) still uses its own older components and colours.
+- Holdings are grouped by the broker's type (`instrument_type`, read from Saxo's Type column on import
+  and backfilled with `backfill-instrument-types`); the name rule is only a fallback.
+- Category colours: `rebalance-category-colors` gives the six most-spent categories slots 1 to 6 in
+  rank order, so neighbours in a sorted list get neighbouring, validated hues.
