@@ -148,3 +148,22 @@ def test_adding_a_wording_is_a_data_change():
     found = match_text(text, (*PATTERNS, extra))
     assert found is not None and found.pattern == "de_expense_slashes"
     assert found.amount == Decimal("12.50") and found.merchant == "Example Kiosk"
+
+
+def test_viseca_one_app_wording_with_spaced_bullets():
+    event = PARSER.parse_push(
+        push(
+            "Example Grocer charged CHF 23.15 to your Mastercard • • • • 1234.",
+            title="Transaction successful",
+        )
+    )
+    assert event is not None
+    assert event.amount == Decimal("-23.15")
+    assert event.currency == "CHF"
+    assert event.merchant_raw == "Example Grocer"
+    assert event.card_last4 == "1234"
+
+
+def test_spaced_bullets_are_read_as_the_card_in_every_pattern():
+    found = match_text("Kartenzahlung: CHF 8.90 bei Example Kiosk mit Karte • • • • 4321")
+    assert found is not None and found.card_last4 == "4321" and found.merchant == "Example Kiosk"

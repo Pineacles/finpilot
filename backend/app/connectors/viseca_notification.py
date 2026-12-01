@@ -79,10 +79,10 @@ CARD_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(?:(?:mit|with|using)\s+(?:der\s+|your\s+)?)?(?:Kreditkarte|Karte|card|Visa|Mastercard)\b"
         r"(?:\s+(?:ending\s+in|ending|endet\s+auf|endend\s+auf|Nr\.?|No\.?|number))?"
-        r"\s*[:#•*xX·…-]*\s*(?P<last4>\d{4})(?![\d.,'])",
+        r"(?:\s*[:#•*xX·…-])*\s*(?P<last4>\d{4})(?!\d)(?![.,']\d)",
         re.IGNORECASE,
     ),
-    re.compile(r"(?<!\w)[•*xX·…]{2,}\s?(?P<last4>\d{4})(?![\d.,'])"),
+    re.compile(r"(?<!\w)(?:[•*xX·…]\s?){2,}(?P<last4>\d{4})(?!\d)(?![.,']\d)"),
 )
 
 
@@ -109,6 +109,17 @@ _PAY_DE = r"(?:Kartenzahlung|Zahlung|Transaktion|Einkauf|Belastung)"
 _PAY_EN = r"(?:Card\s+payment|Payment|Purchase|Transaction|Charge)"
 
 PATTERNS: tuple[NotificationPattern, ...] = (
+    # The wording of the Viseca "one" app (English): title "Transaction successful", body
+    # "<merchant> charged CHF 23.15 to your Mastercard \u2022 \u2022 \u2022 \u2022 3303." The bullets are separated by spaces.
+    NotificationPattern(
+        "en_charged_to_card",
+        "purchase",
+        r"^{MERCHANT_INLINE}\s+charged\s+{AMOUNT}\s+to\s+your\b",
+        (
+            "Transaction successful\nExample Grocer charged CHF 23.15 to your Mastercard \u2022 \u2022 \u2022 \u2022 1234.",
+            "Example Shop charged EUR 20.00 to your Visa \u2022 \u2022 \u2022 \u2022 9876.",
+        ),
+    ),
     NotificationPattern(
         "de_you_paid_converted",
         "purchase",
