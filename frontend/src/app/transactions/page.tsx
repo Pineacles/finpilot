@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { ActivitySkeleton } from "@/components/fp/page-skeletons";
 import { ActivityList } from "@/components/activity/activity-list";
 import { DetailSheet } from "@/components/activity/detail-sheet";
 import { FilterBar } from "@/components/activity/filter-bar";
@@ -51,8 +52,8 @@ function ActivityInner() {
 
   const [shown, setShown] = useState(PAGE);
   const filter = useMemo(
-    () => ({ chip: params.chip, search: params.search, accountId: params.accountId, month: params.month }),
-    [params.chip, params.search, params.accountId, params.month],
+    () => ({ chip: params.chip, search: params.search, accountId: params.accountId, month: params.month, categoryId: params.categoryId }),
+    [params.chip, params.search, params.accountId, params.month, params.categoryId],
   );
   const filtered = useMemo(() => filterActivity(items, filter), [items, filter]);
   // A highlighted row (?highlight=ID) is always inside the shown part.
@@ -84,7 +85,7 @@ function ActivityInner() {
   };
 
   const loading = activity.isLoading || categoriesQuery.isLoading;
-  const filtersOn = params.chip !== "all" || params.search !== "" || params.accountId !== null || params.month !== null;
+  const filtersOn = params.chip !== "all" || params.search !== "" || params.accountId !== null || params.month !== null || params.categoryId !== null;
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
@@ -110,6 +111,8 @@ function ActivityInner() {
           month={params.month}
           months={months}
           onMonth={(m) => set({ month: m })}
+          category={params.categoryId ? (categoryMap.get(params.categoryId)?.name ?? "One category") : null}
+          onClearCategory={() => set({ category: null })}
         />
 
         {activity.isError && (
@@ -137,7 +140,7 @@ function ActivityInner() {
             <EmptyState
               icon={SearchX}
               title="Nothing matches these filters."
-              action={filtersOn ? <Button variant="outline" onClick={() => { setSearchText(""); set({ chip: null, search: null, account: null, month: null }); }}>Clear filters</Button> : undefined}
+              action={filtersOn ? <Button variant="outline" onClick={() => { setSearchText(""); set({ chip: null, search: null, account: null, month: null, category: null }); }}>Clear filters</Button> : undefined}
             />
           )
         ) : (
@@ -181,7 +184,7 @@ function ActivityInner() {
 
 export default function TransactionsPage() {
   return (
-    <Suspense fallback={<div role="status" className="min-h-[360px]"><span className="sr-only">Loading…</span></div>}>
+    <Suspense fallback={<ActivitySkeleton />}>
       <ActivityInner />
     </Suspense>
   );

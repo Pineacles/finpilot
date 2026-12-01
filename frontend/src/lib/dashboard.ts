@@ -123,6 +123,74 @@ export function balanceDomain(values: readonly number[]): [number, number] {
   return [Math.min(0, lo), hi > 0 ? hi : 0 === Math.min(0, lo) ? 1 : 0];
 }
 
+// ---- What this month cost ---------------------------------------------------------------------
+
+export interface SpendMonthLike {
+  month: string;
+  categories: ReadonlyArray<{ category_id: string | null; name: string; color_index: number | null; total: number }>;
+}
+
+export interface SpendingRow {
+  /** category id, "uncategorized", or "other" for the folded rest. */
+  key: string;
+  categoryId: string | null;
+  name: string;
+  /** Data hue slot 0 to 5, or null (muted). Belongs to the category, never to the rank. */
+  tone: number | null;
+  total: number;
+  previous: number;
+  /** Only on the Other row: how many categories it holds. */
+  folded?: number;
+}
+
+export interface SpendingSummary {
+  month: string | null;
+  previousMonth: string | null;
+  rows: SpendingRow[];
+  total: number;
+  previousTotal: number;
+  /** Largest bar on the shared scale (this month or last month). */
+  max: number;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** This month's spending by category, largest first, with last month's amount for each; past `top`
+ *  rows the rest folds into Other. Transfers and trips are already left out by the API. */
+export function spendingRows(current: SpendMonthLike | undefined, previous: SpendMonthLike | undefined, top = 6): SpendingSummary {
+  const prev = new Map<string, number>();
+  for (const c of previous?.categories ?? []) prev.set(c.category_id ?? "uncategorized", c.total);
+  const all: SpendingRow[] = (current?.categories ?? [])
+    .filter((c) => c.total > 0)
+    .map((c) => {
+      const key = c.category_id ?? "uncategorized";
+      return { key, categoryId: c.category_id, name: c.name, tone: c.color_index, total: c.total, previous: prev.get(key) ?? 0 };
+    })
+    .sort((a, b) => b.total - a.total);
+  const rows = all.slice(0, top);
+  const rest = all.slice(top);
+  if (rest.length) {
+    rows.push({
+      key: "other", categoryId: null, name: "Other", tone: null,
+      total: r2(rest.reduce((s, r) => s + r.total, 0)),
+      previous: r2(rest.reduce((s, r) => s + r.previous, 0)),
+      folded: rest.length,
+    });
+  }
+  const total = r2(all.reduce((s, r) => s + r.total, 0));
+  const previousTotal = r2((previous?.categories ?? []).reduce((s, c) => s + Math.max(0, c.total), 0));
+  const max = rows.reduce((m, r) => Math.max(m, r.total, r.previous), 0);
+  return { month: current?.month ?? null, previousMonth: previous?.month ?? null, rows, total, previousTotal, max };
+}
+
+/** Where a spending row leads: Activity filtered to that month and category. */
+export function spendingHref(month: string, row: Pick<SpendingRow, "key" | "categoryId">): string {
+  if (row.key === "other") return "/stats";
+  const m = encodeURIComponent(month);
+  if (!row.categoryId) return `/transactions?month=${m}&chip=uncategorized`;
+  return `/transactions?month=${m}&category=${encodeURIComponent(row.categoryId)}`;
+}
+
 /** X-axis ticks for a dated series: the first point of each month (never the same month twice),
  *  thinned evenly to at most `max` labels. */
 export function monthTicks(dates: ReadonlyArray<string>, max = 7): string[] {

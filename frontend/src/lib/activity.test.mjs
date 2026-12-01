@@ -92,3 +92,11 @@ test("search also matches what the bank sent", () => {
   assert.equal(matchesSearch(t, "zuerich"), true);
   assert.equal(matchesSearch(t, "nothing"), false);
 });
+
+test("category filter keeps that category's spending and leaves transfers out", () => {
+  const withTransfer = [...items, tx({ merchant: "Card bill", date: "2026-11-08", amount: -300, kind: "settlement", category_id: "c1" })];
+  const got = filterActivity(withTransfer, { ...EMPTY_FILTER, categoryId: "c1" }).map((t) => t.merchant);
+  assert.deepEqual(got, ["Migros", "Coop", "Lena", "Swisscom", "Old"]);
+  assert.equal(filterActivity(items, { ...EMPTY_FILTER, categoryId: "c1", month: "2026-10" }).length, 1);
+  assert.equal(filterActivity(items, { ...EMPTY_FILTER, categoryId: "nope" }).length, 0);
+});

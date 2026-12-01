@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, CalendarDays, Check, ChevronDown, Search, X } from "lucide-react";
+import { Building2, CalendarDays, Check, ChevronDown, Search, Tag, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { ActivityChip, ChipCounts } from "@/lib/activity";
@@ -69,6 +69,9 @@ export interface FilterBarProps {
   month: string | null;
   months: string[];
   onMonth: (m: string | null) => void;
+  /** Name of the category the list is narrowed to, or null. */
+  category?: string | null;
+  onClearCategory?: () => void;
 }
 
 export function FilterBar(p: FilterBarProps) {
@@ -122,6 +125,13 @@ export function FilterBar(p: FilterBarProps) {
             onChange={p.onAccount}
             options={[{ value: null, label: "All accounts" }, ...p.accounts.map((a) => ({ value: a.id, label: a.name }))]}
           />
+        )}
+        {p.category && (
+          <button type="button" onClick={p.onClearCategory} className={chipClass(true)} aria-label={`Category ${p.category}, remove this filter`}>
+            <Tag className="size-3.5" aria-hidden="true" />
+            {p.category}
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
         )}
         {p.months.length > 0 && (
           <PickChip

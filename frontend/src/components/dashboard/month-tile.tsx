@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { screensApi } from "@/lib/api";
 import { CalendarDays } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,6 +30,9 @@ function Figure({ label, hint, children }: { label: string; hint?: React.ReactNo
 /** "November so far": spent including pending, the card bill owed and what is safe to spend until payday. */
 export function MonthTile() {
   const q = useMonthSummaryQuery();
+  // Shared with the spending card (same query key): last month's total for scale.
+  const spending = useQuery({ queryKey: ["spending-by-month", 2], queryFn: () => screensApi.spendingByMonth(2, "category") });
+  const prev = spending.data && spending.data.months.length > 1 ? spending.data.months[spending.data.months.length - 2] : undefined;
   const s = q.data;
   const owed = s ? s.cards.reduce((sum, c) => sum + c.owed, 0) : 0;
   const month = s ? monthName.format(new Date(`${s.month}-15T12:00:00Z`)) : "";
@@ -36,13 +41,14 @@ export function MonthTile() {
   const setup = s?.needs_setup ?? [];
 
   return (
-    <Card className="h-full border-primary/25 bg-[linear-gradient(140deg,color-mix(in_srgb,var(--primary)_14%,var(--card)),var(--card))]">
+    <Card className="h-full">
       <CardHeading
         icon={CalendarDays}
+        kind="bank"
         title={s ? `${month} so far` : "This month so far"}
         action={s?.days_to_payday != null ? <span className="type-meta text-muted-foreground">{s.days_to_payday === 0 ? "Payday today" : `${s.days_to_payday} ${s.days_to_payday === 1 ? "day" : "days"} to payday`}</span> : undefined}
       />
-      <CardContent className="flex flex-col gap-4">
+      <CardContent className="flex flex-1 flex-col gap-4">
         {q.isError ? (
           <ErrorState title="The month could not be loaded" onRetry={() => q.refetch()} />
         ) : !s ? (
@@ -54,23 +60,28 @@ export function MonthTile() {
           </div>
         ) : (
           <>
-            <Figure label={`Spent in ${month}`} hint={s.spent.pending > 0 ? `${amount(s.spent.pending)} of it pending` : "Nothing pending"}>
-              <Money value={s.spent.total} size="md" />
-            </Figure>
+            <div className="flex flex-col gap-1">
+              <span className="type-meta text-muted-foreground">Spent in {month}</span>
+              <Money value={s.spent.total} size="lg" />
+              {s.spent.pending > 0 && <span className="type-caption text-muted-foreground">{amount(s.spent.pending)} of it still pending</span>}
+              {prev && <span className="type-meta text-muted-foreground">{monthName.format(new Date(`${prev.month}-15T12:00:00Z`))} came to <span className="font-semibold tabular-nums text-foreground">{amount(prev.total)}</span></span>}
+            </div>
             {s.period_start && s.spent_period ? (
               <Figure label={`Spent since payday ${dayMonth(s.period_start)}`} hint={s.monthly_plan ? `Safe to spend is the plan minus this and what is still due` : undefined}>
-                <Money value={s.spent_period.total} size="md" />
+                <Money value={s.spent_period.total} size="sm" />
               </Figure>
             ) : null}
-            <Figure label="Card bill owed" hint="Paid from your bank, a transfer">
-              <Money value={owed} size="md" />
-            </Figure>
+            {owed > 0 && (
+              <Figure label="Card bill owed" hint="Paid from your bank, a transfer">
+                <Money value={owed} size="sm" />
+              </Figure>
+            )}
             {setup.length === 0 && s.safe_to_spend !== null ? (
               <Figure label="Safe to spend" hint={s.next_payday ? `Until payday ${dayMonth(s.next_payday)}` : undefined}>
                 <Money value={s.safe_to_spend} size="md" tone={s.safe_to_spend < 0 ? "loss" : "foreground"} className={s.safe_to_spend >= 0 ? "text-primary" : undefined} />
               </Figure>
             ) : (
-              <div className="rounded-xl bg-card/70 p-3 type-meta text-muted-foreground">
+              <div className="mt-auto rounded-xl bg-muted p-3 type-meta text-muted-foreground">
                 Set your payday{setup.includes("monthly_spending_plan") ? " and monthly spending plan" : ""} to see what is safe to spend.{" "}
                 <Link href="/settings#planning" className="font-semibold text-primary underline underline-offset-2">Open planning settings</Link>
               </div>

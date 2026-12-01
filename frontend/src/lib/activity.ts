@@ -12,9 +12,11 @@ export interface ActivityFilter {
   accountId: string | null;
   /** YYYY-MM, or null for every month. */
   month: string | null;
+  /** One category's spending and income (transfers left out), from the overview's spending card. */
+  categoryId?: string | null;
 }
 
-export const EMPTY_FILTER: ActivityFilter = { chip: "all", search: "", accountId: null, month: null };
+export const EMPTY_FILTER: ActivityFilter = { chip: "all", search: "", accountId: null, month: null, categoryId: null };
 
 export type RowState = "pending" | "transfer" | "income" | "booked";
 
@@ -59,6 +61,7 @@ export function filterActivity(items: readonly ActivityItem[], f: ActivityFilter
     if (t.status === "void") return false;
     if (f.accountId && t.account_id !== f.accountId) return false;
     if (f.month && monthOf(t.date) !== f.month) return false;
+    if (f.categoryId && (t.category_id !== f.categoryId || isTransfer(t))) return false;
     if (f.chip === "pending" && t.status !== "pending") return false;
     if (f.chip === "review" && !t.needs_review) return false;
     if (f.chip === "transfers" && !isTransfer(t)) return false;

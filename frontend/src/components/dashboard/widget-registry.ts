@@ -7,10 +7,12 @@ import { PortfolioSnapshotWidget } from "./portfolio-snapshot-widget";
 import { RecentTransactionsWidget } from "./recent-transactions-widget";
 import { BudgetHealthWidget } from "./budget-health-widget";
 import { UpcomingPaymentsWidget } from "./upcoming-payments-widget";
+import { SpendingWidget } from "./spending-widget";
 
 export type WidgetId =
   | "net-worth"
   | "month-summary"
+  | "spending"
   | "accounts"
   | "budget-health"
   | "upcoming-payments"
@@ -25,14 +27,17 @@ export interface WidgetDef {
   defaultSpan: WidgetSpan;
 }
 
-/** Every widget the dashboard can show, in default order (the mockup's layout). Adding a widget is
- *  an entry here plus a component in this directory. */
+/** Every widget the dashboard can show, in default order. The first screen answers three questions:
+ *  what am I worth (net worth, month so far), what did this month cost and on what (spending), and
+ *  what is coming up (upcoming payments). Adding a widget is an entry here plus a component in this
+ *  directory. */
 export const WIDGET_REGISTRY: WidgetDef[] = [
   { id: "net-worth", label: "Net worth", component: NetWorthWidget, defaultSpan: 8 },
   { id: "month-summary", label: "Month so far", component: MonthTile, defaultSpan: 4 },
-  { id: "accounts", label: "Accounts", component: AccountsWidget, defaultSpan: 4 },
-  { id: "budget-health", label: "Budgets", component: BudgetHealthWidget, defaultSpan: 4 },
+  { id: "spending", label: "What this month cost", component: SpendingWidget, defaultSpan: 8 },
   { id: "upcoming-payments", label: "Upcoming payments", component: UpcomingPaymentsWidget, defaultSpan: 4 },
+  { id: "accounts", label: "Accounts", component: AccountsWidget, defaultSpan: 6 },
+  { id: "budget-health", label: "Budgets", component: BudgetHealthWidget, defaultSpan: 6 },
   { id: "portfolio-snapshot", label: "Portfolio", component: PortfolioSnapshotWidget, defaultSpan: 6 },
   { id: "recent-transactions", label: "Recent activity", component: RecentTransactionsWidget, defaultSpan: 6 },
 ];
