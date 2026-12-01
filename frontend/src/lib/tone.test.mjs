@@ -35,3 +35,13 @@ test("account types have fixed colours", () => {
   assert.equal(accountTone("depot"), "c4");
   assert.equal(accountTone("mystery"), "cm");
 });
+
+test("account kind colours: banks cobalt, cards red, depots orange, savings green", async () => {
+  const { accountChipKind } = await import("./tone.ts");
+  assert.equal(accountChipKind("bank"), "bank");
+  assert.equal(accountChipKind("credit_card"), "card");
+  assert.equal(accountChipKind("depot"), "invest");
+  assert.equal(accountChipKind("brokerage"), "invest");
+  assert.equal(accountChipKind("savings"), "worth");
+  assert.equal(accountChipKind("something_new"), "bank");
+});

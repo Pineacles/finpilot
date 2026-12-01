@@ -4,114 +4,132 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Tokens: docs/design/DESIGN.md sections 2 and 2b ("Graphite and iris"). Edit tokens here only. */
+/* Tokens: docs/design/DESIGN.md sections 2 and 2b ("Cobalt glass"). Edit tokens here only. */
 
 :root {
-  --background: #f1f2f6;
-  --foreground: #16171e;
-  --card: rgba(255,255,255,.84);
-  --card-foreground: #16171e;
-  --popover: rgba(255,255,255,.90);
-  --popover-foreground: #16171e;
-  --primary: #6050b3;
+  --background: #eef0f5;
+  --foreground: #12151f;
+  --card: rgba(255,255,255,.9);
+  --card-foreground: #12151f;
+  --popover: rgba(255,255,255,.95);
+  --popover-foreground: #12151f;
+  --primary: #2f5bff;
   --primary-foreground: #ffffff;
-  --secondary: rgba(22,23,30,0.05);
-  --secondary-foreground: #16171e;
-  --muted: rgba(22,23,30,0.045);
-  --muted-foreground: #595a64;
-  --accent: rgba(96,80,179,0.085);
-  --accent-foreground: #51429c;
-  --destructive: #9e2729;
-  --border: rgba(22,23,30,0.11);
-  --input: rgba(22,23,30,0.18);
-  --ring: #6e60c3;
-  --chart-1: #807dc3;
-  --chart-2: #a97e33;
-  --chart-3: #06999a;
-  --chart-4: #ba714f;
-  --chart-5: #528ac3;
-  --chart-6: #b76a89;
-  --chart-muted: #a3a4ac;
-  --sidebar: rgba(255,255,255,.58);
-  --sidebar-foreground: #16171e;
-  --sidebar-primary: #6050b3;
+  --secondary: rgba(18,21,31,0.05);
+  --secondary-foreground: #12151f;
+  --muted: rgba(18,21,31,0.045);
+  --muted-foreground: #565b6a;
+  --accent: rgba(47,91,255,0.09);
+  --accent-foreground: #2146d9;
+  --destructive: #c62a36;
+  --border: rgba(18,21,31,0.10);
+  --input: rgba(18,21,31,0.17);
+  --ring: #2f5bff;
+  /* Categorical data hues, validated (dataviz validate_palette, light on #ffffff). */
+  --chart-1: #3a5ef0;
+  --chart-2: #e08a1e;
+  --chart-3: #0f9e8e;
+  --chart-4: #e2574c;
+  --chart-5: #8b5cd6;
+  --chart-6: #c94f8a;
+  --chart-muted: #a2a7b4;
+  --sidebar: rgba(255,255,255,.66);
+  --sidebar-foreground: #12151f;
+  --sidebar-primary: #2f5bff;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgba(96,80,179,0.085);
-  --sidebar-accent-foreground: #51429c;
-  --sidebar-border: rgba(22,23,30,0.06);
-  --sidebar-ring: #6e60c3;
-  --gain: #02613b;
-  --loss: #9e2729;
-  --warning: #78490b;
-  --pending: #595a64;
-  --background-2: #f9f9fb;
-  --mesh-1: rgba(124,109,217,0.14);
-  --mesh-2: rgba(96,167,214,0.08);
-  --mesh-3: rgba(220,184,122,0.1);
-  --glass: rgba(255,255,255,.58);
-  --glass-strong: rgba(255,255,255,.86);
+  --sidebar-accent: rgba(47,91,255,0.09);
+  --sidebar-accent-foreground: #2146d9;
+  --sidebar-border: rgba(18,21,31,0.06);
+  --sidebar-ring: #2f5bff;
+  --gain: #0b7d44;
+  --loss: #c62a36;
+  --warning: #8a5300;
+  --pending: #565b6a;
+  /* Kind colours: what a card is about (net worth, investments, cards, banks, budgets, bills). */
+  --kind-worth: #0f8f4c;
+  --kind-invest: #d9650a;
+  --kind-card: #d8323e;
+  --kind-bank: #2f5bff;
+  --kind-budget: #b07208;
+  --kind-bills: #0b8f81;
+  --kind-neutral: #565b6a;
+  --switch-knob: #ffffff;
+  /* Raised control fill: the selected segment, a switch track that is off. */
+  --control: #ffffff;
+  --control-track: rgba(18,21,31,0.14);
+  --background-2: #eef0f5;
+  --glass: rgba(255,255,255,.66);
+  --glass-strong: rgba(255,255,255,.94);
   --rim-hi: rgba(255,255,255,.95);
   --rim-lo: rgba(255,255,255,.35);
   --rim-a: rgba(255,255,255,.95);
-  --rim-b: rgba(124,111,212,0.2);
-  --shadow-color: rgba(31,32,48,0.16);
+  --rim-b: rgba(47,91,255,0.16);
+  --shadow-color: rgba(24,32,64,0.16);
   --tone-ink-base: #0c0d12;
-  --scrim: rgba(20,21,31,0.3);
+  --scrim: rgba(12,16,30,0.32);
   --radius: 0.75rem;
 }
 
 .dark {
   color-scheme: dark;
-  --background: #0a0b0f;
-  --foreground: #f3f3f6;
-  --card: rgba(24,25,31,0.78);
-  --card-foreground: #f3f3f6;
-  --popover: rgba(29,30,36,0.92);
-  --popover-foreground: #f3f3f6;
-  --primary: #aca7f1;
-  --primary-foreground: #0a0b0f;
+  --background: #070810;
+  --foreground: #eef0f8;
+  --card: rgba(18,21,34,0.86);
+  --card-foreground: #eef0f8;
+  --popover: rgba(22,26,40,0.97);
+  --popover-foreground: #eef0f8;
+  --primary: #7a95ff;
+  --primary-foreground: #070810;
   --secondary: rgba(255,255,255,.06);
-  --secondary-foreground: #f3f3f6;
+  --secondary-foreground: #eef0f8;
   --muted: rgba(255,255,255,.055);
-  --muted-foreground: #aaacb5;
-  --accent: rgba(172,167,241,0.14);
-  --accent-foreground: #cac8f7;
-  --destructive: #ed807e;
-  --border: rgba(255,255,255,.10);
-  --input: rgba(255,255,255,.14);
-  --ring: #aca7f1;
-  --chart-1: #8b88d3;
-  --chart-2: #b7893b;
-  --chart-3: #12a7a7;
-  --chart-4: #ca7b57;
-  --chart-5: #5b97d3;
-  --chart-6: #c77596;
-  --chart-muted: #62636a;
-  --sidebar: rgba(34,35,43,0.46);
-  --sidebar-foreground: #f3f3f6;
-  --sidebar-primary: #aca7f1;
-  --sidebar-primary-foreground: #0a0b0f;
-  --sidebar-accent: rgba(172,167,241,0.14);
-  --sidebar-accent-foreground: #cac8f7;
+  --muted-foreground: #a3a9bd;
+  --accent: rgba(122,149,255,0.15);
+  --accent-foreground: #b9c7ff;
+  --destructive: #ff7b7f;
+  --border: rgba(255,255,255,.09);
+  --input: rgba(255,255,255,.15);
+  --ring: #7a95ff;
+  /* Categorical data hues, validated (dark on #141826). */
+  --chart-1: #6f8cff;
+  --chart-2: #c98228;
+  --chart-3: #17a893;
+  --chart-4: #e2625a;
+  --chart-5: #9b7cf0;
+  --chart-6: #d65c9c;
+  --chart-muted: #5d6275;
+  --sidebar: rgba(20,24,38,0.62);
+  --sidebar-foreground: #eef0f8;
+  --sidebar-primary: #7a95ff;
+  --sidebar-primary-foreground: #070810;
+  --sidebar-accent: rgba(122,149,255,0.15);
+  --sidebar-accent-foreground: #b9c7ff;
   --sidebar-border: rgba(255,255,255,.06);
-  --sidebar-ring: #aca7f1;
-  --gain: #6dd39c;
-  --loss: #ed807e;
-  --warning: #e5ba6f;
-  --pending: #aaacb5;
-  --background-2: #0f1015;
-  --mesh-1: rgba(110,96,195,0.17);
-  --mesh-2: rgba(49,121,166,0.08);
-  --mesh-3: rgba(169,138,85,0.05);
-  --glass: rgba(34,35,43,0.46);
-  --glass-strong: rgba(26,27,33,0.82);
-  --rim-hi: rgba(255,255,255,.12);
+  --sidebar-ring: #7a95ff;
+  --gain: #4ad491;
+  --loss: #ff7b7f;
+  --warning: #f0b44c;
+  --pending: #a3a9bd;
+  --kind-worth: #4ad491;
+  --kind-invest: #ff9f4a;
+  --kind-card: #ff7b7f;
+  --kind-bank: #7a95ff;
+  --kind-budget: #f0b44c;
+  --kind-bills: #2cc2ad;
+  --kind-neutral: #a3a9bd;
+  --switch-knob: #eef0f8;
+  --control: #2a3046;
+  --control-track: rgba(255,255,255,0.16);
+  --background-2: #070810;
+  --glass: rgba(20,24,38,0.62);
+  --glass-strong: rgba(20,24,38,0.94);
+  --rim-hi: rgba(255,255,255,.09);
   --rim-lo: rgba(255,255,255,.03);
-  --rim-a: rgba(255,255,255,.28);
-  --rim-b: rgba(172,167,241,0.22);
-  --shadow-color: rgba(0,0,0,.55);
+  --rim-a: rgba(255,255,255,.22);
+  --rim-b: rgba(122,149,255,0.22);
+  --shadow-color: rgba(0,0,0,.6);
   --tone-ink-base: #ffffff;
-  --scrim: rgba(0,0,0,.5);
+  --scrim: rgba(0,0,0,.55);
 }
 
 @theme inline {
@@ -155,6 +173,9 @@
   --color-glass: var(--glass);
   --color-glass-strong: var(--glass-strong);
   --color-scrim: var(--scrim);
+  --color-control: var(--control);
+  --color-control-track: var(--control-track);
+  --color-switch-knob: var(--switch-knob);
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-jetbrains-mono);
@@ -208,19 +229,10 @@
   ::-webkit-scrollbar-thumb:hover { background: var(--input); }
 }
 
-/* Page background: the mesh on `background` (DESIGN.md section 3). */
-body { background: linear-gradient(180deg, var(--background), var(--background-2)) fixed; }
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 60% 42% at 10% 6%, var(--mesh-1), transparent 62%),
-    radial-gradient(ellipse 46% 36% at 92% 18%, var(--mesh-2), transparent 58%),
-    radial-gradient(ellipse 52% 40% at 78% 94%, var(--mesh-3), transparent 58%);
-}
+/* Page background: one calm colour, no decorative washes (DESIGN.md section 3). */
+body { background-color: var(--background); }
+::selection { background: color-mix(in srgb, var(--primary) 24%, transparent); }
+:where(html) { caret-color: var(--primary); accent-color: var(--primary); }
 
 /* Materials (DESIGN.md section 3). Glass is for chrome, surface is for content. */
 @layer components {
@@ -261,7 +273,8 @@ body::before {
     border-radius: 18px;
   }
 
-  /* Neutral chips: identity is a dot, never a tint (DESIGN.md 2b). */
+  /* Kind chip: the card's subject in its kind colour (net worth green, investments orange, cards
+     red, banks cobalt). Set data-kind; without it the chip stays neutral (DESIGN.md 2b). */
   .tone-chip {
     display: grid;
     place-items: center;
@@ -270,6 +283,18 @@ body::before {
     box-shadow: inset 0 0 0 1px var(--border);
     color: var(--muted-foreground);
   }
+  .tone-chip[data-kind] {
+    --k: var(--kind-neutral);
+    background: color-mix(in srgb, var(--k) 13%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 20%, transparent);
+    color: var(--k);
+  }
+  .tone-chip[data-kind="worth"] { --k: var(--kind-worth); }
+  .tone-chip[data-kind="invest"] { --k: var(--kind-invest); }
+  .tone-chip[data-kind="card"] { --k: var(--kind-card); }
+  .tone-chip[data-kind="bank"] { --k: var(--kind-bank); }
+  .tone-chip[data-kind="budget"] { --k: var(--kind-budget); }
+  .tone-chip[data-kind="bills"] { --k: var(--kind-bills); }
   .tone-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--chart-muted)); flex: none; }
   .holding-chip { position: relative; }
   .holding-chip .tone-dot {

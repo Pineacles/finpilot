@@ -6,6 +6,7 @@ import { Money } from "@/components/fp/money";
 import { CardHeading, IconChip } from "@/components/fp/card-heading";
 import { accountKind, listBalance } from "@/lib/accounts";
 import type { AccountRow } from "@/lib/finance-types";
+import { accountChipKind } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -16,7 +17,7 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 export function AccountIcon({ type }: { type: string }) {
-  return <IconChip icon={ICONS[type] ?? Wallet} />;
+  return <IconChip icon={ICONS[type] ?? Wallet} kind={accountChipKind(type)} />;
 }
 
 /** Every account with its balance. A card shows what is owed. Rows are buttons, the selected one wears the accent. */
@@ -31,7 +32,7 @@ export function AccountList({
 }) {
   return (
     <Card>
-      <CardHeading icon={Landmark} title="Accounts" />
+      <CardHeading icon={Landmark} kind="bank" title="Accounts" />
       <ul className="flex flex-col px-[calc(var(--card-spacing)-10px)]">
         {accounts.map((a) => {
           const value = listBalance(a);

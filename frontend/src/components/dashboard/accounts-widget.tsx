@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { Money } from "@/components/fp/money";
 import { useOverviewQuery } from "@/hooks/queries";
+import { accountChipKind } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 
 const KIND: Record<string, { label: string; icon: LucideIcon }> = {
@@ -26,7 +27,7 @@ function kindOf(type: string) {
   return KIND[type] ?? { label: type.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), icon: Landmark };
 }
 
-/** Accounts with their balances, neutral icon chips. Corrections to a balance live on Accounts. */
+/** Accounts with their balances, icon chips in the account kind colour. Corrections to a balance live on Accounts. */
 export function AccountsWidget() {
   const { data, isLoading, isError, refetch } = useOverviewQuery();
   const accounts = data?.accounts ?? [];
@@ -35,6 +36,7 @@ export function AccountsWidget() {
     <Card className="h-full">
       <CardHeading
         icon={Landmark}
+        kind="bank"
         title="Accounts"
         action={<Link href="/accounts" className="type-meta font-semibold text-primary underline-offset-2 hover:underline">All accounts</Link>}
       />
@@ -51,7 +53,7 @@ export function AccountsWidget() {
               const { label, icon: Icon } = kindOf(a.type);
               return (
                 <li key={a.id} className="flex min-h-[52px] items-center gap-3 py-2">
-                  <span className="tone-chip size-9 shrink-0" aria-hidden="true"><Icon className="size-4" /></span>
+                  <span className="tone-chip size-9 shrink-0" data-kind={accountChipKind(a.type)} aria-hidden="true"><Icon className="size-4" /></span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-[14px] font-semibold leading-tight" translate="no">{a.name}</span>
                     <span className="type-meta text-muted-foreground">{a.basis === "paid_in" ? `${label}, paid in` : label}</span>

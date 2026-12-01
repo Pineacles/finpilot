@@ -39,3 +39,16 @@ export const ACCOUNT_TYPE_TONE: Record<string, ToneSlot> = {
 export function accountTone(type: string): ToneSlot {
   return ACCOUNT_TYPE_TONE[type] ?? "cm";
 }
+
+/** Kind colour of an account type, for its icon chip: banks cobalt, cards red, depots orange,
+ *  savings and pensions green. */
+export type AccountKind = "bank" | "card" | "invest" | "worth";
+const ACCOUNT_KIND: Record<string, AccountKind> = {
+  bank: "bank", checking: "bank", cash: "bank",
+  credit_card: "card", card: "card",
+  brokerage: "invest", depot: "invest", investment: "invest",
+  savings: "worth", pension: "worth", pillar3a: "worth",
+};
+export function accountChipKind(type: string): AccountKind {
+  return ACCOUNT_KIND[type] ?? "bank";
+}

@@ -27,6 +27,7 @@ export function BudgetHealthWidget() {
     <Card className="h-full">
       <CardHeading
         icon={PieChart}
+        kind="budget"
         title="Budgets"
         action={<span className="type-meta text-muted-foreground">{monthName.format(new Date())}</span>}
       />

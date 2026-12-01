@@ -74,6 +74,7 @@ export function PortfolioSnapshotWidget() {
     <Card className="h-full">
       <CardHeading
         icon={LineChart}
+        kind="invest"
         title="Portfolio"
         action={
           <span className="flex items-center gap-2">

@@ -44,8 +44,8 @@ export function ShareToggle() {
         onClick={toggle}
         className="group relative grid h-11 w-14 place-items-center outline-none md:h-8 md:w-12"
       >
-        <span className={cn("h-7 w-12 rounded-full transition-colors duration-200 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-ring md:h-6 md:w-10", enabled ? "bg-primary" : "bg-muted shadow-[inset_0_0_0_1px_var(--border)]")} />
-        <span className={cn("absolute left-[7px] size-5 rounded-full bg-card shadow transition-transform duration-200 motion-reduce:transition-none md:left-[5px] md:size-[18px]", enabled ? "translate-x-5 md:translate-x-4" : "translate-x-0")} />
+        <span className={cn("h-7 w-12 rounded-full transition-colors duration-200 group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-ring md:h-6 md:w-10", enabled ? "bg-primary" : "bg-control-track")} />
+        <span className={cn("absolute left-[7px] size-5 rounded-full bg-switch-knob shadow-[0_1px_3px_rgb(0_0_0/.3)] transition-transform duration-200 motion-reduce:transition-none md:left-[5px] md:size-[18px]", enabled ? "translate-x-5 md:translate-x-4" : "translate-x-0")} />
       </button>
       <Globe className={cn("size-4", enabled ? "text-accent-foreground" : "text-muted-foreground")} aria-hidden="true" />
       <span className="type-meta text-muted-foreground">{enabled ? "Public link on" : "Public link off"}</span>

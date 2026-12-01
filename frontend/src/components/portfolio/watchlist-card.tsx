@@ -64,6 +64,7 @@ export function WatchlistCard() {
     <Card>
       <CardHeading
         icon={Eye}
+        kind="invest"
         title="Watchlist"
         description="Tracking only, no recommendations."
         action={<LivePill live={live} />}

@@ -103,6 +103,7 @@ export function UpcomingPaymentsWidget() {
     <Card className="h-full">
       <CardHeading
         icon={CalendarClock}
+        kind="bills"
         title="Upcoming"
         action={beforePayday ? <span className="type-meta text-muted-foreground">{amount(beforePayday)} before payday</span> : undefined}
       />

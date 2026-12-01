@@ -47,6 +47,7 @@ export function TradeList({ trades, symbol, currency }: { trades: Trade[]; symbo
     <Card id="trades">
       <CardHeading
         icon={History}
+        kind="invest"
         title="Trades"
         action={
           symbol ? (

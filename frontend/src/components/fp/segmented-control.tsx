@@ -20,7 +20,7 @@ export interface SegmentedControlProps<T extends string> {
   className?: string;
 }
 
-/** Single-choice segmented control on ToggleGroup. Active: card fill, accent-foreground text.
+/** Single-choice segmented control on ToggleGroup. Active: raised control fill, foreground text.
  *  Cannot be emptied: pressing the active segment keeps it selected. */
 export function SegmentedControl<T extends string>({
   value,
@@ -48,7 +48,7 @@ export function SegmentedControl<T extends string>({
           aria-label={o.ariaLabel}
           size={size}
           className={cn(
-            "rounded-[9px] px-3 text-muted-foreground aria-pressed:bg-card aria-pressed:text-accent-foreground aria-pressed:shadow-sm data-[pressed]:bg-card data-[pressed]:text-accent-foreground",
+            "rounded-[9px] px-3 text-muted-foreground hover:text-foreground aria-pressed:bg-control aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-[0_1px_2px_rgb(0_0_0/.12)] data-[pressed]:bg-control data-[pressed]:text-foreground",
             size === "sm" ? "h-7" : "h-9 md:h-8",
           )}
         >
