@@ -370,6 +370,14 @@ body { background-color: var(--background); }
 .flash-down { animation: flash-down 1.2s var(--ease-out); }
 .animate-highlight-pulse { animation: highlight-pulse 2s var(--ease-out) 1; }
 
+/* Loading skeletons hold their space at once and fade in after --reveal-delay (no flash on fast loads). */
+@keyframes reveal { from { opacity: 0; } to { opacity: 1; } }
+.skeleton-reveal { animation: reveal 220ms var(--ease-out) var(--reveal-delay, 200ms) both; }
+
+/* Route change: the new page settles in with a short fade, no slide (app/template.tsx). */
+@keyframes route-in { from { opacity: 0; } to { opacity: 1; } }
+.route-enter { animation: route-in 160ms var(--ease-out) both; }
+
 /* First load only: cards fade up 8px with a 40ms stagger, six at most. The shell sets
    data-first-load on <main> for the first second after the app mounts. */
 [data-first-load] .enter { animation: enter-up 360ms var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 5) * 40ms); }
@@ -402,4 +410,5 @@ body { background-color: var(--background); }
   }
   .skeleton::after, .live-dot::before { animation: none; }
   [data-first-load] .enter { animation: none; }
+  .skeleton-reveal, .route-enter { animation: none; }
 }

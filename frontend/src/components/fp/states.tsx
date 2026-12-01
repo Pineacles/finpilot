@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { AlertCircle, CloudOff, Clock } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -8,11 +8,13 @@ import { cn } from "@/lib/utils";
 
 // Loading, empty, error and offline states (DESIGN.md section 12).
 
-/** Skeleton blocks in the final layout, shown only after `delay` ms so fast loads never flash.
- *  Screen readers always get "Loading…". Pass the real layout built from <Skeleton> as children. */
+/** Skeleton blocks in the final layout. They take their space at once (so nothing jumps when the
+ *  data arrives) but fade in only after `delay` ms, so fast loads never flash. Screen readers always
+ *  get "Loading…". Pass the real layout built from <Skeleton> as children; `className` lays them out
+ *  (the children sit directly in that grid or flex box). */
 export function LoadingBlock({
   children,
-  delay = 300,
+  delay = 200,
   label = "Loading…",
   className,
 }: {
@@ -21,16 +23,10 @@ export function LoadingBlock({
   label?: string;
   className?: string;
 }) {
-  const [visible, setVisible] = useState(delay <= 0);
-  useEffect(() => {
-    if (delay <= 0) return;
-    const t = setTimeout(() => setVisible(true), delay);
-    return () => clearTimeout(t);
-  }, [delay]);
   return (
-    <div role="status" aria-busy="true" className={className}>
+    <div role="status" aria-busy="true" className={cn("skeleton-reveal", className)} style={{ ["--reveal-delay" as string]: `${Math.max(0, delay)}ms` }}>
       <span className="sr-only">{label}</span>
-      {visible ? <div aria-hidden="true">{children}</div> : null}
+      <div aria-hidden="true" className="contents">{children}</div>
     </div>
   );
 }

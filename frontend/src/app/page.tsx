@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { ChevronRight, Inbox } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
-import { LoadingBlock } from "@/components/fp/states";
+import { OverviewSkeleton } from "@/components/fp/page-skeletons";
 import { EditLayoutBar } from "@/components/dashboard/edit-layout-bar";
 import { useDashboardLayout } from "@/components/dashboard/use-dashboard-layout";
 import { WIDGET_BY_ID } from "@/components/dashboard/widget-registry";
@@ -39,12 +38,7 @@ export default function OverviewPage() {
       <EditLayoutBar lead={<p className="type-meta text-muted-foreground" suppressHydrationWarning>{longDay(new Date())}</p>} />
 
       {loading ? (
-        <LoadingBlock className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
-          <Skeleton className="h-64 rounded-[20px] md:col-span-8" />
-          <Skeleton className="h-64 rounded-[20px] md:col-span-4" />
-          <Skeleton className="h-56 rounded-[20px] md:col-span-4" />
-          <Skeleton className="h-56 rounded-[20px] md:col-span-4" />
-        </LoadingBlock>
+        <OverviewSkeleton />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
           {visible.map((item) => {

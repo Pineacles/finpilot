@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { ChevronsUpDown, Settings } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
@@ -21,34 +20,35 @@ import { UserAvatar, UserMenuContent } from "@/components/shell/user-menu";
 import { useAuth } from "@/lib/auth";
 import { DESKTOP_NAV, SETTINGS_NAV, isActive } from "@/lib/nav";
 import { useReviewCount } from "@/hooks/use-review-count";
+import { setNavTarget, useNavTarget } from "@/hooks/use-nav-target";
 
 /** Desktop and tablet navigation: floating glass sidebar, collapsing to the 76px icon rail on tablets. */
 export function AppSidebar() {
-  const pathname = usePathname();
+  const pathname = useNavTarget();
   const { user } = useAuth();
   const review = useReviewCount();
   const settingsActive = SETTINGS_NAV.some((i) => isActive(pathname, i));
 
   return (
     <Sidebar variant="floating" collapsible="icon" aria-label="Main">
-      <SidebarHeader className="px-3 pt-4 pb-2">
+      <SidebarHeader className="px-4 pt-5 pb-4">
         <div className="flex items-center gap-2.5 group-data-[collapsible=icon]:justify-center" translate="no">
           <BrandMark />
           <span className="text-[16px] font-[650] tracking-[-0.01em] group-data-[collapsible=icon]:hidden">FinPilot</span>
         </div>
       </SidebarHeader>
 
-      <SidebarContent className="px-2">
+      <SidebarContent className="px-3">
         <SidebarGroup className="p-0">
           <SidebarGroupContent>
-            <SidebarMenu>
+            <SidebarMenu className="gap-1">
               {DESKTOP_NAV.map((item) => {
                 const active = isActive(pathname, item);
                 const Icon = item.icon;
                 return (
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton
-                      render={<Link href={item.href} />}
+                      render={<Link href={item.href} onClick={() => setNavTarget(item.href)} />}
                       isActive={active}
                       aria-current={active ? "page" : undefined}
                       tooltip={item.label}
@@ -57,7 +57,7 @@ export function AppSidebar() {
                       <span className="group-data-[collapsible=icon]:hidden">{item.label}</span>
                     </SidebarMenuButton>
                     {item.badge === "review" && review > 0 && (
-                      <SidebarMenuBadge className="rounded-full bg-primary px-1.5 text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground">
+                      <SidebarMenuBadge className="top-1/2! right-2.5 h-[22px] min-w-[22px] -translate-y-1/2 rounded-full bg-primary px-1.5 text-[11.5px] font-semibold text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground">
                         {review}
                       </SidebarMenuBadge>
                     )}
@@ -69,11 +69,11 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="gap-1 px-2 pb-3">
-        <SidebarMenu>
+      <SidebarFooter className="gap-1 px-3 pb-4">
+        <SidebarMenu className="gap-1">
           <SidebarMenuItem>
             <SidebarMenuButton
-              render={<Link href="/settings" />}
+              render={<Link href="/settings" onClick={() => setNavTarget("/settings")} />}
               isActive={settingsActive}
               aria-current={settingsActive ? "page" : undefined}
               tooltip="Settings"

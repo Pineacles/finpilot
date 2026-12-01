@@ -188,26 +188,30 @@ export function BudgetsCard() {
   const plan = ms?.monthly_plan ?? null;
   const spent = ms?.spent.total ?? 0;
 
+  const planControls = (
+    <>
+      <SegmentedControl
+        aria-label="Month"
+        value={shown}
+        onValueChange={(v) => setPicked(v === runningMonth ? null : v)}
+        options={recentMonths(asOf, 3).map((m) => ({ value: m, label: monthShort(m) }))}
+        size="sm"
+      />
+      <Button variant="outline" size="sm" onClick={() => setEditPlan(true)}><Pencil data-icon="inline-start" aria-hidden="true" />Edit plan</Button>
+    </>
+  );
+
   return (
     <div className="flex flex-col gap-4">
       <Card>
         <CardHeading
           icon={PiggyBank}
-          title={`Spending plan for ${monthLong(shown)}`}
-          action={
-            <div className="flex items-center gap-2">
-              <SegmentedControl
-                aria-label="Month"
-                value={shown}
-                onValueChange={(v) => setPicked(v === runningMonth ? null : v)}
-                options={recentMonths(asOf, 3).map((m) => ({ value: m, label: monthShort(m) }))}
-                size="sm"
-              />
-              <Button variant="outline" size="sm" onClick={() => setEditPlan(true)}><Pencil data-icon="inline-start" aria-hidden="true" />Edit plan</Button>
-            </div>
-          }
+          kind="budget"
+          title={`Plan for ${monthLong(shown)}`}
+          action={<div className="hidden items-center gap-2 md:flex">{planControls}</div>}
         />
         <CardContent className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 md:hidden">{planControls}</div>
           {!isRunning ? (
             <p className="type-meta text-muted-foreground">{monthLong(shown)} as it ended: what each budget had spent by the last day of the month.</p>
           ) : plan == null ? (
@@ -226,15 +230,20 @@ export function BudgetsCard() {
               {list.map((b) => {
                 const state = budgetState(b.spent, b.amount);
                 return (
-                  <li key={b.id} className="flex flex-col gap-2 border-t border-border/60 py-3.5 first:border-t-0">
-                    <div className="flex items-center gap-2">
+                  <li key={b.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 border-t border-border/60 py-4 first:border-t-0 first:pt-1">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <span className="tone-dot" data-tone={toneSlot(catColor(b.category_id) ?? -1)} aria-hidden="true" />
-                      <span className="text-[14px] font-semibold" translate="no">{b.name}</span>
-                      <StatusBadge status={state} />
-                      <span className="ml-auto tabular-nums text-[14px]"><span className="font-semibold">{amount(b.spent)}</span> <span className="text-muted-foreground">of {amount(b.amount)}</span></span>
-                      <Button variant="ghost" size="icon" aria-label={`Delete budget ${b.name}`} onClick={() => setRemoving(b)}><Trash2 aria-hidden="true" /></Button>
+                      <span className="truncate text-[14.5px] font-semibold" translate="no">{b.name}</span>
                     </div>
-                    <BudgetBar spent={b.spent} amountValue={b.amount} state={state} />
+                    <div className="flex items-center gap-1">
+                      <span className="whitespace-nowrap tabular-nums text-[14px]"><span className="font-semibold">{amount(b.spent)}</span> <span className="text-muted-foreground">of {amount(b.amount)}</span></span>
+                      <Button variant="ghost" size="icon-sm" className="-mr-1.5 text-muted-foreground" aria-label={`Delete budget ${b.name}`} onClick={() => setRemoving(b)}><Trash2 aria-hidden="true" /></Button>
+                    </div>
+                    <div className="col-span-2"><BudgetBar spent={b.spent} amountValue={b.amount} state={state} /></div>
+                    <div className="col-span-2 flex items-center justify-between gap-3">
+                      <StatusBadge status={state} />
+                      <span className="type-meta tabular-nums text-muted-foreground">{b.amount - b.spent >= 0 ? `${amount(b.amount - b.spent)} left` : `${amount(b.spent - b.amount)} over`}</span>
+                    </div>
                   </li>
                 );
               })}

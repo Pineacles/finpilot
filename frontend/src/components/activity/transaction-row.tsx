@@ -111,7 +111,7 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
           type="button"
           data-tx={t.id}
           onClick={() => { if (suppressClick.current) return; if (open) { close(); return; } onOpen(t.id); }}
-          className="flex min-h-[52px] w-full items-center gap-3 rounded-[inherit] px-1 py-2 text-left outline-none transition-colors duration-120 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:px-2"
+          className="flex min-h-[60px] w-full items-center gap-3 rounded-[inherit] px-1.5 py-2.5 text-left outline-none transition-colors duration-120 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:px-2"
         >
           <span
             className={cn(
@@ -122,9 +122,9 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
           >
             {state === "transfer" ? <Repeat className="size-4 text-muted-foreground" /> : initial(t.merchant)}
           </span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-[14px] font-[580] leading-tight text-foreground" translate="no">{t.merchant}</span>
-            {raw && <span className="mono truncate text-[11.5px] leading-tight text-muted-foreground/80" title={raw}>{raw}</span>}
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-[14px] font-[580] leading-snug text-foreground" translate="no">{t.merchant}</span>
+            {raw && <span className="mono truncate text-[11.5px] leading-snug text-muted-foreground/80" title={raw}>{raw}</span>}
             <span className="flex min-w-0 items-center gap-1.5 type-meta text-muted-foreground">
               {isTransfer(t) ? (
                 <span className="truncate">Transfer, not spending{accountName ? `, ${accountName}` : ""}</span>
@@ -139,13 +139,13 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
               )}
             </span>
           </span>
-          <span className="flex shrink-0 flex-col items-end gap-1">
+          <span className="flex shrink-0 flex-col items-end gap-1.5 pl-1">
             <span className="flex items-baseline gap-1">
               {t.amount_estimated && <span className="type-meta text-muted-foreground" title="Estimate until the statement arrives">≈</span>}
               <Money value={t.amount} size="row" state={state} />
             </span>
-            {state === "pending" && <StatusBadge status="pending" className="h-5" />}
-            {state === "transfer" && <StatusBadge status="transfer" className="h-5" />}
+            {state === "pending" && <StatusBadge status="pending" className="h-[22px]" />}
+            {state === "transfer" && <StatusBadge status="transfer" className="h-[22px]" />}
           </span>
         </button>
 

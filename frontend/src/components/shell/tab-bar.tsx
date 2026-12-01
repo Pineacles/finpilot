@@ -1,18 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TAB_NAV, isActive, type NavItem } from "@/lib/nav";
 import { useReviewCount } from "@/hooks/use-review-count";
 import { useAddSheet } from "@/components/shell/add-sheet";
+import { setNavTarget, useNavTarget } from "@/hooks/use-nav-target";
 
 function Tab({ item, active, badge }: { item: NavItem; active: boolean; badge?: number }) {
   const Icon = item.icon;
   return (
     <Link
       href={item.href}
+      onClick={() => setNavTarget(item.href)}
       aria-current={active ? "page" : undefined}
       className={cn(
         "relative flex h-14 min-w-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-[22px] text-[11px] font-semibold transition-colors duration-120",
@@ -22,7 +23,7 @@ function Tab({ item, active, badge }: { item: NavItem; active: boolean; badge?: 
       <Icon className="size-[22px]" strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />
       <span>{item.label}</span>
       {badge ? (
-        <span className="absolute top-1 left-1/2 ml-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10.5px] font-bold text-primary-foreground tabular-nums">
+        <span className="absolute top-1 left-1/2 ml-2.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-[5px] text-[10.5px] font-bold text-primary-foreground tabular-nums ring-2 ring-[var(--glass-strong)]">
           <span className="sr-only">{badge} to review</span>
           <span aria-hidden="true">{badge}</span>
         </span>
@@ -33,7 +34,7 @@ function Tab({ item, active, badge }: { item: NavItem; active: boolean; badge?: 
 
 /** Phone navigation: floating glass tab bar, Home, Activity, centre Add, Invest, Plan. */
 export function TabBar() {
-  const pathname = usePathname();
+  const pathname = useNavTarget();
   const review = useReviewCount();
   const { openAdd } = useAddSheet();
   const [home, activity, invest, plan] = TAB_NAV;

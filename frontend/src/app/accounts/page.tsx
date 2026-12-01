@@ -4,8 +4,8 @@ import { Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Landmark } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
-import { LoadingBlock, ErrorState } from "@/components/fp/states";
+import { ErrorState } from "@/components/fp/states";
+import { AccountsSkeleton } from "@/components/fp/page-skeletons";
 import { EmptyState } from "@/components/fp/empty-state";
 import { AccountList } from "@/components/accounts/account-list";
 import { AccountDetail } from "@/components/accounts/account-detail";
@@ -27,10 +27,7 @@ function AccountsScreen() {
 
   if (accounts.isLoading) {
     return (
-      <LoadingBlock className="grid gap-4 md:grid-cols-12">
-        <Skeleton className="h-72 rounded-xl md:col-span-5" />
-        <Skeleton className="h-96 rounded-xl md:col-span-7" />
-      </LoadingBlock>
+      <AccountsSkeleton />
     );
   }
   if (accounts.isError || !accounts.data) {
