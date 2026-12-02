@@ -84,7 +84,7 @@ async def create(db: AsyncSession, user_id: str, body: LoanScenarioIn) -> LoanSc
     row = LoanScenario(user_id=user_id)
     await _apply(row, body)
     db.add(row)
-    await db.flush()
+    await db.commit()
     await db.refresh(row)
     return _out(row, await baseline_service.compute(db, user_id))
 
@@ -92,14 +92,14 @@ async def create(db: AsyncSession, user_id: str, body: LoanScenarioIn) -> LoanSc
 async def update(db: AsyncSession, user_id: str, scenario_id: str, body: LoanScenarioIn) -> LoanScenarioOut:
     row = await get_owned(db, LoanScenario, user_id, scenario_id)
     await _apply(row, body)
-    await db.flush()
+    await db.commit()
     return _out(row, await baseline_service.compute(db, user_id))
 
 
 async def delete(db: AsyncSession, user_id: str, scenario_id: str) -> None:
     row = await get_owned(db, LoanScenario, user_id, scenario_id)
     await db.delete(row)
-    await db.flush()
+    await db.commit()
 
 
 async def preview(db: AsyncSession, user_id: str, body: LoanInputs) -> LoanResult:
