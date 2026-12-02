@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { CardHeading } from "@/components/fp/card-heading";
 import { Money } from "@/components/fp/money";
+import { CardGapNote } from "@/components/fp/card-gap-note";
 import { monthLabel } from "@/components/activity/filter-bar";
 import type { MonthTotals } from "@/lib/activity";
 
@@ -30,6 +31,7 @@ export function MonthCard({ month, totals }: { month: string; totals: MonthTotal
           <Line label="Money in"><Money value={totals.income} size="body" state="income" /></Line>
           <Line label="Transfers, not counted"><Money value={totals.transfers} size="body" tone="muted" /></Line>
         </dl>
+        <CardGapNote month={month} className="mt-3" />
         <p className="mt-3 type-meta text-muted-foreground">
           Card purchases count on the day you buy. The card bill is a transfer from your bank to the card.
         </p>

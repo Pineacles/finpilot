@@ -7,6 +7,7 @@ from app.models.user import User
 from app.schemas.dashboard import (
     AccountOut,
     AccountValueRequest,
+    CardGapMonth,
     CreditCardAccountResponse,
     OverviewResponse,
     ReserveOut,
@@ -18,7 +19,7 @@ from app.schemas.dashboard import (
 from app.schemas.month import MonthSummary
 from app.schemas.reconcile_status import AccountReconcile
 from app.services import accounts as account_service
-from app.services import month_summary, overview, paid_in, reconcile_status, reserve
+from app.services import card_gap_summary, month_summary, overview, paid_in, reconcile_status, reserve
 from app.services.accounts import AccountNotFoundError
 from app.services.user_time import user_today
 
@@ -90,8 +91,16 @@ async def set_account_value(
     if on > today:
         raise HTTPException(status_code=422, detail="The date cannot be in the future")
     await paid_in.record_value(db, user.id, account_id, body.value, on)
+    await db.commit()
     rows = await account_service.list_accounts_with_balances(db, user.id)
     return next(r for r in rows if r["id"] == account_id)
+
+
+@router.get("/card-gaps", response_model=list[CardGapMonth])
+async def get_card_gaps(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Months with card spending that no imported bill itemises yet."""
+    rows = await card_gap_summary.not_itemised_by_month(db, user.id)
+    return [CardGapMonth(month=m, amount=a) for m, a in rows]
 
 
 @router.get("/reserve", response_model=ReserveOut)

@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading } from "@/components/fp/card-heading";
 import { ErrorState } from "@/components/fp/states";
 import { Money } from "@/components/fp/money";
+import { CardGapNote } from "@/components/fp/card-gap-note";
 import { paceBar } from "@/lib/dashboard";
 import { amount, dayMonth } from "@/lib/format";
 import { useMonthSummaryQuery } from "@/hooks/use-screen-data";
@@ -64,6 +65,7 @@ export function MonthTile() {
               <span className="type-meta text-muted-foreground">Spent in {month}</span>
               <Money value={s.spent.total} size="lg" />
               {s.spent.pending > 0 && <span className="type-caption text-muted-foreground">{amount(s.spent.pending)} of it still pending</span>}
+              <CardGapNote month={s.month} />
               {prev && <span className="type-meta text-muted-foreground">{monthName.format(new Date(`${prev.month}-15T12:00:00Z`))} came to <span className="font-semibold tabular-nums text-foreground">{amount(prev.total)}</span></span>}
             </div>
             {s.period_start && s.spent_period ? (

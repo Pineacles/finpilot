@@ -477,3 +477,33 @@ async def test_card_lines_in_the_trips_currency_and_dates_join_the_trip(db, user
     assert {r.category_id for r in await live_rows(db, card.id) if r.trip_id} == {travel.id}
     april = await stats_service.monthly_stats(db, user_id, 2026, 4)
     assert april["summary"]["expenses"] == 0  # the trip stays out of the everyday figures
+
+
+# --------------------------------------------------------------------------- the card gap note
+
+
+async def test_the_gap_note_lists_unbilled_months_and_drops_them_when_the_bill_arrives(db, user_id):
+    from app.services import card_gap_summary
+
+    bank = await make_bank(db, user_id)
+    await run_import(db, user_id, bank_file(), account_id=bank.id)
+    await run_import(db, user_id, pdf(bill_march()), "march.pdf")
+    card = await card_of(db, user_id)
+    before = dict(await card_gap_summary.not_itemised_by_month(db, user_id))
+    placeholders = [
+        r for r in await live_rows(db, card.id) if r.source == "derived" and r.kind == "adjustment"
+    ]
+    assert before and sum(before.values()) == sum((-r.amount for r in placeholders if r.amount < 0), D(0))
+    assert before.get("2026-04") == D("62.00")  # the April payment has no bill yet
+
+    await run_import(db, user_id, pdf(bill_april()), "april.pdf")
+    after = dict(await card_gap_summary.not_itemised_by_month(db, user_id))
+    assert "2026-04" not in after  # the bill itemises April: the note goes away
+
+
+async def test_the_gap_note_is_per_user_and_endpoint_lists_it(db, auth_client):
+    bank = await make_bank(db, auth_client.user.id)
+    await run_import(db, auth_client.user.id, bank_file(), account_id=bank.id)
+    await run_import(db, auth_client.user.id, pdf(bill_march()), "march.pdf")
+    rows = (await auth_client.get("/api/dashboard/card-gaps")).json()
+    assert {"month": "2026-04", "amount": 62.0} in rows

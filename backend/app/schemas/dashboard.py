@@ -130,3 +130,7 @@ class ReserveOut(BaseModel):
 class ReserveTarget(BaseModel):
     target_months: Annotated[Decimal, Field(gt=0, le=120, decimal_places=1)]
 
+
+class CardGapMonth(BaseModel):
+    month: str  # YYYY-MM
+    amount: MoneyOut  # card spending not itemised yet, positive

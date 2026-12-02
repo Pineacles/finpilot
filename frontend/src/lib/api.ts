@@ -350,12 +350,13 @@ export { request as apiRequest };
 // ---- Accounts, portfolio detail, plan and statistics (refined screens) ------------------------
 import type {
   AccountRow, AccountReconcile, TxRow, MonthSummary, HoldingDetail, HoldingRange, TradeUpdate,
-  PortfolioView, ColoredCategory, SpendingByMonth, NetWorthSeries, LoanBaseline, LoanInputs, LoanResult, LoanScenario, Reserve,
+  PortfolioView, ColoredCategory, SpendingByMonth, NetWorthSeries, LoanBaseline, LoanInputs, LoanResult, LoanScenario, Reserve, CardGapMonth,
 } from "@/lib/finance-types";
 import type { Trade as PortfolioTrade, TransactionSplitPart } from "@/lib/types";
 
 export const screensApi = {
   accounts: () => request<AccountRow[]>("/api/dashboard/accounts"),
+  cardGaps: () => request<CardGapMonth[]>("/api/dashboard/card-gaps"),
   reserve: () => request<Reserve>("/api/dashboard/reserve"),
   setReserveTarget: (target_months: number) =>
     request<Reserve>("/api/dashboard/reserve", { method: "PUT", body: JSON.stringify({ target_months }) }),

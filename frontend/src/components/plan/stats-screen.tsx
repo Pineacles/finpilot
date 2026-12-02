@@ -17,6 +17,7 @@ import { PageActions } from "@/components/shell/page-actions";
 import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, chartTheme, steadyTooltip, trendStroke, chartMotion } from "@/components/fp/chart";
 import { screensApi } from "@/lib/api";
 import { amount, amountInt, fullDate, signed } from "@/lib/format";
+import { CardGapNote } from "@/components/fp/card-gap-note";
 import { categoryBars, monthLong, monthShort, stackMonths } from "@/lib/plan";
 import { niceScale, rangeTrend } from "@/lib/portfolio";
 import { balanceDomain, balanceLineType, monthTicks } from "@/lib/dashboard";
@@ -37,6 +38,7 @@ function CategoryBars({ months }: { months: NonNullable<ReturnType<typeof useSpe
     <Card>
       <CardHeading icon={PieChart} kind="bank" title="Spending by category" description={`${monthLong(cur.month)}${cur.running ? " so far" : ""}`} />
       <CardContent className="flex flex-col gap-3">
+        <CardGapNote month={cur.month} />
         {bars.length === 0 ? (
           <EmptyState icon={PieChart} title="Nothing spent yet this month" description="Bars appear as purchases come in." />
         ) : asTable ? (

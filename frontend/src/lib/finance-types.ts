@@ -271,3 +271,8 @@ export interface Reserve {
   target_amount: number;
   state: "low" | "building" | "reached" | "unknown";
 }
+
+export interface CardGapMonth {
+  month: string; // YYYY-MM
+  amount: number;
+}

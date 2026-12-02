@@ -13,6 +13,7 @@ import { PageActions } from "@/components/shell/page-actions";
 import { ActivityList } from "@/components/activity/activity-list";
 import { DetailSheet } from "@/components/activity/detail-sheet";
 import { FilterBar } from "@/components/activity/filter-bar";
+import { CardGapNote } from "@/components/fp/card-gap-note";
 import { MonthCard, ReviewCard } from "@/components/activity/month-card";
 import { useActivityParams } from "@/components/activity/use-activity-params";
 import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
@@ -145,6 +146,7 @@ function ActivityInner() {
           )
         ) : (
           <>
+            <CardGapNote month={cardMonth} className="lg:hidden" />
             <ActivityList
               pending={grouped.pending}
               days={grouped.days}
