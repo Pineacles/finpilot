@@ -1,7 +1,19 @@
 import datetime as dt
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, String, false, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    false,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -94,6 +106,41 @@ class RecurringExpense(Base):
     account_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     merchant_id: Mapped[str | None] = mapped_column(UUID, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
+    )
+
+
+class LoanScenario(Base):
+    """A saved "Can I afford it?" scenario: the inputs only. Results are recalculated on every read,
+    so they follow the owner's real salary, spending and cash. A null salary or spending means
+    "use the live figure"."""
+
+    __tablename__ = "loan_scenarios"
+    __table_args__ = (
+        CheckConstraint("down_payment >= 0 AND down_payment <= price", name="down_payment"),
+        CheckConstraint("term_months >= 1", name="term"),
+        Index("ix_loan_scenarios_user_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    price: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    down_payment: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
+    interest_pct: Mapped[Decimal] = mapped_column(Numeric(6, 3), nullable=False, default=0)
+    term_months: Mapped[int] = mapped_column(Integer, nullable=False)
+    insurance_monthly: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=0, server_default=text("0")
+    )
+    fuel_monthly: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
+    tax_yearly: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=0, server_default=text("0"))
+    maintenance_monthly: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=0, server_default=text("0")
+    )
+    current_car_monthly: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    net_salary_monthly: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    spending_monthly: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )

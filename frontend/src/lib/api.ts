@@ -350,12 +350,21 @@ export { request as apiRequest };
 // ---- Accounts, portfolio detail, plan and statistics (refined screens) ------------------------
 import type {
   AccountRow, AccountReconcile, TxRow, MonthSummary, HoldingDetail, HoldingRange, TradeUpdate,
-  PortfolioView, ColoredCategory, SpendingByMonth, NetWorthSeries,
+  PortfolioView, ColoredCategory, SpendingByMonth, NetWorthSeries, LoanBaseline, LoanInputs, LoanResult, LoanScenario,
 } from "@/lib/finance-types";
 import type { Trade as PortfolioTrade, TransactionSplitPart } from "@/lib/types";
 
 export const screensApi = {
   accounts: () => request<AccountRow[]>("/api/dashboard/accounts"),
+  loanBaseline: () => request<LoanBaseline>("/api/dashboard/loans/baseline"),
+  loanCalc: (data: LoanInputs) =>
+    request<LoanResult>("/api/dashboard/loans/calc", { method: "POST", body: JSON.stringify(data) }),
+  loans: () => request<LoanScenario[]>("/api/dashboard/loans"),
+  saveLoan: (data: LoanInputs & { name: string }, id?: string) =>
+    request<LoanScenario>(id ? `/api/dashboard/loans/${encodeURIComponent(id)}` : "/api/dashboard/loans", {
+      method: id ? "PUT" : "POST", body: JSON.stringify(data),
+    }),
+  deleteLoan: (id: string) => request<void>(`/api/dashboard/loans/${encodeURIComponent(id)}`, { method: "DELETE" }),
   setAccountValue: (accountId: string, value: number, date?: string) =>
     request<AccountRow>(`/api/dashboard/accounts/${encodeURIComponent(accountId)}/value`, {
       method: "POST", body: JSON.stringify(date ? { value, date } : { value }),

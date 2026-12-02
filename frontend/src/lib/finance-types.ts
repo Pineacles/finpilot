@@ -213,3 +213,52 @@ export interface NetWorthSeries {
 
 import type { TransactionItem } from "@/lib/types";
 export type TxRow = TransactionItem & { status?: string; kind?: string; amount_estimated?: boolean };
+
+// ---- Loan scenarios ("Can I afford it?") -------------------------------------------------------
+
+export interface LoanInputs {
+  price: number;
+  down_payment: number;
+  interest_pct: number;
+  term_months: number;
+  insurance_monthly: number;
+  fuel_monthly: number;
+  tax_yearly: number;
+  maintenance_monthly: number;
+  current_car_monthly: number | null;
+  net_salary_monthly: number | null;
+  spending_monthly: number | null;
+}
+
+export interface LoanResult {
+  financed: number;
+  instalment: number;
+  total_interest: number;
+  running_monthly: number;
+  total_monthly: number;
+  free_before: number;
+  free_after: number;
+  savings_rate_before: number | null;
+  savings_rate_after: number | null;
+  needed_capacity: number;
+  capacity_gap: number;
+  credit_check_passes: boolean;
+  cash_after_down_payment: number;
+  net_salary: number;
+  spending: number;
+  cash: number;
+}
+
+export interface LoanScenario extends LoanInputs {
+  id: string;
+  name: string;
+  created_at: string;
+  result: LoanResult;
+}
+
+export interface LoanBaseline {
+  net_salary: number;
+  spending: number;
+  cash: number;
+  months: number;
+}

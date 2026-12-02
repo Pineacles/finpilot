@@ -12,7 +12,7 @@ from app.models.ledger import (
     Transaction,
     TransactionSplit,
 )
-from app.models.planning import Budget, Milestone, RecurringExpense, SavingsGoal
+from app.models.planning import Budget, LoanScenario, Milestone, RecurringExpense, SavingsGoal
 from app.models.portfolio import (
     DailyClose,
     HoldingColor,
@@ -43,6 +43,7 @@ __all__ = [
     "ImportBatch",
     "ImportProfile",
     "JobRun",
+    "LoanScenario",
     "LoginFailure",
     "MailCursor",
     "Merchant",

@@ -29,6 +29,7 @@ from app.models import (
     ImportBatch,
     ImportProfile,
     JobRun,
+    LoanScenario,
     LoginFailure,
     MailCursor,
     Merchant,
@@ -393,6 +394,7 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
         "watchlist_items": WatchlistItem(user_id=uid, symbol="NVDA"),
         "trips": Trip(user_id=uid, name="Korea", start_date=NOW.date(), end_date=NOW.date()),
         "name_checks": NameCheck(user_id=uid, key="migros"),
+        "loan_scenarios": LoanScenario(user_id=uid, name="Car", price=1000, term_months=12, interest_pct=0),
         "job_runs": JobRun(user_id=uid, job="mail_poll", started_at=NOW, status="ok"),
     }
 

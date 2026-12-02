@@ -16,6 +16,7 @@ from app.api.endpoints import (
     health,
     imports,
     ingest,
+    loans,
     merchants,
     names,
     portfolio,
@@ -104,6 +105,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(categorize.router)
     app.include_router(merchants.router)
     app.include_router(trips.router)
+    app.include_router(loans.router)
     app.include_router(names.router)
     app.include_router(docs.router)
     app.include_router(portfolio_sharing.public_router)
