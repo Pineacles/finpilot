@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.models.user import User
 from app.schemas.dashboard import (
     AccountOut,
+    AccountValueRequest,
     CreditCardAccountResponse,
     OverviewResponse,
     SetBalanceRequest,
@@ -15,8 +16,9 @@ from app.schemas.dashboard import (
 from app.schemas.month import MonthSummary
 from app.schemas.reconcile_status import AccountReconcile
 from app.services import accounts as account_service
-from app.services import month_summary, overview, reconcile_status
+from app.services import month_summary, overview, paid_in, reconcile_status
 from app.services.accounts import AccountNotFoundError
+from app.services.user_time import user_today
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -71,6 +73,23 @@ async def set_account_balance(
         "new_balance": body.balance,
         "balance_date": anchor.isoformat(),
     }
+
+
+@router.post("/accounts/{account_id}/value", response_model=AccountOut)
+async def set_account_value(
+    account_id: str,
+    body: AccountValueRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The owner states what a pension-like account is worth today (or on `date`)."""
+    today = await user_today(db, user.id)
+    on = body.date or today
+    if on > today:
+        raise HTTPException(status_code=422, detail="The date cannot be in the future")
+    await paid_in.record_value(db, user.id, account_id, body.value, on)
+    rows = await account_service.list_accounts_with_balances(db, user.id)
+    return next(r for r in rows if r["id"] == account_id)
 
 
 @router.get("/accounts/reconcile-status", response_model=list[AccountReconcile])

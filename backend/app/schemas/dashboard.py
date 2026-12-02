@@ -1,3 +1,4 @@
+import datetime as dt
 from decimal import Decimal
 from typing import Annotated
 
@@ -47,6 +48,16 @@ class OverviewResponse(BaseModel):
 # --- Accounts (shared between dashboard + agent surfaces) ---
 
 
+class HeldFigures(BaseModel):
+    """A pension-like account: what it is worth, what was paid in, and the result once a value was entered."""
+
+    basis: str  # "paid_in" until the owner states a value, then "entered"
+    value: MoneyOut
+    paid_in: MoneyOut
+    gain: MoneyOut | None = None
+    return_pct: MoneyOut | None = None
+
+
 class AccountOut(BaseModel):
     """One account with its computed balance, used by both
     the dashboard account list and the agent's read-only account view."""
@@ -71,6 +82,12 @@ class AccountOut(BaseModel):
     settlement_account_id: str | None = None  # cards: the bank account that pays the bill
     reconciled_through: str | None = None  # last day proven complete by balanced statements
     settlement_patterns: list[str] | None = None
+    held: HeldFigures | None = None
+
+
+class AccountValueRequest(BaseModel):
+    value: MoneyIn
+    date: dt.date | None = None  # default: today
 
 
 class SetBalanceRequest(BaseModel):

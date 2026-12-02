@@ -11,6 +11,7 @@ import { Money } from "@/components/fp/money";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { AccountIcon } from "@/components/accounts/account-list";
 import { PaidFromDialog } from "@/components/accounts/paid-from-dialog";
+import { HeldValueCard } from "@/components/accounts/held-value-card";
 import { StatementsCard } from "@/components/accounts/statements-card";
 import { accountKind, cycleSpent, listBalance } from "@/lib/accounts";
 import { amount, listDate } from "@/lib/format";
@@ -191,9 +192,10 @@ export function AccountDetail({
         </div>
         {isCard && <CardFigures card={account} bill={bill} reconcile={reconcile} transactions={transactions} banks={banks} />}
       </Card>
+      {account.held && <HeldValueCard account={account} />}
       {account.type !== "brokerage" && <StatementsCard account={reconcile} />}
       <LatestOnAccount account={account} transactions={transactions} label={isCard ? "Latest on this card" : "Latest on this account"} />
-      {account.type === "brokerage" && (
+      {account.type === "brokerage" && !account.held && (
         <EmptyState
           icon={ArrowLeftRight}
           title="Holdings live on the Portfolio page"

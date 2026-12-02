@@ -70,3 +70,19 @@ async def test_only_a_paid_in_account_takes_a_value(db, user_id, monkeypatch):
     bank = (await db.execute(Account.__table__.select().where(Account.name == "Bank"))).first()
     with pytest.raises(Invalid):
         await paid_in.record_value(db, user_id, bank.id, Decimal(1), date(2026, 10, 10))
+
+
+async def test_figures_show_paid_in_until_a_value_exists_then_gain_and_return(db, user_id, monkeypatch):
+    _, link = await _setup(db, user_id, monkeypatch)
+    track = (await paid_in.tracks(db, user_id))[link.account_id]
+    day = date(2026, 12, 1)
+    before = paid_in.figures(track, day)
+    assert before["basis"] == "paid_in" and before["paid_in"] == 650
+    assert before["gain"] is None and before["return_pct"] is None
+
+    await paid_in.record_value(db, user_id, link.account_id, Decimal("715"), date(2026, 11, 1))
+    track = (await paid_in.tracks(db, user_id))[link.account_id]
+    after = paid_in.figures(track, day)
+    assert after["basis"] == "entered"
+    assert (after["value"], after["paid_in"], after["gain"]) == (715, 650, 65)
+    assert after["return_pct"] == Decimal("10.00")

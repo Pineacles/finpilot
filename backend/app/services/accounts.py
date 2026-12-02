@@ -170,10 +170,12 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
     today = await user_today(db, user_id)
     out = []
     for acct in accounts:
+        held = None
         booked = await booked_balance(db, user_id, acct)
         balance = await available_balance(db, user_id, acct)
         if acct.id in held_tracks:  # a pension-like account: what was paid in, or the value entered
             booked = balance = held_tracks[acct.id].value_on(today)
+            held = paid_in.figures(held_tracks[acct.id], today)
         elif acct.kind == "broker":  # holdings at market plus cash; no positions means no value yet
             booked = balance = broker_value.get(acct.id) or Decimal(0)
         owed = await card_owed(db, user_id, acct) if acct.kind == "card" else None
@@ -196,6 +198,7 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
                 else None,
                 "balance_date": acct.opening_balance_date.isoformat() if acct.opening_balance_date else None,
                 "settlement_patterns": acct.settlement_patterns,
+                "held": held,
             }
         )
     return out

@@ -356,6 +356,10 @@ import type { Trade as PortfolioTrade, TransactionSplitPart } from "@/lib/types"
 
 export const screensApi = {
   accounts: () => request<AccountRow[]>("/api/dashboard/accounts"),
+  setAccountValue: (accountId: string, value: number, date?: string) =>
+    request<AccountRow>(`/api/dashboard/accounts/${encodeURIComponent(accountId)}/value`, {
+      method: "POST", body: JSON.stringify(date ? { value, date } : { value }),
+    }),
   transactionsFull: (limit: number) => request<TxRow[]>(`/api/dashboard/transactions?limit=${limit}`),
   monthSummary: () => request<MonthSummary>("/api/dashboard/month-summary"),
   reconcileStatus: (limit = 6) => request<AccountReconcile[]>(`/api/dashboard/accounts/reconcile-status?limit=${limit}`),

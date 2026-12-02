@@ -53,7 +53,7 @@ export function AccountList({
                   <span className="truncate text-[14px] font-semibold" translate="no">
                     {a.name}
                   </span>
-                  <span className="type-meta text-muted-foreground">{accountKind(a.type)}</span>
+                  <span className="type-meta text-muted-foreground">{accountKind(a.type)}{a.held?.basis === "paid_in" ? ", paid in" : ""}</span>
                 </span>
                 <Money value={value} size="row" tone={value < 0 ? "loss" : "foreground"} />
               </button>

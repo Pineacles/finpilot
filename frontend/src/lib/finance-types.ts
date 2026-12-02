@@ -22,6 +22,16 @@ export interface AccountRow {
   settlement_account_id: string | null;
   reconciled_through: string | null;
   settlement_patterns: string[] | null;
+  /** Pension-like account: value, paid in, and the result once a real value was entered. */
+  held?: HeldFigures | null;
+}
+
+export interface HeldFigures {
+  basis: "paid_in" | "entered";
+  value: number;
+  paid_in: number;
+  gain: number | null;
+  return_pct: number | null;
 }
 
 export interface CardBill {

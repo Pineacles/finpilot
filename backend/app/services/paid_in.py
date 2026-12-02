@@ -53,6 +53,14 @@ class Track:
         return self.value_on(day) - self.paid_in(day)
 
 
+def figures(track: Track, day: dt.date) -> dict:
+    """What the account card shows: value, paid in, and (once a real value exists) gain and return %."""
+    value, paid, basis = track.value_on(day), track.paid_in(day), track.basis(day)
+    gain = value - paid if basis == BASIS_ENTERED else None
+    pct = quantize_to(gain / paid * 100, "0.01") if gain is not None and paid > 0 else None
+    return {"basis": basis, "value": value, "paid_in": paid, "gain": gain, "return_pct": pct}
+
+
 async def tracks(db: AsyncSession, user_id: str) -> dict[str, Track]:
     """Account id -> Track for every broker account that has an IBAN and no positions."""
     held = select(StockPosition.account_id).where(StockPosition.user_id == user_id)
