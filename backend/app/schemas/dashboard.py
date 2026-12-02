@@ -114,3 +114,19 @@ class CreditCardAccountResponse(BaseModel):
 
 class SettlementPatternsRequest(BaseModel):
     patterns: list[Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=50)
+
+
+class ReserveOut(BaseModel):
+    """Cash on the bank accounts against usual monthly spending, and the target in months."""
+
+    cash: MoneyOut
+    spending: MoneyOut  # average per month over the last six complete months
+    months: MoneyOut | None  # null while there is no spending to measure against
+    target_months: MoneyOut
+    target_amount: MoneyOut
+    state: str  # low | building | reached | unknown
+
+
+class ReserveTarget(BaseModel):
+    target_months: Annotated[Decimal, Field(gt=0, le=120, decimal_places=1)]
+

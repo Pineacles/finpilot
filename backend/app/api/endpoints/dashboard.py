@@ -9,6 +9,8 @@ from app.schemas.dashboard import (
     AccountValueRequest,
     CreditCardAccountResponse,
     OverviewResponse,
+    ReserveOut,
+    ReserveTarget,
     SetBalanceRequest,
     SetBalanceResponse,
     SettlementPatternsRequest,
@@ -16,7 +18,7 @@ from app.schemas.dashboard import (
 from app.schemas.month import MonthSummary
 from app.schemas.reconcile_status import AccountReconcile
 from app.services import accounts as account_service
-from app.services import month_summary, overview, paid_in, reconcile_status
+from app.services import month_summary, overview, paid_in, reconcile_status, reserve
 from app.services.accounts import AccountNotFoundError
 from app.services.user_time import user_today
 
@@ -90,6 +92,20 @@ async def set_account_value(
     await paid_in.record_value(db, user.id, account_id, body.value, on)
     rows = await account_service.list_accounts_with_balances(db, user.id)
     return next(r for r in rows if r["id"] == account_id)
+
+
+@router.get("/reserve", response_model=ReserveOut)
+async def get_reserve(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Months of reserve: cash on bank accounts divided by usual monthly spending."""
+    return await reserve.overview(db, user.id)
+
+
+@router.put("/reserve", response_model=ReserveOut)
+async def set_reserve_target(
+    body: ReserveTarget, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
+    await reserve.set_target(db, user.id, body.target_months)
+    return await reserve.overview(db, user.id)
 
 
 @router.get("/accounts/reconcile-status", response_model=list[AccountReconcile])

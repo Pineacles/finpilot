@@ -262,3 +262,12 @@ export interface LoanBaseline {
   cash: number;
   months: number;
 }
+
+export interface Reserve {
+  cash: number;
+  spending: number;
+  months: number | null;
+  target_months: number;
+  target_amount: number;
+  state: "low" | "building" | "reached" | "unknown";
+}

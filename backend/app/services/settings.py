@@ -61,6 +61,8 @@ SETTING_KEYS = {
     # currency. Empty = not set up yet.
     "payday": None,
     "monthly_spending_plan": None,
+    # Cash reserve goal: months of spending the bank cash should cover. Empty = 3.
+    "cash_reserve_target_months": None,
     # Percent a card issuer adds on foreign purchases; used ONLY to estimate the amount of a live
     # notification in a foreign currency (the statement replaces it). Empty = 1.75.
     "fx_estimate_markup_percent": None,

@@ -16,6 +16,7 @@ import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { api } from "@/lib/api";
 import { amount, fullDate, zurichDay } from "@/lib/format";
 import { goalMonthly, goalPercent } from "@/lib/plan";
+import { ReserveCard } from "@/components/plan/reserve-card";
 
 function NewGoal({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
@@ -60,6 +61,7 @@ export function GoalsSection() {
         <h2 id="goals-h" className="type-card-title">Goals</h2>
         <Button variant="outline" size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" aria-hidden="true" />New goal</Button>
       </div>
+      <ReserveCard />
       {goals.isLoading ? (
         <LoadingBlock><Skeleton className="h-36 rounded-xl" /></LoadingBlock>
       ) : goals.isError || !goals.data ? (
