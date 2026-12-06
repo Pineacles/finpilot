@@ -267,6 +267,107 @@ class AgentReviewItem(ReviewItem):
     currency: str | None = None  # of the item's account, when it has one
 
 
+# --- Budgets: preview and apply -----------------------------------------------------------------
+
+BudgetPeriodName = Literal["weekly", "monthly", "yearly"]
+
+
+class BudgetChange(BaseModel):
+    """One line of a budget change. Name the budget with exactly ONE of `budget_id`, `category_id`,
+    `category` (a name) or `overall: true` (the budget without a category)."""
+
+    model_config = {"extra": "forbid"}
+
+    op: Literal["set", "delete"]
+    budget_id: str | None = Field(default=None, max_length=64)
+    category_id: str | None = Field(default=None, max_length=64)
+    category: str | None = Field(default=None, min_length=1, max_length=100)
+    overall: bool = False
+    amount: MoneyIn | None = Field(
+        default=None,
+        ge=0,
+        le=limits.MAX_BUDGET_AMOUNT,
+        description="The budget amount per `period`, in the budget's currency (a decimal, 2 places)",
+    )
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    period: BudgetPeriodName | None = Field(
+        default=None, description="Picks among a category's budgets; a new budget is monthly by default"
+    )
+
+    @model_validator(mode="after")
+    def _shape(self) -> "BudgetChange":
+        picked = [
+            self.budget_id is not None,
+            self.category_id is not None,
+            self.category is not None,
+            self.overall,
+        ]
+        if sum(picked) != 1:
+            raise ValueError("name the budget with exactly one of budget_id, category_id, category, overall")
+        if self.op == "set" and self.amount is None:
+            raise ValueError("`set` needs an amount")
+        if self.op == "delete" and (self.amount is not None or self.name is not None):
+            raise ValueError("`delete` takes no amount or name")
+        return self
+
+
+class BudgetPreviewRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    changes: list[BudgetChange] = Field(min_length=1, max_length=limits.MAX_BUDGET_LINES)
+
+
+class BudgetApplyRequest(BudgetPreviewRequest):
+    diff_hash: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    note: str | None = Field(default=None, max_length=200, description="Stored in the audit rows")
+
+
+class BudgetDiffLine(BaseModel):
+    index: int
+    action: Literal["create", "update", "delete", "unchanged", "error"]
+    budget_id: str | None = None
+    name: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    period: str | None = None
+    currency: str | None = None
+    before: MoneyOut | None = None  # the amount now (null: no such budget yet)
+    after: MoneyOut | None = None  # the amount after the change (null: the budget is gone)
+    before_name: str | None = None
+    before_period: str | None = None
+    error: str | None = None
+
+
+class BudgetTotal(BaseModel):
+    """The sum of all budgets as a monthly figure (weekly x 52 / 12, yearly / 12), per currency."""
+
+    currency: str
+    before: MoneyOut
+    after: MoneyOut
+    change: MoneyOut
+
+
+class BudgetPreview(BaseModel):
+    lines: list[BudgetDiffLine]
+    totals: list[BudgetTotal]
+    errors: list[str]
+    diff_hash: str | None = Field(
+        description="Pass it to `apply` unchanged; null when there are errors. It binds the user, the "
+        "exact changes and the amounts they start from."
+    )
+
+
+class BudgetApplyResult(BaseModel):
+    created: int
+    updated: int
+    deleted: int
+    unchanged: int
+    lines: list[BudgetDiffLine]
+    totals: list[BudgetTotal]
+    audit_ids: list[int]
+    undo_token: str | None = None  # `POST /undo` takes the whole change back (24 hours, once)
+
+
 # --- Undo -------------------------------------------------------------------------------------
 
 
@@ -275,7 +376,7 @@ class UndoRequest(BaseModel):
 
 
 class UndoRow(BaseModel):
-    entity_type: Literal["transaction", "rule"]
+    entity_type: Literal["transaction", "rule", "budget"]
     id: str
     # restored: back to its earlier state; removed: a rule the change created is switched off;
     # changed_since: touched after the change, left as it is; gone: no longer exists

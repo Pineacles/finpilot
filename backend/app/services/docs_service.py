@@ -114,8 +114,8 @@ SEMANTICS: dict[str, Any] = {
         "all_or_nothing": "A write that fails changes nothing. Bulk calls take at most the documented number of ids.",
         "soft_delete": "Deleting a transaction voids it (restorable); rules are switched off and hidden (restorable).",
         "undo": (
-            "A categorize, a transaction edit (`PATCH /transactions/{id}`) and a rule create, change or delete "
-            "return an `undo_token`. `POST /undo` with it puts back the exact earlier category and its "
+            "A categorize, a transaction edit (`PATCH /transactions/{id}`), a rule create, change or delete "
+            "and a budget apply return an `undo_token`. `POST /undo` with it puts back the exact earlier category and its "
             'source (also "no category"), notes, merchant or rule fields, for the rows still as the change '
             "left them; a row changed since is refused and reported per row. A token works once, for 24 hours, "
             "for its own user. `category_id: null` clears a category (the user's own choice stays unless "
@@ -140,7 +140,7 @@ SEMANTICS: dict[str, Any] = {
         "user lifecycle (command line only)",
         "card settlement configuration (/api/cards/{id}/settlement) and bill resolution",
         "accepting a statement difference (/api/review/batches/{id}/accept-difference)",
-        "balance anchors, portfolio trades and positions, budgets, goals, recurring, watchlist writes",
+        "balance anchors, portfolio trades and positions, goals, recurring, watchlist writes (budgets: only `/budgets/preview` and `/budgets/apply`)",
         "public portfolio sharing, backup and job control",
     ],
 }

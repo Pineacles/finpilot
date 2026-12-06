@@ -1037,7 +1037,7 @@ class PreviewKey(Base):
         self.stub.routes[("POST", "/api/agent/portfolio/imports/preview")] = PPREVIEW
 
     def test_tool_table_marks_them_as_write_key_tools_that_are_read_only(self):
-        previews = {"import_preview", "portfolio_import_preview"}
+        previews = {"import_preview", "portfolio_import_preview", "budget_preview"}
         for t in m.TOOLS:
             self.assertEqual(t.write_key, t.name in previews, t.name)
             if t.name in previews:
@@ -1092,6 +1092,168 @@ class ReviewById(Base):
             "not in the open review queue",
             self.fails("resolve_review", request_id="r2", item_id=TX2, kind="transaction", action="dismiss"),
         )
+
+
+HASH = "ab" * 32
+BUDGET_PREVIEW = {
+    "lines": [
+        {
+            "index": 0,
+            "action": "update",
+            "budget_id": "b1",
+            "name": "Food",
+            "category_id": CAT_FOOD,
+            "category_name": "Food",
+            "period": "monthly",
+            "currency": "CHF",
+            "before": 400.0,
+            "after": 450.5,
+            "before_name": "Food",
+            "before_period": "monthly",
+            "error": None,
+        },
+        {
+            "index": 1,
+            "action": "create",
+            "budget_id": None,
+            "name": "Fun",
+            "category_id": CAT_FUN,
+            "category_name": "Fun",
+            "period": "monthly",
+            "currency": "CHF",
+            "before": None,
+            "after": 100.0,
+            "error": None,
+        },
+    ],
+    "totals": [{"currency": "CHF", "before": 400.0, "after": 550.5, "change": 150.5}],
+    "errors": [],
+    "diff_hash": HASH,
+}
+BUDGET_CHANGES = [
+    {"op": "set", "category": "Food", "amount": "450.50"},
+    {"op": "set", "category_id": CAT_FUN, "amount": 100},
+]
+
+
+class Budgets(Base):
+    def setUp(self):
+        super().setUp()
+        (self.t / "gate").write_text("allow\n")
+        self.stub.routes[("POST", "/api/agent/budgets/preview")] = BUDGET_PREVIEW
+        self.stub.routes[("POST", "/api/agent/budgets/apply")] = lambda q: {
+            "created": 1,
+            "updated": 1,
+            "deleted": 0,
+            "unchanged": 0,
+            "lines": BUDGET_PREVIEW["lines"],
+            "totals": BUDGET_PREVIEW["totals"],
+            "audit_ids": [11, 12],
+            "undo_token": "undo_" + "b" * 32,
+        }
+
+    def test_preview_shows_the_diff_with_the_write_key_and_needs_no_gate(self):
+        (self.t / "gate").write_text("deny\n")
+        out = self.ok("budget_preview", changes=BUDGET_CHANGES)
+        self.assertIn("NOT applied yet", out)
+        self.assertIn("450.50 CHF", out)
+        self.assertIn("400.00 CHF -> 450.50 CHF", out)
+        self.assertIn("new budget 100.00 CHF", out)
+        self.assertIn("550.50", out)
+        self.assertIn(f"diff_hash: {HASH}", out)
+        self.assertIn("explicit yes", out)
+        (call,) = self.stub.calls("POST", "/api/agent/budgets/preview")
+        self.assertEqual(call["headers"]["x-api-key"], WRITE_KEY)
+        self.assertNotIn("idempotency-key", call["headers"])
+        self.assertEqual(
+            call["json"],
+            {
+                "changes": [
+                    {"op": "set", "category": "Food", "amount": "450.50"},
+                    {"op": "set", "category_id": CAT_FUN, "amount": "100"},
+                ]
+            },
+        )
+
+    def test_preview_with_errors_gives_no_hash_to_apply(self):
+        bad = {**BUDGET_PREVIEW, "errors": ["line 0: no such category"], "diff_hash": None}
+        bad["lines"] = [{"index": 0, "action": "error", "error": "no such category", "period": "monthly"}]
+        self.stub.routes[("POST", "/api/agent/budgets/preview")] = bad
+        out = self.ok("budget_preview", changes=BUDGET_CHANGES[:1])
+        self.assertIn("ERROR no such category", out)
+        self.assertIn("no diff_hash", out)
+        self.assertNotIn("diff_hash:", out)
+
+    def test_apply_needs_the_gate_a_request_id_and_a_real_hash(self):
+        args = {"changes": BUDGET_CHANGES, "diff_hash": HASH}
+        (self.t / "gate").write_text("deny\n")
+        self.assertIn("write gate", self.fails("budget_apply", request_id="b1", **args))
+        (self.t / "gate").write_text("allow\n")
+        self.assertIn("request_id is required", self.fails("budget_apply", **args))
+        self.assertIn("diff_hash", self.fails("budget_apply", request_id="b1", changes=BUDGET_CHANGES))
+        self.assertIn(
+            "diff_hash",
+            self.fails("budget_apply", request_id="b1", changes=BUDGET_CHANGES, diff_hash="x" * 64),
+        )
+        self.assertEqual(self.stub.calls("POST", "/api/agent/budgets/apply"), [])
+
+    def test_apply_sends_hash_and_idempotency_key_journals_undo_and_logs_ids_only(self):
+        out = self.ok("budget_apply", request_id="ba1", changes=BUDGET_CHANGES, diff_hash=HASH, note="Review")
+        self.assertIn("1 created, 1 updated, 0 deleted", out)
+        self.assertIn("(kept 24 hours)", out)
+        (call,) = self.stub.calls("POST", "/api/agent/budgets/apply")
+        self.assertEqual(call["headers"]["x-api-key"], WRITE_KEY)
+        self.assertRegex(call["headers"]["idempotency-key"], r"^fpmcp-[0-9a-f]{48}$")
+        self.assertEqual(call["json"]["diff_hash"], HASH)
+        self.assertEqual(call["json"]["note"], "Review")
+        token = out.split("Undo token ")[1].split(":")[0]
+        self.assertEqual(m.journal_load()[token]["server_token"], "undo_" + "b" * 32)
+        log = (m.state_dir() / "audit.jsonl").read_text()
+        entry = json.loads(log.strip().splitlines()[-1])
+        self.assertEqual(
+            (entry["action"], entry["created"], entry["updated"], entry["audit_ids"]),
+            ("budget_apply", 1, 1, [11, 12]),
+        )
+        for secret in ("Food", "Fun", "450", "Review", HASH):
+            self.assertNotIn(secret, log)
+        self.stub.routes[("POST", "/api/agent/undo")] = {
+            "action": "budget.change",
+            "restored": 2,
+            "refused": 0,
+            "rows": [],
+        }
+        self.assertIn("2 restored", self.ok("undo", token=token))
+
+    def test_a_refused_hash_is_reported_and_leaves_no_undo(self):
+        self.stub.routes[("POST", "/api/agent/budgets/apply")] = (
+            409,
+            {"detail": "The diff_hash does not match"},
+            {},
+        )
+        out = self.fails("budget_apply", request_id="ba2", changes=BUDGET_CHANGES, diff_hash=HASH)
+        self.assertIn("diff_hash", out)
+        self.assertEqual(m.journal_load(), {})
+
+    def test_bad_lines_are_refused_before_any_request(self):
+        bad_lines = [
+            [],
+            [{"op": "set", "amount": "1"}],  # no budget named
+            [{"op": "set", "overall": True, "category": "Food", "amount": "1"}],  # two named
+            [{"op": "set", "overall": True}],  # no amount
+            [{"op": "set", "overall": True, "amount": "-1"}],
+            [{"op": "set", "overall": True, "amount": "1000001"}],
+            [{"op": "set", "overall": True, "amount": "NaN"}],
+            [{"op": "set", "overall": True, "amount": True}],
+            [{"op": "delete", "overall": True, "amount": "1"}],
+            [{"op": "set", "overall": True, "amount": "1", "period": "daily"}],
+            [{"op": "set", "overall": True, "amount": "1", "extra": 1}],
+            [{"op": "set", "budget_id": "no good!", "amount": "1"}],
+            [{"op": "set", "overall": True, "amount": "1"}] * 61,
+        ]
+        for changes in bad_lines:
+            with self.subTest(changes=str(changes)[:60]):
+                self.fails("budget_preview", changes=changes)
+        self.assertEqual(self.stub.calls("POST", "/api/agent/budgets/preview"), [])
 
 
 class Writes(Base):
@@ -1779,6 +1941,8 @@ class Registry(unittest.TestCase):
             "undo",
             "portfolio_import_commit",
             "portfolio_import_undo",
+            "budget_preview",
+            "budget_apply",
         }
         self.assertEqual(names, expected)
         for t in m.TOOLS:

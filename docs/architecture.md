@@ -305,6 +305,17 @@ card settlement setup, accepting a statement difference, or job control
   `services/agent/idempotency.run_once` commits the change, its audit rows and the stored answer in one
   transaction and undoes all of it when anything fails. The audit row holds the agent key, the entity and
   the before and after of the changed fields (amounts and merchant names belong there, never in a log).
+- Budgets (`services/agent/budgets.py`) are a preview and an apply over the dashboard's own `Budget` rows
+  (name, optional category, amount per period, start and end date; there are no per-month amounts). Both
+  need a write key. A line is `set` (amount; creates the budget when none matches) or `delete` and names
+  its budget by id, category id, category name or `overall`; at most 60 lines, amounts 0 to 1,000,000.
+  `preview` resolves every line against the user's own rows and writes nothing. Its `diff_hash` is a
+  sha256 over the user id and every resolved line including the amounts it starts from. `apply` locks the
+  user's budget rows, recomputes the diff and refuses (409) unless the hash is identical, so it writes
+  exactly what was shown and a budget that changed in between makes the preview stale. Line errors (unknown,
+  ambiguous or repeated targets) refuse the whole call (422). One audit row per change (action
+  `budget.create|update|delete`), one `undo_token` for the call; undo removes created budgets, puts changed
+  fields back and recreates deleted ones, each only while the budget is still as the change left it.
 - A category or notes a user set stay unless the call passes `override_user=true`; bulk calls take at most
   100 ids and are all or nothing; deleting a transaction is the soft delete (restorable from the review
   queue); lists are paged (at most 200) in a stable order; each key has a read and a write rate bucket.

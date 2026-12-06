@@ -1,4 +1,4 @@
-"""Server-side undo for agent changes to categories, transaction edits and rules.
+"""Server-side undo for agent changes to categories, transaction edits, rules and budgets.
 
 A change that supports undo calls `record` with the before and after state of every row it changed
 and returns the token. `undo` (the route `POST /api/agent/undo`) puts the `before` state back row by
@@ -23,8 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.errors import Conflict, NotFound
 from app.models.agent_key import AgentUndo
-from app.models.categorization import CategorizationRule
+from app.models.categorization import CategorizationRule, Category
 from app.models.ledger import Transaction
+from app.models.planning import Budget
 from app.schemas.agent import UndoResult, UndoRow
 from app.services import audit, rules
 from app.services.actor import Actor
@@ -53,14 +54,21 @@ RULE_FIELDS = (
     "enabled",
     "disabled_reason",
 )
-_MONEY_FIELDS = {"amount_min", "amount_max", "category_confidence"}
+BUDGET_FIELDS = ("name", "category_id", "amount", "currency", "period", "start_date", "end_date")
+_MONEY_FIELDS = {"amount_min", "amount_max", "category_confidence", "amount"}
+_DATE_FIELDS = {"start_date", "end_date"}
 
 TRANSACTION = "transaction"
 RULE = "rule"
-_MODELS: dict[str, tuple[type[Transaction] | type[CategorizationRule], tuple[str, ...]]] = {
+BUDGET = "budget"
+# The `after` of a budget the change deleted: undo then recreates it (same id) when it is still gone.
+DELETED: dict[str, Any] = {"deleted": True}
+_MODELS: dict[str, tuple[type[Transaction] | type[CategorizationRule] | type[Budget], tuple[str, ...]]] = {
     TRANSACTION: (Transaction, TRANSACTION_FIELDS),
     RULE: (CategorizationRule, RULE_FIELDS),
+    BUDGET: (Budget, BUDGET_FIELDS),
 }
+_AUDIT_ENTITY = {TRANSACTION: "transaction", RULE: "categorization_rule", BUDGET: "budget"}
 
 
 def _hash(token: str) -> str:
@@ -111,7 +119,11 @@ async def record(
 
 
 def _value(name: str, raw: Any) -> Any:
-    return Decimal(raw) if raw is not None and name in _MONEY_FIELDS else raw
+    if raw is not None and name in _MONEY_FIELDS:
+        return Decimal(raw)
+    if raw is not None and name in _DATE_FIELDS:
+        return dt.date.fromisoformat(raw)
+    return raw
 
 
 def _same(current: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
@@ -135,8 +147,31 @@ def _restore(entity_type: str, row: Any, before: dict[str, Any] | None) -> None:
         setattr(row, name, _value(name, value))
 
 
+async def _undo_budget_delete(
+    db: AsyncSession, actor: Actor, entity_id: str, before: dict[str, Any]
+) -> UndoRow:
+    """Bring back a budget the change deleted: only when it is still gone and its category still exists."""
+    if await _row(db, BUDGET, actor.user_id, entity_id) is not None:
+        return UndoRow(entity_type=BUDGET, id=entity_id, status="changed_since", fields=["deleted"])
+    category_id = before.get("category_id")
+    if category_id is not None:
+        owned = await db.execute(
+            select(Category.id).where(Category.id == category_id, Category.user_id == actor.user_id)
+        )
+        if owned.scalar_one_or_none() is None:
+            return UndoRow(entity_type=BUDGET, id=entity_id, status="gone", fields=["category_id"])
+    db.add(Budget(id=entity_id, user_id=actor.user_id, **{n: _value(n, v) for n, v in before.items()}))
+    await db.flush()
+    await audit.record_for_actor(
+        db, actor, "budget.undo", entity_type="budget", entity_id=entity_id, before=None, after=before
+    )
+    return UndoRow(entity_type=BUDGET, id=entity_id, status="restored", fields=sorted(before))
+
+
 async def _undo_entry(db: AsyncSession, actor: Actor, step: Mapping[str, Any]) -> UndoRow:
     entity_type, entity_id = str(step["entity_type"]), str(step["entity_id"])
+    if entity_type == BUDGET and step["after"] == DELETED and step["before"] is not None:
+        return await _undo_budget_delete(db, actor, entity_id, dict(step["before"]))
     row = await _row(db, entity_type, actor.user_id, entity_id)
     if row is None:
         return UndoRow(entity_type=entity_type, id=entity_id, status="gone")
@@ -148,6 +183,13 @@ async def _undo_entry(db: AsyncSession, actor: Actor, step: Mapping[str, Any]) -
     before = step["before"]
     names = tuple(before) if before is not None else tuple(after)
     previous = state_of(entity_type, row, names)
+    if before is None and entity_type == BUDGET:  # the change created this budget: it is deleted again
+        await db.delete(row)
+        await db.flush()
+        await audit.record_for_actor(
+            db, actor, "budget.undo", entity_type="budget", entity_id=entity_id, before=previous, after=None
+        )
+        return UndoRow(entity_type=entity_type, id=entity_id, status="removed", fields=sorted(previous))
     _restore(entity_type, row, before)
     await db.flush()
     restored = state_of(entity_type, row, names)
@@ -156,7 +198,7 @@ async def _undo_entry(db: AsyncSession, actor: Actor, step: Mapping[str, Any]) -
         db,
         actor,
         f"{entity_type}.undo",
-        entity_type="transaction" if entity_type == TRANSACTION else "categorization_rule",
+        entity_type=_AUDIT_ENTITY[entity_type],
         entity_id=entity_id,
         before=diff_before,
         after=diff_after,

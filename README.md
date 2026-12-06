@@ -43,7 +43,10 @@ The screenshots use a deterministic, fully synthetic demo dataset (`python -m ap
   transactions behind it), statement reminders, transactions, categorization with rules, the review
   queue, card bills, planning reads, the portfolio and the watchlist, statement and broker imports.
   `read` keys read, `write` keys also change things (audited, all or nothing, soft deletes, optional
-  `Idempotency-Key`, per-key rate limits). `GET /api/agent/docs` is the machine-readable reference;
+  `Idempotency-Key`, per-key rate limits). Budgets are written in two steps: `POST /api/agent/budgets/preview`
+  returns the server-computed diff (per line before and after, monthly totals, errors) and a `diff_hash`;
+  `POST /api/agent/budgets/apply` writes exactly that diff only when the hash still matches, with one audit
+  row per change and an `undo_token` for `POST /api/agent/undo`. `GET /api/agent/docs` is the machine-readable reference;
   the same text is at `/api/docs/agent`.
 
 ## Stack

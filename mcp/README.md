@@ -9,7 +9,7 @@ same machine as FinPilot and talks to the API with the user's agent keys.
 
 ## Tools
 
-Key is the agent key the tool uses. A `write` key may also read. The two previews use the write key
+Key is the agent key the tool uses. A `write` key may also read. The previews (`import_preview`, `portfolio_import_preview`, `budget_preview`) use the write key
 because FinPilot parses an uploaded file only for a write key, but they change nothing: they are
 read-only tools (`readOnlyHint`), need no open write gate, and are refused with an explanation when
 no write key is configured.
@@ -28,6 +28,8 @@ no write key is configured.
 | `agent_activity` | read | What agents changed (the audit route) |
 | `import_preview` | write key, read-only | Dry run of any statement format (camt.053, bank and card CSVs, PostFinance, mapped CSV): what would be added, merged into pending rows, skipped as duplicates or flagged, and the balance check; an unknown CSV returns its layout. Nothing is stored |
 | `portfolio_import_preview` | write key, read-only | What a broker export would add; writes nothing |
+| `budget_preview` | write key, read-only | What a list of budget changes would do, computed by FinPilot: per line the amount before and after, the monthly total of all budgets before and after, line errors, and a `diff_hash`. Writes nothing, needs no open gate. Always show the diff to the user first |
+| `budget_apply` | write | Applies the previewed changes (same `changes` plus the `diff_hash`) after the user's explicit yes; all or nothing; refused (409) when anything differs from the preview; undoable for 24 hours |
 | `categorize` | write | One category on up to 100 transactions (ids or a filter), or `clear_category`; never overwrites a category the user set unless `override_user` is true; optional rule |
 | `add_cash_transaction` | write | One manual entry on a cash account |
 | `edit_transaction` | write | Category (or `clear_category`), notes or merchant of one transaction |
@@ -56,7 +58,7 @@ text written for a model to read.
 - **Idempotency.** Every write needs a `request_id` and sends an `Idempotency-Key` derived from it.
   Retrying the same call with the same `request_id` changes nothing twice; the same `request_id`
   with different arguments is refused by the API (409).
-- **Undo.** Changes return an undo token. For categorize, transaction edits and rule changes FinPilot
+- **Undo.** Changes return an undo token. For categorize, transaction edits, rule and budget changes FinPilot
   keeps the before-state itself: `undo` restores the exact earlier category and who set it (also "no
   category"), notes, merchant or rule fields for the rows nobody changed since, reports each refused
   row, works once and for 24 hours; the local journal only maps this server's token to FinPilot's.
@@ -138,6 +140,16 @@ text written for a model to read.
 | `FINPILOT_WRITE_GATE` | `<state dir>/write-gate` | Gate file; writes need `allow` in it |
 | `FINPILOT_IMPORT_DIRS` | | Directories (separated by `:` on Linux and macOS) files may be read from; unset means no imports |
 | `FINPILOT_ALLOW_INSECURE_URL` | | `1` accepts plain http to a non-loopback host |
+
+## Changing budgets
+
+`budget_preview` then `budget_apply`. A line is `{"op": "set", "category": "Food", "amount": "450.50"}`
+(creates the budget when the category has none for that period, otherwise changes its amount) or
+`{"op": "delete", ...}`; name the budget with exactly one of `budget_id`, `category_id`, `category` or
+`overall: true`; `period` (default monthly) picks among a category's budgets. Budgets in FinPilot have one
+amount per period, not per month, so a change applies from now on. At most 60 lines, amounts 0 to 1,000,000.
+The preview's `diff_hash` binds the user, the exact lines and the amounts they start from; send the same
+`changes` and `diff_hash` to `budget_apply`. The log keeps ids and counts only, never amounts or names.
 
 ## Limits to know
 
