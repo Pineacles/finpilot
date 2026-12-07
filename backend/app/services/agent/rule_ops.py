@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.categorization import CategorizationRule, Category
 from app.models.enums import RuleAuthor
 from app.schemas.agent import RuleCreate, RuleOut, RuleUpdate, RuleWrite
-from app.services import audit, rules
+from app.services import audit, rule_gate, rules
 from app.services.actor import Actor
 from app.services.agent import undo
 from app.services.ownership import get_owned
@@ -35,8 +35,11 @@ FIELDS = (
 def view(rule: CategorizationRule, category_name: str | None) -> RuleOut:
     return RuleOut.model_validate(
         {
-            **{f: getattr(rule, f) for f in RuleOut.model_fields if f != "category_name"},
+            **{f: getattr(rule, f) for f in RuleOut.model_fields if f not in ("category_name", "problems")},
             "category_name": category_name,
+            "problems": [
+                p.message for p in rule_gate.pattern_problems(rule.match_field, rule.match_type, rule.pattern)
+            ],
         }
     )
 

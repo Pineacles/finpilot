@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     # Echo SQL statements to the log. Refused in production. Bound parameters are never logged.
     SQL_ECHO: bool = False
 
+    # The most different counterparties one categorization rule may match (a rule for one merchant
+    # matches one). A rule that would catch more is refused when it is saved; raise this only if
+    # you want broader rules.
+    RULE_MAX_COUNTERPARTIES: int = 1
+
     # ISO 4217 code used for new accounts and users when nothing else is given.
     DEFAULT_CURRENCY: str = "CHF"
     # IANA timezone used for "today" and month boundaries when a user has none.

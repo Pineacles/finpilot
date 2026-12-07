@@ -225,6 +225,9 @@ async def create_rule(
     await check_owned(db, Category, user_id, category_id)
     await check_owned(db, Merchant, user_id, merchant_id)
     await check_owned(db, Account, user_id, account_id)
+    pattern = validate_pattern(match_type, pattern)
+    if merchant_id is None and created_by != RuleAuthor.SYSTEM.value:
+        await _strict_gate(db, user_id, match_field, match_type, pattern, account_id, amount_min, amount_max)
     rule = CategorizationRule(
         user_id=user_id,
         merchant_id=merchant_id,
@@ -232,7 +235,7 @@ async def create_rule(
         set_kind=set_kind,
         match_field=match_field,
         match_type=match_type,
-        pattern=validate_pattern(match_type, pattern),
+        pattern=pattern,
         account_id=account_id,
         amount_min=amount_min,
         amount_max=amount_max,
@@ -242,6 +245,31 @@ async def create_rule(
     db.add(rule)
     await db.flush()
     return rule
+
+
+async def _strict_gate(
+    db: AsyncSession,
+    user_id: str,
+    match_field: str,
+    match_type: str,
+    pattern: str,
+    account_id: str | None,
+    amount_min: Decimal | None,
+    amount_max: Decimal | None,
+) -> None:
+    """Refuse a rule on a payment channel or one that would catch several receivers (`rule_preview`)."""
+    from app.services import rule_preview  # imports this module: loaded late
+
+    await rule_preview.enforce(
+        db,
+        user_id,
+        match_field=match_field,
+        match_type=match_type,
+        pattern=pattern,
+        account_id=account_id,
+        amount_min=amount_min,
+        amount_max=amount_max,
+    )
 
 
 async def delete_rule(db: AsyncSession, user_id: str, rule_id: str) -> None:
@@ -289,6 +317,9 @@ async def list_rules_page(
     return [(rule, name) for rule, name in rows], total
 
 
+GATED_FIELDS = {"match_field", "match_type", "pattern", "account_id", "amount_min", "amount_max", "enabled"}
+
+
 async def update_rule(
     db: AsyncSession, user_id: str, rule_id: str, changes: dict[str, Any]
 ) -> CategorizationRule:
@@ -311,6 +342,17 @@ async def update_rule(
         else:
             setattr(rule, name, value)
     rule.pattern = validate_pattern(rule.match_type, rule.pattern)
+    if rule.enabled and (changes.keys() & GATED_FIELDS):
+        await _strict_gate(
+            db,
+            user_id,
+            rule.match_field,
+            rule.match_type,
+            rule.pattern,
+            rule.account_id,
+            rule.amount_min,
+            rule.amount_max,
+        )
     await db.flush()
     return rule
 

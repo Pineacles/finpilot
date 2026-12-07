@@ -48,7 +48,7 @@ CATEGORY_TREE: dict[str, dict] = {
     },
     "Entertainment": {
         "type": "expense",
-        "subs": ["Subscriptions", "Gaming", "Going Out"],
+        "subs": ["Subscriptions", "Gaming", "Going Out", "Lottery & Gambling"],
     },
     "Shopping": {
         "type": "expense",
@@ -142,6 +142,8 @@ SWISS_MERCHANTS = {
     "Disney+": ("disney", "Subscriptions"),
     "Apple": ("apple.com|apple store", "Subscriptions"),
     "Google One": ("google one", "Subscriptions"),
+    # Entertainment > Lottery & Gambling
+    "Swisslos": ("swisslos", "Lottery & Gambling"),
     # Entertainment > Gaming
     "Steam": ("steam", "Gaming"),
     # Shopping > Online Shopping

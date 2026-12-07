@@ -11,6 +11,7 @@ from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.merchants import MerchantCreate, MerchantResponse, MerchantUpdate
+from app.schemas.rule_tools import MerchantPreview, MerchantPreviewRequest
 from app.services import merchant_service
 from app.services.merchant_service import MerchantNotFoundError
 
@@ -23,6 +24,16 @@ async def list_merchants(
     db: AsyncSession = Depends(get_db),
 ):
     return await merchant_service.list_merchants(db, user.id)
+
+
+@router.post("/preview", response_model=MerchantPreview)
+async def preview_merchant_patterns(
+    body: MerchantPreviewRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What the patterns typed in the form would catch among the old transactions. Changes nothing."""
+    return await merchant_service.preview_patterns(db, user.id, body.patterns, body.default_category_id)
 
 
 @router.post("", response_model=MerchantResponse)

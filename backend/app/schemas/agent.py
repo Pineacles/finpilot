@@ -85,6 +85,9 @@ class RuleOut(BaseModel):
     enabled: bool
     disabled_reason: str | None
     created_at: dt.datetime
+    # Why the strict gate would refuse this rule today (a payment channel as the pattern, a list of
+    # merchants). Rules made before the gate can still carry such a pattern: delete or fix them.
+    problems: list[str] = []
 
 
 class RuleWrite(RuleOut):

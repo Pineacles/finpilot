@@ -63,8 +63,8 @@ def test_every_agent_route_declares_its_scope_explicitly():
         assert len(scopes) == 1, route.path  # exactly one scope dependency, never the method heuristic
     # reads are GET; every other method needs write, previews included (they parse untrusted files).
     # The one reviewed exception: a bulk lookup takes its ids in a body (a GET cannot), changes nothing,
-    # parses no file and so is a read.
-    read_posts = {("POST", "/api/agent/transactions/lookup")}
+    # parses no file and so is a read. The rule preview likewise: a draft rule in the body, a dry run.
+    read_posts = {("POST", "/api/agent/transactions/lookup"), ("POST", "/api/agent/rules/preview")}
     for method, path, scope in table:
         if method != "GET" and (method, path) not in read_posts:
             assert scope == "write", (method, path)
