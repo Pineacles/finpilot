@@ -1981,6 +1981,12 @@ def preview_lines(pv: dict[str, Any], *, samples: bool = True) -> list[str]:
     return lines
 
 
+STRICT_MATCH_TYPE = {
+    "enum": ["equals", "prefix", "contains"],
+    "description": "equals (the exact receiver name, the default), prefix or contains. Regular expressions are not allowed in strict rules",
+}
+
+
 def draft_body(a: dict[str, Any]) -> dict[str, Any]:
     body = {k: v for k, v in rule_body(a).items() if k != "priority"}
     cid, _ = resolve_category(a, required=False)
@@ -2002,7 +2008,7 @@ def draft_body(a: dict[str, Any]) -> dict[str, Any]:
         {
             "rule_id": S_STR,
             "match_field": RULE_PROPS["match_field"],
-            "match_type": RULE_PROPS["match_type"],
+            "match_type": STRICT_MATCH_TYPE,
             "pattern": S_STR,
             "category": S_STR,
             "category_id": S_STR,
@@ -2118,7 +2124,7 @@ def tool_suggest_rules(a: dict[str, Any]) -> str:
         {
             "request_id": S_RID,
             "match_field": RULE_PROPS["match_field"],
-            "match_type": RULE_PROPS["match_type"],
+            "match_type": STRICT_MATCH_TYPE,
             "pattern": S_STR,
             "category": S_STR,
             "category_id": S_STR,

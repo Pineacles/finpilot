@@ -27,7 +27,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.core.errors import Invalid
+from app.core.errors import Conflict, Invalid
 from app.models.account import Account
 from app.models.categorization import CategorizationRule, Category, Merchant
 from app.models.enums import MatchField, MatchType, RuleAuthor, TransactionKind
@@ -226,6 +226,8 @@ async def create_rule(
     await check_owned(db, Merchant, user_id, merchant_id)
     await check_owned(db, Account, user_id, account_id)
     pattern = validate_pattern(match_type, pattern)
+    if created_by == RuleAuthor.AGENT.value:
+        refuse_regex(match_type)
     if merchant_id is None and created_by != RuleAuthor.SYSTEM.value:
         await _strict_gate(db, user_id, match_field, match_type, pattern, account_id, amount_min, amount_max)
     rule = CategorizationRule(
@@ -245,6 +247,17 @@ async def create_rule(
     db.add(rule)
     await db.flush()
     return rule
+
+
+AGENT_REGEX_REFUSAL = (
+    "Rules made through the agent API match exact, prefix or contains text, not regular expressions"
+)
+
+
+def refuse_regex(match_type: str) -> None:
+    """Agents write strict rules: plain text only (a regular expression costs CPU on every line)."""
+    if match_type == MatchType.REGEX.value:
+        raise Invalid(AGENT_REGEX_REFUSAL)
 
 
 async def _strict_gate(
@@ -270,6 +283,26 @@ async def _strict_gate(
         amount_min=amount_min,
         amount_max=amount_max,
     )
+
+
+async def regate(db: AsyncSession, user_id: str, rule: CategorizationRule, restored: Iterable[str]) -> None:
+    """Re-check a rule an undo or restore just changed: refused (`Conflict`, 409) when its pattern
+    fails today's gate and it either is on or had a pattern field put back."""
+    if rule.merchant_id is not None or rule.created_by == RuleAuthor.SYSTEM.value:
+        return
+    if not (rule.enabled or set(restored) & (GATED_FIELDS - {"enabled"})):
+        return
+    try:
+        await _strict_gate(
+            db, user_id, rule.match_field, rule.match_type, rule.pattern, rule.account_id,
+            rule.amount_min, rule.amount_max,
+        )  # fmt: skip
+        if rule.created_by == RuleAuthor.AGENT.value:
+            refuse_regex(rule.match_type)
+    except Invalid as exc:
+        raise Conflict(
+            f"Undo refused: it would bring back a rule that no longer passes the strict gate. {exc.message}"
+        ) from exc
 
 
 async def delete_rule(db: AsyncSession, user_id: str, rule_id: str) -> None:
@@ -321,7 +354,7 @@ GATED_FIELDS = {"match_field", "match_type", "pattern", "account_id", "amount_mi
 
 
 async def update_rule(
-    db: AsyncSession, user_id: str, rule_id: str, changes: dict[str, Any]
+    db: AsyncSession, user_id: str, rule_id: str, changes: dict[str, Any], *, by_agent: bool = False
 ) -> CategorizationRule:
     """Change the given fields of a standalone rule (every id is checked to belong to `user_id`, the
     pattern is validated like a new one). `enabled=true` clears a deletion or a timeout."""
@@ -342,7 +375,10 @@ async def update_rule(
         else:
             setattr(rule, name, value)
     rule.pattern = validate_pattern(rule.match_type, rule.pattern)
-    if rule.enabled and (changes.keys() & GATED_FIELDS):
+    if by_agent and changes.keys() & {"match_type", "pattern"}:
+        refuse_regex(rule.match_type)
+    # also while switched off: a gated pattern is never stored quietly; switching a rule off needs no check
+    if changes.keys() & (GATED_FIELDS - {"enabled"}) or changes.get("enabled"):
         await _strict_gate(
             db,
             user_id,

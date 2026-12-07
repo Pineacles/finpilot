@@ -23,10 +23,13 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import functools
 import hashlib
 import json
+import time
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -149,16 +152,59 @@ def _data(row: Row) -> rules.RuleInput:
     )
 
 
-def match_rows(rows: Sequence[Row], draft: RuleDraft) -> list[Row]:
-    """The lines the draft matches. A regular expression that runs out of time matches nothing."""
+MATCH_BUDGET_S = 2.0  # all matching of one request, however many drafts and lines
+MATCH_WORKERS = 2  # threads for all matching in this process (not the default asyncio pool)
+
+
+_EXECUTOR = ThreadPoolExecutor(max_workers=MATCH_WORKERS, thread_name_prefix="rule-match")
+_locks: dict[tuple[int, str], asyncio.Lock] = {}
+
+
+async def run_matching[T](user_id: str, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Run CPU-bound matching on the small dedicated executor, one at a time per user, so one key
+    cannot occupy every worker (or the default asyncio pool the rest of the API uses)."""
+    key = (id(asyncio.get_running_loop()), user_id)
+    if len(_locks) > 1000:
+        for k in [k for k, lock in _locks.items() if not lock.locked()]:
+            del _locks[k]
+    lock = _locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        return await asyncio.get_running_loop().run_in_executor(
+            _EXECUTOR, functools.partial(fn, *args, **kwargs)
+        )
+
+
+class MatchTimeout(Exception):
+    """A pattern ran past its time limit, or the request used up its matching budget. Callers fail
+    CLOSED: a rule that could not be measured is never treated as one that matches nothing."""
+
+
+class Budget:
+    """A wall-clock allowance shared by every `match_rows` call of one request."""
+
+    def __init__(self, seconds: float | None = None) -> None:
+        self.deadline = time.monotonic() + (MATCH_BUDGET_S if seconds is None else seconds)
+
+    def check(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise MatchTimeout("matching took too long")
+
+
+def match_rows(rows: Sequence[Row], draft: RuleDraft, budget: Budget | None = None) -> list[Row]:
+    """The lines the draft matches. Raises `MatchTimeout` when a regular expression runs out of time
+    or the budget is spent (never "matches nothing"). Call it off the event loop (`asyncio.to_thread`)."""
     rule = _rule_of(draft)
+    budget = budget or Budget()
     out: list[Row] = []
-    for row in rows:
+    for n, row in enumerate(rows):
+        if n % 16 == 0:
+            budget.check()
         try:
             if rules.rule_matches(rule, _data(row)):
                 out.append(row)
-        except rules.RuleTimeout:
-            return []
+        except rules.RuleTimeout as exc:
+            raise MatchTimeout("a pattern is too slow to evaluate") from exc
+    budget.check()
     return out
 
 
@@ -201,14 +247,20 @@ def counterparties_of(matched: Sequence[Row], field_name: str) -> list[Counterpa
     ]
 
 
-def gate_of(rows: Sequence[Row], draft: RuleDraft, *, matched: Sequence[Row] | None = None) -> Gate:
+def gate_of(
+    rows: Sequence[Row],
+    draft: RuleDraft,
+    *,
+    matched: Sequence[Row] | None = None,
+    budget: Budget | None = None,
+) -> Gate:
     gate = Gate(
         problems=rule_gate.pattern_problems(draft.match_field, draft.match_type, draft.pattern),
         max_counterparties=max(1, settings.RULE_MAX_COUNTERPARTIES),
     )
     if gate.problems:
         return gate
-    hit = match_rows(rows, draft) if matched is None else matched
+    hit = match_rows(rows, draft, budget) if matched is None else matched
     gate.counterparties = counterparties_of(hit, draft.match_field)
     return gate
 
@@ -233,11 +285,17 @@ async def enforce(
         amount_min=amount_min,
         amount_max=amount_max,
     )
+    rules.validate_pattern(draft.match_type, draft.pattern)
     static = rule_gate.pattern_problems(draft.match_field, draft.match_type, draft.pattern)
     if static:
         raise Invalid("Rule refused: " + "; ".join(p.message for p in static))
     rows = await load_rows(db, user_id)
-    gate = await asyncio.to_thread(gate_of, rows, draft)
+    try:
+        gate = await run_matching(user_id, gate_of, rows, draft)
+    except MatchTimeout as exc:
+        raise Invalid(
+            f"Rule refused: it could not be checked in time ({exc}); use a simpler pattern"
+        ) from exc
     if gate.refused:
         raise Invalid("Rule refused: " + "; ".join(gate.messages()))
 
@@ -263,6 +321,31 @@ def _view(row: Row, names: dict[str, str]) -> PreviewRow:
     )
 
 
+def _refused(message: str, category_id: str | None, include_auto: bool, names: dict[str, str]) -> RulePreview:
+    return RulePreview(
+        allowed=False,
+        problems=[message],
+        max_counterparties=max(1, settings.RULE_MAX_COUNTERPARTIES),
+        counterparty_count=0,
+        counterparties=[],
+        counts=PreviewCounts(
+            matched=0,
+            uncategorized=0,
+            auto_categorized=0,
+            hand_set=0,
+            other_kinds=0,
+            already_in_category=0,
+            would_change=0,
+        ),
+        samples={UNCATEGORIZED: [], AUTO: [], HAND: []},
+        category_id=category_id,
+        category_name=names.get(category_id or ""),
+        include_auto=include_auto,
+        diff_hash=None,
+        note="This rule could not be measured, so it is refused.",
+    )
+
+
 def build_preview(
     rows: Sequence[Row],
     draft: RuleDraft,
@@ -271,9 +354,39 @@ def build_preview(
     category_id: str | None,
     include_auto: bool,
     sample: int,
+    budget: Budget | None = None,
 ) -> RulePreview:
+    return build_preview_ids(
+        rows, draft, names, category_id=category_id, include_auto=include_auto, sample=sample, budget=budget
+    )[0]
+
+
+def build_preview_ids(
+    rows: Sequence[Row],
+    draft: RuleDraft,
+    names: dict[str, str],
+    *,
+    category_id: str | None,
+    include_auto: bool,
+    sample: int,
+    budget: Budget | None = None,
+) -> tuple[RulePreview, list[str]]:
+    """The preview and the exact line ids its `diff_hash` covers (what apply writes, and nothing else).
+    Never raises for a bad or slow pattern: it answers `allowed=False`, no hash, no ids (fail closed)."""
+    try:
+        rules.validate_pattern(draft.match_type, draft.pattern)
+    except Invalid as exc:
+        return _refused(f"Invalid pattern: {exc.message}", category_id, include_auto, names), []
     static = rule_gate.pattern_problems(draft.match_field, draft.match_type, draft.pattern)
-    matched = [] if static else match_rows(rows, draft)
+    try:
+        matched = [] if static else match_rows(rows, draft, budget)
+    except MatchTimeout as exc:
+        return _refused(
+            f"The rule could not be checked in time ({exc}); use a simpler pattern",
+            category_id,
+            include_auto,
+            names,
+        ), []
     gate = gate_of(rows, draft, matched=matched)
     groups: dict[str, list[Row]] = {UNCATEGORIZED: [], AUTO: [], HAND: [], OTHER: []}
     for row in matched:
@@ -291,7 +404,8 @@ def build_preview(
         already_in_category=len(already),
         would_change=len(changing) if category_id is not None else 0,
     )
-    return RulePreview(
+    hashed = category_id is not None and not gate.refused
+    preview = RulePreview(
         allowed=not gate.refused,
         problems=gate.messages(),
         max_counterparties=gate.max_counterparties,
@@ -302,12 +416,13 @@ def build_preview(
         category_id=category_id,
         category_name=names.get(category_id or ""),
         include_auto=include_auto,
-        diff_hash=_hash(category_id, changing) if category_id is not None and not gate.refused else None,
+        diff_hash=_hash(category_id, changing) if hashed and category_id is not None else None,
         note=(
             "Lines with a hand-set category (yours, or set by the assistant on your yes) are never changed. "
             "Saving a rule changes nothing in old lines; applying it is a separate step."
         ),
     )
+    return preview, [r.id for r in changing] if hashed else []
 
 
 async def category_names(db: AsyncSession, user_id: str) -> dict[str, str]:
@@ -354,7 +469,8 @@ async def preview(
         await get_owned(db, Account, user_id, draft.account_id)
     rows = await load_rows(db, user_id)
     names = await category_names(db, user_id)
-    return await asyncio.to_thread(
+    return await run_matching(
+        user_id,
         build_preview,
         rows,
         draft,
@@ -383,8 +499,9 @@ async def apply_rule(
         raise Conflict("This rule is switched off; switch it on before applying it")
     rows = await load_rows(db, actor.user_id)
     names = await category_names(db, actor.user_id)
-    pv = await asyncio.to_thread(
-        build_preview,
+    pv, ids = await run_matching(
+        actor.user_id,
+        build_preview_ids,
         rows,
         draft,
         names,
@@ -393,20 +510,18 @@ async def apply_rule(
         sample=0,
     )
     if not pv.allowed or pv.diff_hash is None:
-        raise Conflict("This rule is too broad to apply: " + "; ".join(pv.problems))
+        raise Conflict(
+            "This rule is too broad or could not be checked, so nothing was changed: "
+            + "; ".join(pv.problems)
+        )
     if pv.diff_hash != diff_hash:
         raise Conflict(
             "The lines this rule would change are not the ones previewed (something changed, or the "
             "category or scope differs). Preview again and confirm again"
         )
-    matched = {r.id for r in match_rows(rows, draft)}
-    target = [
-        r
-        for r in rows
-        if r.id in matched
-        and r.klass() in (UNCATEGORIZED, AUTO if include_auto else UNCATEGORIZED)
-        and r.category_id != rule.category_id
-    ]
+    # exactly the lines the verified hash covers, not a second matching pass
+    wanted = set(ids)
+    target = [r for r in rows if r.id in wanted]
     if len(target) > MAX_APPLY:
         raise Invalid(f"This would change {len(target)} lines; the limit is {MAX_APPLY} per apply")
     locked = {
@@ -498,8 +613,8 @@ async def suggest(
     names = await category_names(db, user_id)
     merchants = list((await db.execute(select(Merchant).where(Merchant.user_id == user_id))).scalars().all())
     patterns = await load_patterns(db, user_id, [m.id for m in merchants])
-    return await asyncio.to_thread(
-        _suggest, rows, names, merchants, patterns, limit, offset, min_rows, sample
+    return await run_matching(
+        user_id, _suggest, rows, names, merchants, patterns, limit, offset, min_rows, sample
     )
 
 
@@ -575,6 +690,7 @@ def _suggest(
     ordered = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     ordered = [(k, v) for k, v in ordered if len(v) >= min_rows]
     proposals: list[RuleProposal] = []
+    budget = Budget()
     for key, members in ordered[offset : offset + limit]:
         label = Counter(m.label for m in members).most_common(1)[0][0]
         draft, basis_field = _group_rule(members)
@@ -613,7 +729,9 @@ def _suggest(
         if draft is None:
             problems.append("These lines have no receiver name or IBAN to write a strict rule on")
         else:
-            pv = build_preview(rows, draft, names, category_id=guess_id, include_auto=True, sample=sample)
+            pv = build_preview(
+                rows, draft, names, category_id=guess_id, include_auto=True, sample=sample, budget=budget
+            )
             problems = pv.problems
         proposals.append(
             RuleProposal(
@@ -631,7 +749,10 @@ def _suggest(
                 rule_basis=basis_field or None,
                 rule_ok=draft is not None and not problems and guess_id is not None,
                 problems=problems,
-                covers_all_rows=draft is not None and len(match_rows(members, draft)) == len(members),
+                covers_all_rows=draft is not None
+                and pv is not None
+                and pv.allowed
+                and _covers(members, draft, budget),
                 preview=pv,
                 sample=[_view(m, names) for m in members[:sample]],
             )
@@ -646,6 +767,13 @@ def _suggest(
         limit=limit,
         next_offset=offset + limit if offset + limit < len(ordered) else None,
     )
+
+
+def _covers(members: Sequence[Row], draft: RuleDraft, budget: Budget) -> bool:
+    try:
+        return len(match_rows(members, draft, budget)) == len(members)
+    except MatchTimeout:
+        return False
 
 
 def _totals(members: Sequence[Row]) -> dict[str, Decimal]:

@@ -119,10 +119,13 @@ async def _draft_of(db: AsyncSession, user_id: str, body: RulePreviewRequest) ->
         draft, rule = await rule_preview.draft_of_rule(db, user_id, body.rule_id)
         return draft, body.category_id or rule.category_id
     assert body.pattern is not None
+    match_type = body.match_type or "equals"
+    rules_service.refuse_regex(match_type)
+    rules_service.validate_pattern(match_type, body.pattern)
     return (
         RuleDraft(
             match_field=body.match_field or "counterparty_name",
-            match_type=body.match_type or "equals",
+            match_type=match_type,
             pattern=body.pattern,
             account_id=body.account_id,
             amount_min=body.amount_min,

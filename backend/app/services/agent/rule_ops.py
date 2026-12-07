@@ -88,7 +88,9 @@ async def create(db: AsyncSession, actor: Actor, body: RuleCreate) -> RuleWrite:
 async def update(db: AsyncSession, actor: Actor, rule_id: str, body: RuleUpdate) -> RuleWrite:
     current = await get_owned(db, CategorizationRule, actor.user_id, rule_id)
     before = audit.snapshot(current, FIELDS)
-    rule = await rules.update_rule(db, actor.user_id, rule_id, body.model_dump(exclude_unset=True))
+    rule = await rules.update_rule(
+        db, actor.user_id, rule_id, body.model_dump(exclude_unset=True), by_agent=True
+    )
     diff_before, diff_after = audit.changed(before, audit.snapshot(rule, FIELDS))
     if diff_after:
         await audit.record_for_actor(

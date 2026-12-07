@@ -397,3 +397,185 @@ async def test_suggestions_for_spelling_variants_use_a_prefix_that_still_names_o
 
 async def test_suggestions_need_a_key(client):
     assert (await client.get("/api/agent/rules/suggestions")).status_code in (401, 403)
+
+
+# --- fail closed: unsafe or slow patterns -------------------------------------------------------
+
+
+async def test_the_agent_api_makes_strict_rules_without_regular_expressions(db, agent_client, monkeypatch):
+    from app.services import rules
+
+    client = await agent_client("write")
+    uid = client.user.id
+    cat = await helpers.category(db, uid, "Fun")
+    await seed(db, uid)
+
+    def boom(*a, **k):
+        raise AssertionError("a refused pattern must never be matched")
+
+    monkeypatch.setattr(rules, "rule_matches", boom)
+    costly = "(?=[^Q]*[^Q]*[^Q]*[migros]{9})"  # passes the old checks, costs milliseconds per line
+    for pattern in (costly, "(a+)+", "(x)\\1", "a" * 150, "swisslos"):
+        body = {"match_field": "description", "match_type": "regex", "pattern": pattern}
+        r = await client.post("/api/agent/rules/preview", json=body)
+        assert r.status_code == 400, (pattern, r.text)
+        r = await client.post("/api/agent/rules", json={**body, "category_id": cat.id})
+        assert r.status_code == 400, (pattern, r.text)
+    monkeypatch.undo()
+    ok = (await client.post("/api/agent/rules", json={"pattern": "Kiosk Nord", "category_id": cat.id})).json()
+    r = await client.patch(f"/api/agent/rules/{ok['id']}", json={"match_type": "regex", "pattern": costly})
+    assert r.status_code == 400 and "regular expressions" in r.json()["detail"]
+
+
+async def test_a_saved_unsafe_regex_is_refused_by_preview_and_apply_before_matching(
+    db, agent_client, monkeypatch
+):
+    from app.services import rules
+
+    client = await agent_client("write")
+    uid = client.user.id
+    _, _, lottery, _ = await seed(db, uid)
+    legacy = CategorizationRule(
+        user_id=uid, match_field="description", match_type="regex", pattern="(a+)+", category_id=lottery.id,
+        created_by="user",
+    )  # fmt: skip
+    db.add(legacy)
+    await db.flush()
+
+    def boom(*a, **k):
+        raise AssertionError("never matched")
+
+    monkeypatch.setattr(rules, "rule_matches", boom)
+    pv = (await client.post("/api/agent/rules/preview", json={"rule_id": legacy.id})).json()
+    assert pv["allowed"] is False and pv["diff_hash"] is None and "Invalid pattern" in pv["problems"][0]
+    r = await client.post(f"/api/agent/rules/{legacy.id}/apply", json={"diff_hash": "0" * 64})
+    assert r.status_code == 409
+
+
+async def test_apply_writes_exactly_the_lines_the_hash_covers_with_one_matching_pass(
+    db, agent_client, monkeypatch
+):
+    from app.services import rule_preview
+
+    client = await agent_client("write")
+    _, _, lottery, fun = await seed(db, client.user.id)
+    rule_id = (await client.post("/api/agent/rules", json={**DRAFT, "category_id": lottery.id})).json()["id"]
+    pv = (await client.post("/api/agent/rules/preview", json={"rule_id": rule_id})).json()
+    calls = []
+    real = rule_preview.match_rows
+    monkeypatch.setattr(rule_preview, "match_rows", lambda *a, **k: calls.append(1) or real(*a, **k))
+    r = await client.post(f"/api/agent/rules/{rule_id}/apply", json={"diff_hash": pv["diff_hash"]})
+    assert r.status_code == 200 and r.json()["updated"] == pv["counts"]["would_change"] == 3
+    assert len(calls) == 1
+
+
+async def test_a_gated_pattern_is_never_stored_quietly_and_undo_cannot_bring_it_back(db, agent_client):
+    client = await agent_client("write")
+    uid = client.user.id
+    cat = await helpers.category(db, uid, "Payment")
+    old = CategorizationRule(  # made before the gate existed, on
+        user_id=uid, match_field="description", match_type="contains", pattern="TWINT",
+        category_id=cat.id, created_by="user", enabled=True,
+    )  # fmt: skip
+    db.add(old)
+    ok = (await client.post("/api/agent/rules", json={"pattern": "Kiosk Nord", "category_id": cat.id})).json()
+    await db.flush()
+    # a gated pattern is refused even while the rule is switched off
+    off = await client.patch(f"/api/agent/rules/{ok['id']}", json={"enabled": False})
+    assert off.status_code == 200
+    r = await client.patch(f"/api/agent/rules/{ok['id']}", json={"pattern": "TWINT"})
+    assert r.status_code == 400 and "payment channel" in r.json()["detail"]
+    # switching a broad rule OFF is allowed; its undo (back on) is refused with a clear message
+    deleted = await client.delete(f"/api/agent/rules/{old.id}")
+    assert deleted.status_code == 200
+    undone = await client.post("/api/agent/undo", json={"token": deleted.json()["undo_token"]})
+    assert undone.status_code == 409 and "Undo refused" in undone.json()["detail"]
+    await db.refresh(old)
+    assert old.enabled is False
+    # a rule that passes the gate is restored as before
+    d2 = await client.delete(f"/api/agent/rules/{ok['id']}")
+    assert (await client.post("/api/agent/undo", json={"token": d2.json()["undo_token"]})).status_code == 200
+
+
+async def test_matching_runs_on_a_dedicated_executor_one_at_a_time_per_user():
+    import asyncio
+    import threading
+    import time
+
+    from app.services import rule_preview
+
+    running = 0
+    peak = 0
+    names: set[str] = set()
+
+    def work():
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        names.add(threading.current_thread().name)
+        time.sleep(0.05)
+        running -= 1
+
+    await asyncio.gather(*(rule_preview.run_matching("u1", work) for _ in range(4)))
+    assert peak == 1 and all(n.startswith("rule-match") for n in names)
+    running = peak = 0
+    await asyncio.gather(*(rule_preview.run_matching(f"u{i}", work) for i in range(4)))
+    assert peak <= rule_preview.MATCH_WORKERS  # other users overlap, but only on the small pool
+    assert rule_preview.MATCH_BUDGET_S <= 2.0
+
+
+async def test_a_timeout_fails_closed_in_preview_enforce_and_apply(db, agent_client, monkeypatch):
+    from app.services import rule_preview, rules
+
+    client = await agent_client("write")
+    uid = client.user.id
+    _, _, lottery, _ = await seed(db, uid)
+    saved = (await client.post("/api/agent/rules", json={**DRAFT, "category_id": lottery.id})).json()
+
+    def slow(*a, **k):
+        raise rules.RuleTimeout
+
+    monkeypatch.setattr(rules, "rule_matches", slow)
+    pv = (await client.post("/api/agent/rules/preview", json={**DRAFT, "category_id": lottery.id})).json()
+    assert pv["allowed"] is False and pv["diff_hash"] is None and pv["counts"]["matched"] == 0
+    assert "could not be checked" in pv["problems"][0]
+    r = await client.post("/api/agent/rules", json={"pattern": "Pizza Roma", "category_id": lottery.id})
+    assert r.status_code == 400 and "could not be checked" in r.json()["detail"]
+    r = await client.post(f"/api/agent/rules/{saved['id']}/apply", json={"diff_hash": "0" * 64})
+    assert r.status_code == 409
+    assert rule_preview.MATCH_BUDGET_S > 0
+
+
+async def test_the_matching_budget_runs_out_and_refuses(db, agent_client, monkeypatch):
+    from app.services import rule_preview
+
+    client = await agent_client("read")
+    await seed(db, client.user.id)
+    monkeypatch.setattr(rule_preview, "MATCH_BUDGET_S", -1.0)
+    pv = (await client.post("/api/agent/rules/preview", json=DRAFT)).json()
+    assert pv["allowed"] is False and pv["diff_hash"] is None
+    page = (await client.get("/api/agent/rules/suggestions")).json()
+    assert all(p["rule_ok"] is False for p in page["items"])
+
+
+async def test_matching_runs_off_the_event_loop(db, agent_client, monkeypatch):
+    import threading
+
+    from app.services import rule_preview
+
+    client = await agent_client("write")
+    _, _, lottery, _ = await seed(db, client.user.id)
+    rule_id = (await client.post("/api/agent/rules", json={**DRAFT, "category_id": lottery.id})).json()["id"]
+    main = threading.get_ident()
+    seen: list[int] = []
+    real = rule_preview.match_rows
+
+    def spy(*a, **k):
+        seen.append(threading.get_ident())
+        return real(*a, **k)
+
+    monkeypatch.setattr(rule_preview, "match_rows", spy)
+    pv = (await client.post("/api/agent/rules/preview", json={"rule_id": rule_id})).json()
+    await client.post(f"/api/agent/rules/{rule_id}/apply", json={"diff_hash": pv["diff_hash"]})
+    await client.get("/api/agent/rules/suggestions")
+    assert seen and main not in seen

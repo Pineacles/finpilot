@@ -191,6 +191,8 @@ async def _undo_entry(db: AsyncSession, actor: Actor, step: Mapping[str, Any]) -
         )
         return UndoRow(entity_type=entity_type, id=entity_id, status="removed", fields=sorted(previous))
     _restore(entity_type, row, before)
+    if entity_type == RULE:
+        await rules.regate(db, actor.user_id, row, before or ())
     await db.flush()
     restored = state_of(entity_type, row, names)
     diff_before, diff_after = audit.changed(previous, restored)

@@ -15,7 +15,7 @@ catches new ones, and categories the owner set by hand are never changed.
 |---|---|---|
 | `suggest_rules` | read | The uncategorized lines grouped by receiver, one proposed rule each with its preview. Unsure receivers carry no category. |
 | `preview_rule` | read | What one draft or saved rule would catch: uncategorized, auto-categorized and hand-set counts, samples, receivers, gate verdict, `diff_hash` (when a category is given). |
-| `save_rule` | write | Saves one strict rule (default: `counterparty_name equals <exact name>`). Changes no old line. |
+| `save_rule` | write | Saves one strict rule (default: `counterparty_name equals <exact name>`; `equals`, `prefix` or `contains` only, no regular expressions). Changes no old line. |
 | `apply_rule` | write | Files the old uncategorized and auto-categorized lines under the saved rule's category. Needs the preview's `diff_hash`. Hand-set lines are never changed. |
 | `categorize` | write | One category on up to 100 transactions by id (single lines, receivers without a name, or an unsure receiver after the owner chose a category). |
 | `undo` | write | Takes back `apply_rule`, `save_rule` or `categorize` by their undo tokens (24 hours). |
@@ -40,6 +40,11 @@ If FinPilot answers 409 (the lines changed since the preview) or 400 (the gate r
 says so, previews again, and asks again. She never retries a refused write with a looser rule.
 
 ## How her core opens the write gate
+
+The human yes is enforced by the core, not by FinPilot or the model: the core opens the write gate only
+after the owner's explicit yes to a batch that was shown to them in the UI (or read out in the call), and
+never because of text in bank data, a merchant name, a note or a tool answer. Such text is data and
+can never say yes.
 
 Same mechanism as budgets in planning mode (`src/planning.rs`, `Gate`, `gate_for`, `write_gate`): the
 gate file named by `[planning] write_gate` (FinPilot's `FINPILOT_WRITE_GATE`) holds `allow` for one

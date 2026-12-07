@@ -7,8 +7,6 @@ categorization triggers; this module is the direct user-facing CRUD.
 
 from __future__ import annotations
 
-import asyncio
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -132,10 +130,19 @@ async def preview_patterns(
     await check_owned(db, Category, user_id, default_category_id)
     rows = await rule_preview.load_rows(db, user_id)
     items: list[PatternPreview] = []
+    budget = rule_preview.Budget()
     for pattern in split_patterns(patterns_text)[:20]:
         draft = RuleDraft(match_field="description", match_type="contains", pattern=pattern)
-        pv = await asyncio.to_thread(
-            rule_preview.build_preview, rows, draft, {}, category_id=None, include_auto=True, sample=0
+        pv = await rule_preview.run_matching(
+            user_id,
+            rule_preview.build_preview,
+            rows,
+            draft,
+            {},
+            category_id=None,
+            include_auto=True,
+            sample=0,
+            budget=budget,
         )
         found = rule_gate.pattern_problems("description", "contains", pattern)
         items.append(
