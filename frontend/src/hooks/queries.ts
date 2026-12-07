@@ -122,6 +122,12 @@ export function useCreateMerchant() {
   });
 }
 
+export function usePreviewMerchant() {
+  return useMutation({
+    mutationFn: (data: { patterns: string; default_category_id?: string }) => api.previewMerchant(data),
+  });
+}
+
 export function useUpdateMerchant() {
   const qc = useQueryClient();
   return useMutation({

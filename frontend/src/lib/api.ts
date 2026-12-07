@@ -3,6 +3,7 @@
 
 // Import all types for use within this file.
 // They are also re-exported at the bottom so callers can import from '@/lib/api'.
+import type { MerchantPreview } from "@/lib/rule-preview";
 import type {
   Overview, PortfolioSummary, PortfolioSnapshot, ValueTimelinePoint, Trade,
   StockTransaction, PublicPortfolio, TransactionItem,
@@ -247,6 +248,8 @@ export const api = {
     request<MerchantRule>("/api/dashboard/merchants", { method: "POST", body: JSON.stringify(data) }),
   updateMerchant: (id: string, data: { name?: string; patterns?: string; default_category_id?: string }) =>
     request<MerchantRule>(`/api/dashboard/merchants/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  previewMerchant: (data: { patterns: string; default_category_id?: string }) =>
+    request<MerchantPreview>("/api/dashboard/merchants/preview", { method: "POST", body: JSON.stringify(data) }),
   deleteMerchant: (id: string) =>
     request<void>(`/api/dashboard/merchants/${id}`, { method: "DELETE" }),
 

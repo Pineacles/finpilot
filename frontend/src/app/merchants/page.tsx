@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Pencil, Plus, Store, Trash2, X } from "lucide-react";
+import { Check, Eye, Pencil, Plus, Store, Trash2, X } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -20,8 +20,9 @@ import { groupCategories } from "@/lib/categories";
 import { toneSlot } from "@/lib/tone";
 import type { MerchantRule } from "@/lib/api";
 import {
-  useMerchantsQuery, useCreateMerchant, useUpdateMerchant, useDeleteMerchant,
+  useMerchantsQuery, useCreateMerchant, useUpdateMerchant, useDeleteMerchant, usePreviewMerchant,
 } from "@/hooks/queries";
+import { broadWarning, describePattern } from "@/lib/rule-preview";
 import { useToneCategoriesQuery } from "@/hooks/use-screen-data";
 import type { ToneCategory } from "@/lib/types";
 
@@ -48,6 +49,7 @@ export default function MerchantsPage() {
   const create = useCreateMerchant();
   const update = useUpdateMerchant();
   const remove = useDeleteMerchant();
+  const preview = usePreviewMerchant();
   const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
   const byId = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
@@ -56,6 +58,16 @@ export default function MerchantsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [edit, setEdit] = useState(emptyForm);
   const [deleting, setDeleting] = useState<MerchantRule | null>(null);
+
+  const runPreview = async () => {
+    setFormError("");
+    if (!form.patterns.trim()) { setFormError("Type at least one pattern to preview."); return; }
+    try {
+      await preview.mutateAsync({ patterns: form.patterns.trim(), default_category_id: form.default_category_id || undefined });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "The preview could not be loaded.");
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,11 +108,11 @@ export default function MerchantsPage() {
   return (
     <div className="flex max-w-[860px] flex-col gap-4">
       <p className="type-body text-muted-foreground">
-        When a transaction&apos;s merchant matches one of a rule&apos;s patterns, it gets the rule&apos;s category on import.
+        When a transaction&apos;s merchant matches one of a rule&apos;s patterns, it gets the rule&apos;s category on import. A pattern names one merchant, never a way of paying such as TWINT or Kartenzahlung.
       </p>
 
       <Card>
-        <CardHeading icon={Plus} title="New rule" description="Separate patterns with a pipe, for example netflix|nflx." />
+        <CardHeading icon={Plus} title="New rule" description="Separate patterns with a pipe, for example netflix|nflx. Preview shows what a pattern would catch before you save." />
         <CardContent>
           <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
             <Field label="Merchant name">{(p) => <Input {...p} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Netflix" />}</Field>
@@ -113,7 +125,26 @@ export default function MerchantsPage() {
               )}
             </Field>
             {formError && <p role="alert" className="text-[13px] text-loss sm:col-span-2">{formError}</p>}
-            <div className="sm:col-span-2"><Button type="submit" disabled={create.isPending}>{create.isPending ? "Adding…" : "Add rule"}</Button></div>
+            {preview.data && (
+              <div className="rounded-lg border border-border p-3 sm:col-span-2" aria-live="polite">
+                <p className="type-meta mb-2 text-muted-foreground">What these patterns would catch among your old transactions. {preview.data.note}</p>
+                <ul className="flex flex-col gap-2">
+                  {preview.data.items.map((p) => (
+                    <li key={p.pattern} className="text-[13px]">
+                      <span className="font-mono font-[600]">{p.pattern}</span>
+                      <span className={p.allowed ? "text-muted-foreground" : "text-loss"}>{`: ${describePattern(p)}`}</span>
+                      {broadWarning(p) && <span className="block text-loss">{broadWarning(p)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2 sm:col-span-2">
+              <Button type="button" variant="outline" disabled={preview.isPending} onClick={() => void runPreview()}>
+                <Eye data-icon="inline-start" aria-hidden="true" />{preview.isPending ? "Checking…" : "Preview"}
+              </Button>
+              <Button type="submit" disabled={create.isPending}>{create.isPending ? "Adding…" : "Add rule"}</Button>
+            </div>
           </form>
         </CardContent>
       </Card>
