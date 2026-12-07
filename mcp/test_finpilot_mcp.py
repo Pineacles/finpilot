@@ -1936,6 +1936,10 @@ class Registry(unittest.TestCase):
             "create_rule",
             "update_rule",
             "delete_rule",
+            "suggest_rules",
+            "preview_rule",
+            "save_rule",
+            "apply_rule",
             "import_statement",
             "check_mail",
             "undo",
@@ -1962,6 +1966,254 @@ class Registry(unittest.TestCase):
     def test_no_em_dashes_in_the_server_or_the_docs(self):
         for f in ("finpilot_mcp.py", "test_finpilot_mcp.py", "README.md"):
             self.assertNotIn(chr(0x2014), (Path(__file__).parent / f).read_text(), f)
+
+
+RHASH = "c" * 64
+CAT_LOTTERY = "c0000000-0000-4000-8000-0000000000aa"
+
+
+def rule_preview(**kw):
+    out = {
+        "allowed": True,
+        "problems": [],
+        "max_counterparties": 1,
+        "counterparty_count": 1,
+        "counterparties": [{"name": "Swisslos", "rows": 6, "id": None}],
+        "counts": {
+            "matched": 6,
+            "uncategorized": 2,
+            "auto_categorized": 1,
+            "hand_set": 2,
+            "other_kinds": 1,
+            "already_in_category": 0,
+            "would_change": 3,
+        },
+        "samples": {
+            "uncategorized": [
+                {"id": TX1, "date": "2026-01-05", "merchant": "Swisslos", "amount": "-100.00", "currency": "CHF",
+                 "category_id": None, "category_name": None, "category_source": None},
+            ],
+            "auto": [],
+            "hand_set": [
+                {"id": TX2, "date": "2026-04-05", "merchant": "Swisslos", "amount": "-100.00", "currency": "CHF",
+                 "category_id": CAT_FOOD, "category_name": "Food", "category_source": "user"},
+            ],
+        },
+        "category_id": CAT_FOOD,
+        "category_name": "Food",
+        "include_auto": True,
+        "diff_hash": RHASH,
+        "note": "x",
+    }  # fmt: skip
+    out.update(kw)
+    return out
+
+
+def proposal(name="Swisslos", category=True, **kw):
+    out = {
+        "receiver": name,
+        "uncategorized_rows": 3,
+        "total": {"CHF": "-300.00"},
+        "first_date": "2026-01-05",
+        "last_date": "2026-03-05",
+        "category_id": CAT_FOOD if category else None,
+        "category_name": "Food" if category else None,
+        "confidence": "medium" if category else "unsure",
+        "basis": ["merchant database: Swisslos"] if category else ["no merchant default and no categorized history"],
+        "candidates": [] if category else [{"name": "Fun", "rows": 2, "id": CAT_FUN}],
+        "rule": {"match_field": "counterparty_name", "match_type": "equals", "pattern": name,
+                 "account_id": None, "amount_min": None, "amount_max": None},
+        "rule_basis": "counterparty_name",
+        "rule_ok": category,
+        "problems": [],
+        "covers_all_rows": True,
+        "preview": rule_preview() if category else rule_preview(diff_hash=None, category_id=None, category_name=None),
+        "sample": [],
+    }  # fmt: skip
+    out.update(kw)
+    return out
+
+
+class StrictRules(Base):
+    def setUp(self):
+        super().setUp()
+        r = self.stub.routes
+        r[("POST", "/api/agent/rules/preview")] = lambda q: rule_preview()
+        r[("GET", "/api/agent/rules/suggestions")] = {
+            "uncategorized_total": 540,
+            "unattributable_rows": 12,
+            "receivers": 2,
+            "scope": "regular lines",
+            "items": [proposal(), proposal("Mystery Shop", category=False)],
+            "offset": 0,
+            "limit": 20,
+            "next_offset": None,
+        }
+        r[("POST", "/api/agent/rules")] = lambda q: {
+            **RULE,
+            "pattern": q["json"]["pattern"],
+            "undo_token": "undo_" + "d" * 32,
+        }
+        r[("POST", "/api/agent/rules/rule0001/apply")] = lambda q: {
+            "rule_id": "rule0001", "category_id": CAT_FOOD, "category_name": "Food", "updated": 3,
+            "skipped_hand_set": 2, "already_in_category": 0, "audit_ids": [1, 2, 3],
+            "undo_token": "undo_" + "e" * 32,
+        }  # fmt: skip
+
+    def test_reads_need_no_gate_and_use_the_read_key(self):
+        (self.t / "gate").write_text("deny\n")
+        out = self.ok("preview_rule", pattern="Swisslos", category="Food")
+        (c,) = self.stub.calls("POST", "/api/agent/rules/preview")
+        self.assertEqual(c["headers"]["x-api-key"], READ_KEY)
+        self.assertEqual(
+            c["json"],
+            {"pattern": "Swisslos", "category_id": CAT_FOOD, "include_auto": True},
+        )
+        self.assertIn("NOTHING saved", out)
+        self.assertIn("2 uncategorized, 1 auto-categorized, 2 hand-set (NEVER changed)", out)
+        self.assertIn("would change 3 lines", out)
+        self.assertIn("user", out)  # the hand-set sample shows who set it
+        self.assertIn(f"diff_hash: {RHASH}", out)
+        self.assertIn("clear yes", out)
+        self.ok("suggest_rules")
+        self.assertEqual(
+            self.stub.calls("GET", "/api/agent/rules/suggestions")[0]["headers"]["x-api-key"], READ_KEY
+        )
+
+    def test_a_refused_draft_shows_the_reason_and_no_hash(self):
+        self.stub.routes[("POST", "/api/agent/rules/preview")] = rule_preview(
+            allowed=False, problems=["'TWINT' is a payment channel"], diff_hash=None, counterparties=[]
+        )
+        out = self.ok("preview_rule", pattern="TWINT", match_field="description", match_type="contains")
+        self.assertIn("REFUSED", out)
+        self.assertIn("payment channel", out)
+        self.assertNotIn("diff_hash:", out)
+        self.assertNotIn("Only after a clear yes call save_rule", out)
+
+    def test_preview_needs_a_pattern_or_a_rule(self):
+        self.assertIn("pattern", self.fails("preview_rule", category="Food"))
+        self.ok("preview_rule", rule_id="rule0001")
+        self.assertEqual(
+            self.stub.calls("POST", "/api/agent/rules/preview")[0]["json"]["rule_id"], "rule0001"
+        )
+
+    def test_suggestions_mark_unsure_ones_and_never_hide_the_hash_or_the_hand_set_count(self):
+        out = self.ok("suggest_rules", limit=5, min_rows=2)
+        self.assertEqual(
+            self.stub.calls("GET", "/api/agent/rules/suggestions")[0]["query"],
+            {"limit": "5", "min_rows": "2"},
+        )
+        self.assertIn("540 uncategorized", out)
+        self.assertIn("12 lines without a receiver name", out)
+        self.assertIn("1. Swisslos: 3 lines", out)
+        self.assertIn("-300.00 CHF", out)
+        self.assertIn("category: Food", out)
+        self.assertIn("2. Mystery Shop", out)
+        self.assertIn("UNSURE, no category proposed", out)
+        self.assertIn("Fun (2)", out)
+        self.assertIn("2 hand-set (never changed)", out)
+        self.assertIn(f"diff_hash {RHASH}", out)
+        self.assertIn("wait for a clear yes", out)
+
+    def test_save_rule_needs_the_gate_a_request_id_and_a_category(self):
+        (self.t / "gate").write_text("deny\n")
+        self.assertIn(
+            "write gate", self.fails("save_rule", request_id="s1", pattern="Swisslos", category="Food")
+        )
+        (self.t / "gate").write_text("allow\n")
+        self.assertIn("request_id is required", self.fails("save_rule", pattern="Swisslos", category="Food"))
+        self.assertIn("category", self.fails("save_rule", request_id="s1", pattern="Swisslos"))
+        self.assertEqual(self.stub.calls("POST", "/api/agent/rules"), [])
+
+    def test_save_rule_defaults_to_one_exact_receiver_and_says_old_rows_are_untouched(self):
+        out = self.ok("save_rule", request_id="s2", pattern="Swisslos", category="Food")
+        (c,) = self.stub.calls("POST", "/api/agent/rules")
+        self.assertEqual(c["headers"]["x-api-key"], WRITE_KEY)
+        self.assertRegex(c["headers"]["idempotency-key"], r"^fpmcp-[0-9a-f]{48}$")
+        self.assertEqual(
+            c["json"],
+            {
+                "match_field": "counterparty_name",
+                "match_type": "equals",
+                "pattern": "Swisslos",
+                "category_id": CAT_FOOD,
+            },
+        )
+        self.assertIn("no old line changed", out)
+        self.assertIn("apply_rule", out)
+        self.assertIn("Undo token undo-", out)
+
+    def test_the_gates_refusal_reaches_the_assistant(self):
+        self.stub.routes[("POST", "/api/agent/rules")] = (
+            400, {"detail": "Rule refused: 'TWINT' is a payment channel or generic bank wording"}, {}
+        )  # fmt: skip
+        out = self.fails(
+            "save_rule", request_id="s3", pattern="TWINT", category="Food", match_field="description"
+        )
+        self.assertIn("payment channel", out)
+
+    def test_apply_rule_needs_gate_request_id_and_the_previewed_hash(self):
+        (self.t / "gate").write_text("deny\n")
+        self.assertIn(
+            "write gate", self.fails("apply_rule", request_id="a1", rule_id="rule0001", diff_hash=RHASH)
+        )
+        (self.t / "gate").write_text("allow\n")
+        self.assertIn("request_id is required", self.fails("apply_rule", rule_id="rule0001", diff_hash=RHASH))
+        self.assertIn("diff_hash", self.fails("apply_rule", request_id="a1", rule_id="rule0001"))
+        self.assertIn(
+            "diff_hash", self.fails("apply_rule", request_id="a1", rule_id="rule0001", diff_hash="x" * 64)
+        )
+        self.assertEqual(self.stub.calls("POST", "/api/agent/rules/rule0001/apply"), [])
+
+    def test_apply_rule_sends_hash_scope_and_idempotency_key_logs_ids_and_journals_undo(self):
+        out = self.ok("apply_rule", request_id="a2", rule_id="rule0001", diff_hash=RHASH, include_auto=False)
+        (c,) = self.stub.calls("POST", "/api/agent/rules/rule0001/apply")
+        self.assertEqual(c["json"], {"diff_hash": RHASH, "include_auto": False})
+        self.assertEqual(c["headers"]["x-api-key"], WRITE_KEY)
+        self.assertIn("3 changed", out)
+        self.assertIn("2 hand-set lines left as they were", out)
+        self.assertIn("Undo token undo-", out)
+        log = (
+            (self.t / "state" / "audit.log").read_text() if (self.t / "state" / "audit.log").exists() else ""
+        )
+        self.assertNotIn("Swisslos", log)
+        self.assertNotIn("Food", log)
+        token = out.split("Undo token ")[1].split(":")[0]
+        self.stub.routes[("POST", "/api/agent/undo")] = {
+            "action": "rule.apply",
+            "restored": 3,
+            "refused": 0,
+            "rows": [],
+        }
+        self.assertIn("3 restored", self.ok("undo", token=token))
+
+    def test_a_409_from_a_changed_preview_tells_to_preview_again(self):
+        self.stub.routes[("POST", "/api/agent/rules/rule0001/apply")] = (
+            409, {"detail": "The lines this rule would change are not the ones previewed"}, {}
+        )  # fmt: skip
+        out = self.fails("apply_rule", request_id="a3", rule_id="rule0001", diff_hash=RHASH)
+        self.assertIn("not the ones previewed", out)
+
+    def test_every_new_tool_tells_the_assistant_the_safety_steps(self):
+        for name in ("save_rule", "apply_rule"):
+            d = m.BY_NAME[name].description
+            self.assertIn("clear yes", d)
+            self.assertIn("write gate", d)
+        self.assertIn("NEVER changed", m.BY_NAME["preview_rule"].description)
+        self.assertIn(
+            "never change",
+            m.BY_NAME["apply_rule"].description.replace("NEVER", "never").replace("changed", "change"),
+        )
+        self.assertIn("clear yes", m.BY_NAME["categorize"].description)
+        self.assertFalse(m.BY_NAME["preview_rule"].write)
+        self.assertFalse(m.BY_NAME["suggest_rules"].write)
+        self.assertTrue(m.BY_NAME["save_rule"].write and m.BY_NAME["apply_rule"].write)
+
+    def test_a_rule_the_gate_would_refuse_today_is_flagged_in_the_rules_list(self):
+        self.stub.routes[("GET", "/api/agent/rules")] = page(
+            [{**RULE, "problems": ["'TWINT' is a payment channel"]}]
+        )
+        self.assertIn("TOO BROAD", self.ok("rules"))
 
 
 class Protocol(Base):

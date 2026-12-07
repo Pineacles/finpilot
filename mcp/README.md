@@ -35,7 +35,11 @@ no write key is configured.
 | `edit_transaction` | write | Category (or `clear_category`), notes or merchant of one transaction |
 | `delete_transactions` | write | Soft delete, at most 25 per call |
 | `resolve_review` | write | One of an item's own allowed actions (restore, dismiss, move to booked, swap match, assign account) |
-| `create_rule`, `update_rule`, `delete_rule` | write | Categorization rules (delete is soft) |
+| `create_rule`, `update_rule`, `delete_rule` | write | Categorization rules (delete is soft). FinPilot refuses a rule on a payment channel (TWINT, Kartenzahlung, Apple Pay, Zahlung...) or one that would catch more than one receiver |
+| `suggest_rules` | read | The uncategorized lines grouped by receiver, one strict rule proposed per receiver with its preview; a receiver without a clear category is marked UNSURE and gets none. Writes nothing |
+| `preview_rule` | read | What a draft (or saved) rule would catch among the old lines: uncategorized, auto-categorized and hand-set (never changed), samples, receivers, whether the gate refuses it, and a `diff_hash`. Writes nothing |
+| `save_rule` | write | Saves one strict rule for one receiver, after the preview and the user's yes. Changes no old line |
+| `apply_rule` | write | Files the old uncategorized and auto-categorized lines under a saved rule's category (the preview's `diff_hash` required, 409 when anything changed); hand-set lines are never changed; undoable for 24 hours |
 | `import_statement` | write | Import a statement file from the import directory |
 | `check_mail` | write | Poll the mailbox now |
 | `portfolio_import_commit`, `portfolio_import_undo` | write | Import a broker export as one batch, and remove that batch |
@@ -150,6 +154,15 @@ text written for a model to read.
 amount per period, not per month, so a change applies from now on. At most 60 lines, amounts 0 to 1,000,000.
 The preview's `diff_hash` binds the user, the exact lines and the amounts they start from; send the same
 `changes` and `diff_hash` to `budget_apply`. The log keeps ids and counts only, never amounts or names.
+
+## Categorizing with rules
+
+`suggest_rules` finds receivers with uncategorized lines and proposes one rule each; `preview_rule` shows what
+one rule would catch; `save_rule` stores it; `apply_rule` files the old lines. Show the user the preview before
+each write and wait for a clear yes. A rule names one receiver (the exact `counterparty_name` or the IBAN), never a
+payment channel, and FinPilot refuses one that catches more than `RULE_MAX_COUNTERPARTIES` receivers (default 1).
+Lines whose category the user set are never changed. See `docs/lili-categorize.md` for how an assistant host opens
+the write gate for such a batch.
 
 ## Limits to know
 
