@@ -26,10 +26,23 @@ _price_cache: dict[str, dict[str, Any]] = {}
 CACHE_TTL = 30  # 30 seconds: frequent enough for live feel without hammering Yahoo
 
 
-def _parse_quote(ticker: str, meta: dict[str, Any]) -> dict[str, Any]:
+def _previous_session_close(meta: dict[str, Any], closes: list[Any] | None) -> Decimal:
+    """The close of the session before the last one in the chart.
+
+    `chartPreviousClose` is the close BEFORE the chart's range, so on a five-day chart it is a
+    week old and the "day" change would be a five-day change. The daily closes name the real
+    previous session; the meta fields are only the fallback when there is one session or none.
+    """
+    sessions = [c for c in (closes or []) if c is not None]
+    if len(sessions) >= 2:
+        return to_decimal(sessions[-2])
+    return to_decimal(meta.get("previousClose") or meta.get("chartPreviousClose") or 0)
+
+
+def _parse_quote(ticker: str, meta: dict[str, Any], closes: list[Any] | None = None) -> dict[str, Any]:
     raw_ccy = meta["currency"]
     raw_price = to_decimal(meta["regularMarketPrice"])
-    raw_prev = to_decimal(meta.get("chartPreviousClose", meta.get("previousClose", 0)))
+    raw_prev = _previous_session_close(meta, closes)
 
     # Normalize subunit currencies (e.g. GBp pence -> GBP, divide price by 100)
     price, currency = normalize_price(raw_price, raw_ccy)
@@ -72,7 +85,9 @@ async def _fetch_live_quote(ticker: str) -> dict[str, Any] | None:
         if resp.status_code != 200:
             logger.warning("Yahoo quote failed for %s: %s", ticker, resp.status_code)
             return None
-        return _parse_quote(ticker, resp.json()["chart"]["result"][0]["meta"])
+        result = resp.json()["chart"]["result"][0]
+        quote = (result.get("indicators") or {}).get("quote") or [{}]
+        return _parse_quote(ticker, result["meta"], quote[0].get("close"))
     except Exception as e:
         logger.error("Yahoo quote error for %s: %s", ticker, describe_error(e))
         return None

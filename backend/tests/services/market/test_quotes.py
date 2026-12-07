@@ -144,3 +144,53 @@ async def test_failure_log_does_not_leak_the_request_url(caplog):
 
     assert "abc123" not in caplog.text
     assert "token" not in caplog.text
+
+
+def _five_days(closes: list[float | None], before_range: float) -> dict:
+    """A range=5d chart: chartPreviousClose is the close BEFORE the five days, not yesterday's."""
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "currency": "USD",
+                        "regularMarketPrice": closes[-1],
+                        "chartPreviousClose": before_range,
+                        "shortName": "Test Corp",
+                    },
+                    "indicators": {"quote": [{"close": closes}]},
+                }
+            ]
+        }
+    }
+
+
+async def test_one_day_change_is_against_the_previous_session_not_the_range_start():
+    payload = _five_days([295.16, 299.98, 291.63, 291.71, 285.39], before_range=274.96)
+    with respx.mock() as router:
+        router.get(CHART + "GOOGL").mock(return_value=httpx.Response(200, json=payload))
+        quote = await prices.get_quote("GOOGL")
+
+    assert quote is not None
+    assert quote["prev_close"] == Decimal("291.71")
+    assert round(quote["change_pct"], 2) == Decimal("-2.17")
+
+
+async def test_one_day_change_skips_sessions_without_a_close():
+    payload = _five_days([16.77, 15.47, None, 15.33], before_range=17.85)
+    with respx.mock() as router:
+        router.get(CHART + "XIACY").mock(return_value=httpx.Response(200, json=payload))
+        quote = await prices.get_quote("XIACY")
+
+    assert quote is not None
+    assert quote["prev_close"] == Decimal("15.47")
+
+
+async def test_one_day_change_falls_back_to_the_chart_previous_close_with_one_session():
+    payload = _five_days([100.0], before_range=98.0)
+    with respx.mock() as router:
+        router.get(CHART + "NEW").mock(return_value=httpx.Response(200, json=payload))
+        quote = await prices.get_quote("NEW")
+
+    assert quote is not None
+    assert quote["prev_close"] == Decimal("98")
