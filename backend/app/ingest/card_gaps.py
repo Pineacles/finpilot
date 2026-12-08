@@ -126,19 +126,31 @@ async def recompute(db: AsyncSession, user_id: str, card: Account) -> None:
         (r for r in others if r.kind == "settlement" and r.amount > ZERO and not covered(_day(r))),
         key=lambda r: (_day(r), str(r.id)),
     )
-    cancelled = ZERO  # what placeholders after the last bill already took off the payments
+    # After the last bill the balance is known on its last day (its closing balance); with no bill
+    # at all it is the card's opening balance. From there: the other lines since, and the payments
+    # already looked at, less what their placeholders took off again.
+    start = spans[-1].closing if spans else (card.opening_balance or ZERO)
+    payment_ids = {id(r) for r in payments}
+    paid_since = ZERO
     for leg in payments:
         day = _day(leg)
         unknown = leg.amount
         if last_end is None or day > last_end:
-            # After the last bill (or with no bill) the ledger is all that is known: the payment
-            # pays what the ledger says is owed, and only what goes beyond it paid for spending
-            # no line shows yet.
-            balance = (card.opening_balance or ZERO) + cancelled
-            balance += sum((r.amount for r in others if r is not leg and _day(r) <= day), ZERO)
-            owed = max(-balance, ZERO)
+            # The payment pays what the ledger says is owed, and only what goes beyond it paid for
+            # spending no line shows yet.
+            since = sum(
+                (
+                    r.amount
+                    for r in others
+                    if id(r) not in payment_ids
+                    and _day(r) <= day
+                    and (last_end is None or _day(r) > last_end)
+                ),
+                ZERO,
+            )
+            owed = max(-(start + since + paid_since), ZERO)
             unknown = max(leg.amount - owed, ZERO)
-            cancelled -= unknown
+            paid_since += leg.amount - unknown
         if unknown > ZERO:
             desired[f"{PAYMENT_PREFIX}{leg.id}"] = Want(
                 leg.status, day, day if leg.status == "booked" else None, -unknown

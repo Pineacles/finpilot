@@ -152,10 +152,17 @@ async def test_creating_and_pairing_the_card_does_not_move_net_worth(db, user_id
     await run_import(db, user_id, pdf(bill_march()), "march.pdf")
     after = await nw(db, user_id)
     owed = {  # what the card adds: its balance on each day, the bank payments are not counted twice
-        "2026-02-13": D("0"), "2026-02-14": D("-100"), "2026-02-17": D("-120"), "2026-03-02": D("-145"),
-        "2026-03-06": D("-45"), "2026-03-11": D("-60"), "2026-03-14": D("-62"), "2026-04-02": D("-62"),
-        "2026-05-05": D("-62"), "2026-05-20": D("-62"),
-    }  # fmt: skip
+        "2026-02-13": D("0"),
+        "2026-02-14": D("-100"),
+        "2026-02-17": D("-120"),
+        "2026-03-02": D("-145"),
+        "2026-03-06": D("-45"),
+        "2026-03-11": D("-60"),
+        "2026-03-14": D("-62"),
+        "2026-04-02": D("0"),
+        "2026-05-05": D("0"),
+        "2026-05-20": D("0"),
+    }  # fmt: skip  (the April payment pays the 62 the March bill closed with; later ones owe nothing new)
     for day, expected in owed.items():
         assert after[day] - before[day] == expected, day
     for day, value in before.items():  # before the bill's own period only the bank's payments exist
@@ -494,7 +501,8 @@ async def test_the_gap_note_lists_unbilled_months_and_drops_them_when_the_bill_a
         r for r in await live_rows(db, card.id) if r.source == "derived" and r.kind == "adjustment"
     ]
     assert before and sum(before.values()) == sum((-r.amount for r in placeholders if r.amount < 0), D(0))
-    assert before.get("2026-04") == D("62.00")  # the April payment has no bill yet
+    assert "2026-04" not in before  # the April payment pays what the March bill closed with
+    assert before.get("2026-05") == D("30.00")  # the May payment paid for spending no bill shows yet
 
     await run_import(db, user_id, pdf(bill_april()), "april.pdf")
     after = dict(await card_gap_summary.not_itemised_by_month(db, user_id))
@@ -506,7 +514,8 @@ async def test_the_gap_note_is_per_user_and_endpoint_lists_it(db, auth_client):
     await run_import(db, auth_client.user.id, bank_file(), account_id=bank.id)
     await run_import(db, auth_client.user.id, pdf(bill_march()), "march.pdf")
     rows = (await auth_client.get("/api/dashboard/card-gaps")).json()
-    assert {"month": "2026-04", "amount": 62.0} in rows
+    assert {"month": "2026-05", "amount": 30.0} in rows
+    assert all(r["month"] != "2026-04" for r in rows)  # April's payment paid the March bill
 
 
 # --------------------------------------------------------------------------- payments after the last bill
