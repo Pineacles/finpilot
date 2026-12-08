@@ -79,7 +79,7 @@ DIRECT_CATEGORY_MAP = {
 }
 
 FUZZY_THRESHOLD = 80  # Minimum fuzz ratio for a merchant match
-CLASSIFIER_MIN_CONFIDENCE = 0.6
+CLASSIFIER_MIN_CONFIDENCE = 0.8  # a guess must be nearly sure: an open line is better than a wrong one
 
 # Legacy method names (kept for callers and tests) and the `category_source` each one stores.
 SOURCE_BY_METHOD = {
@@ -237,6 +237,7 @@ class Categorizer:
         self._patterns = patterns
         self._rules = explicit_rules
         self._categories = categories  # name -> id
+        self._types: dict[str, str] = {}  # id -> income | expense | transfer (empty: not checked)
         self.hits: list[CategorizationRule] = []
 
     @classmethod
@@ -246,16 +247,28 @@ class Categorizer:
         )
         patterns = await load_patterns(db, user_id, [m.id for m in merchants])
         explicit = await rules.list_rules(db, user_id, standalone_only=True)
-        categories = {
-            name: cid
-            for cid, name in (
-                await db.execute(select(Category.id, Category.name).where(Category.user_id == user_id))
-            ).all()
-        }
-        return cls(user_id, merchants, patterns, explicit, categories)
+        rows = (
+            await db.execute(
+                select(Category.id, Category.name, Category.type).where(Category.user_id == user_id)
+            )
+        ).all()
+        categories = {name: cid for cid, name, _ in rows}
+        made = cls(user_id, merchants, patterns, explicit, categories)
+        made._types = {cid: kind for cid, _, kind in rows}
+        return made
 
     def _category(self, name: str) -> str | None:
         return self._categories.get(name)
+
+    def _fits_direction(self, category_id: str, amount: Decimal) -> bool:
+        """A guess never files money going out under an income category, or money coming in under
+        an expense: the direction of a line is a fact, the guess is not."""
+        kind = self._types.get(category_id)
+        if kind == "income":
+            return amount > 0
+        if kind == "expense":
+            return amount < 0
+        return True
 
     async def categorize(
         self,
@@ -390,7 +403,7 @@ class Categorizer:
 
         # 4. The user's classifier model
         cat_id, _cat_name, confidence = classifier.predict(self.user_id, merchant_name, description, amount)
-        if cat_id and confidence >= CLASSIFIER_MIN_CONFIDENCE:
+        if cat_id and confidence >= CLASSIFIER_MIN_CONFIDENCE and self._fits_direction(cat_id, amount):
             return Categorization(cat_id, merchant_name, "classifier", float(confidence))
 
         # 5. Uncategorized: the optional AI step or manual review follows

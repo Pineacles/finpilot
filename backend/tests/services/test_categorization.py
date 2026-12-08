@@ -534,3 +534,14 @@ async def test_history_copies_only_what_a_person_or_a_rule_decided(db, user_id):
     await db.flush()
     chosen = await categorizer.categorize(db, description="Zorblat Quux", amount=Decimal("-12"))
     assert (chosen.method, chosen.category_id) == ("history", supermarket.id)
+
+
+async def test_a_guess_never_files_money_going_out_as_income(db, user_id):
+    await seed_merchants(db, user_id)
+    categorizer = await Categorizer.load(db, user_id)
+    income = await _category(db, user_id, "Income")
+    fuel = await _category(db, user_id, "Fuel")
+    assert not categorizer._fits_direction(income.id, Decimal("-10"))
+    assert categorizer._fits_direction(income.id, Decimal("10"))
+    assert not categorizer._fits_direction(fuel.id, Decimal("10"))
+    assert categorizer._fits_direction(fuel.id, Decimal("-10"))
