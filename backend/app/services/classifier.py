@@ -35,7 +35,9 @@ logger = logging.getLogger(__name__)
 # /tmp, which gets wiped on reboot and is world-readable on shared hosts.
 _DEFAULT_LOCAL_MODEL_DIR = Path(__file__).resolve().parent.parent.parent / ".local" / "models"
 MODEL_DIR = Path(os.environ.get("CLASSIFIER_MODEL_DIR") or _DEFAULT_LOCAL_MODEL_DIR)
-TRAINING_SOURCES = ("user", "agent", "rule", "trip", "card")  # see categorization.TRUSTED_SOURCES
+# See categorization.TRUSTED_SOURCES. Without "trip": a confirmed trip files everything bought on
+# it under Travel, which says where the money was spent, not what the merchant sells.
+TRAINING_SOURCES = ("user", "agent", "rule", "card")
 MIN_SAMPLES = 50  # Minimum categorized transactions before training
 MIN_SAMPLES_PER_CLASS = 3  # Minimum samples per category to include
 

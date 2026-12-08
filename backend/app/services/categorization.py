@@ -96,9 +96,8 @@ TRUSTED_SOURCES = (
     CategorySource.USER.value,
     CategorySource.AGENT.value,
     CategorySource.RULE.value,
-    CategorySource.TRIP.value,
     CategorySource.CARD.value,
-)
+)  # not "trip": Travel on a trip says where the money was spent, not what the merchant sells
 
 
 def normalize_description(raw: str) -> dict[str, str | None]:

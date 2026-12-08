@@ -21,6 +21,9 @@ async def run(ctx: Context, args: argparse.Namespace) -> int:
         return 0
     if args.apply and not args.undo_file:
         raise CliError("--apply needs --undo-file, the file the state before is written to")
+    # The model first: one trained on earlier guesses would repeat them in this very run.
+    before = await classifier.train_classifier(ctx.db, user.id)
+    ctx.say(f"classifier before the run: {before.get('status')}")
     result = await recategorize.rerun(ctx.db, user.id, apply=args.apply)
     verb = "changed" if args.apply else "would change"
     ctx.say(
