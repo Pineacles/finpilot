@@ -377,7 +377,9 @@ async def test_suggestions_page_and_filter(db, agent_client):
     assert [p["receiver"] for p in many["items"]] == ["Alpha Shop", "Beta Shop"]
 
 
-async def test_suggestions_for_spelling_variants_use_a_prefix_that_still_names_one_receiver(db, agent_client):
+async def test_spelling_variants_fall_back_to_equals_when_the_prefix_would_catch_another_receiver(
+    db, agent_client
+):
     client = await agent_client("read")
     uid = client.user.id
     bank = await helpers.account(db, uid)
@@ -390,9 +392,47 @@ async def test_suggestions_for_spelling_variants_use_a_prefix_that_still_names_o
     by = {x["receiver"]: x for x in page["items"]}
     assert len(by) == 2  # Bern is another receiver, the digits do not make one
     (variant,) = [x for k, x in by.items() if k.startswith("Coffee Corner") and x["uncategorized_rows"] == 2]
-    assert variant["rule"]["match_type"] == "prefix" and variant["rule"]["pattern"] == "Coffee Corner"
-    # the prefix would also catch Bern: the preview says so and the proposal is not offered as ok
-    assert variant["preview"]["counterparty_count"] == 2 and variant["rule_ok"] is False
+    # the prefix "Coffee Corner" would also catch Bern, so the rule names the commonest spelling exactly
+    assert variant["rule"]["match_type"] == "equals"
+    assert variant["rule"]["pattern"] in ("Coffee Corner 12", "Coffee Corner 7")
+    assert variant["preview"]["counterparty_count"] == 1
+
+
+async def test_spelling_variants_of_a_receiver_nobody_else_shares_keep_the_prefix_rule(db, agent_client):
+    client = await agent_client("read")
+    uid = client.user.id
+    bank = await helpers.account(db, uid)
+    for n in ("Bakery Muster 12", "Bakery Muster 7"):
+        await helpers.txn(db, uid, bank, "-4", merchant=n, counterparty_name=n)
+    await helpers.txn(db, uid, bank, "-4", merchant="Garage Beispiel", counterparty_name="Garage Beispiel")
+    page = (await client.get("/api/agent/rules/suggestions")).json()
+    (variant,) = [x for x in page["items"] if x["receiver"].startswith("Bakery Muster")]
+    assert variant["rule"]["match_type"] == "prefix" and variant["rule"]["pattern"] == "Bakery Muster"
+    assert variant["preview"]["counterparty_count"] == 1 and variant["covers_all_rows"] is True
+
+
+async def test_a_receiver_behind_google_is_named_by_what_was_bought_not_by_the_intermediary(db, agent_client):
+    client = await agent_client("read")
+    uid = client.user.id
+    bank = await helpers.account(db, uid)
+    fun = await helpers.category(db, uid, "Fun")
+    spellings = ("GOOGLE *Photo Vault Plus", "Google Photo Vault Plus")
+    for n in spellings:  # counterparty_name stays empty, the text is in merchant_raw
+        await helpers.txn(db, uid, bank, "-5", merchant=n, merchant_raw=n)
+    for n in spellings:  # hand-filed history of the same receiver, so there is a category to propose
+        await helpers.txn(
+            db, uid, bank, "-5", merchant=n, merchant_raw=n, category_id=fun.id, category_source="user"
+        )
+    for n in ("Google One", "Google Music Club", "Google Word Trainer", "GOOGLE *Another App"):
+        for _ in range(2):
+            await helpers.txn(db, uid, bank, "-3", merchant=n, merchant_raw=n)
+    page = (await client.get("/api/agent/rules/suggestions")).json()
+    (bubble,) = [x for x in page["items"] if "Photo Vault" in x["receiver"]]
+    assert bubble["uncategorized_rows"] == 2
+    assert bubble["rule"]["match_field"] == "merchant_raw"
+    assert bubble["rule"]["match_type"] == "contains" and bubble["rule"]["pattern"] == "Photo Vault Plus"
+    assert bubble["problems"] == [] and bubble["rule_ok"] is True and bubble["covers_all_rows"] is True
+    assert bubble["preview"]["counterparty_count"] == 1
 
 
 async def test_suggestions_need_a_key(client):

@@ -21,6 +21,8 @@ const CATEGORY_BY: Record<string, string> = {
   classifier: "Finpilot guessed this category.",
   ai: "An AI model suggested this category.",
   agent: "Your assistant set this category.",
+  card: "Your card issuer printed this category on the statement.",
+  trip: "A trip you confirmed set this category.",
 };
 
 const MONTH = new Intl.DateTimeFormat("en-CH", { month: "long", timeZone: "Europe/Zurich" });

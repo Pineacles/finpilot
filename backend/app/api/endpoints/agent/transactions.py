@@ -51,7 +51,7 @@ async def list_transactions(
         Query(description="true: only rows whose amount is an estimate; false: only exact amounts"),
     ] = None,
     category_source: Annotated[
-        Literal["rule", "merchant", "history", "classifier", "ai", "agent", "user"] | None,
+        Literal["rule", "merchant", "history", "classifier", "ai", "agent", "user", "card"] | None,
         Query(description="Who set the category"),
     ] = None,
     counted: Annotated[

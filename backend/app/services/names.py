@@ -107,6 +107,8 @@ def _how(row: _Row, exact: bool) -> str:
         return "rule"
     if source in (CategorySource.AI.value, CategorySource.AGENT.value):
         return "ai"
+    if source == CategorySource.CARD.value:
+        return "exact"
     if source == CategorySource.MERCHANT.value:
         return "exact" if exact else "loose"
     return "loose"  # history, classifier

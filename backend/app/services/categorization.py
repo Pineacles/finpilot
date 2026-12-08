@@ -4,11 +4,17 @@ Layers, in priority order:
 
 0. Explicit rules (`categorization_rules` without a merchant): first match by priority wins and
    can set a category and/or a transaction kind.
-1. Merchant database: exact pattern, then fuzzy match against merchant names and patterns.
-2. Keywords: person-to-person TWINT, incoming money, "Verguetung", Swiss transaction types.
-3. History: the same merchant name was categorized before.
-4. The user's own classifier model (trained by a job, never inline).
-5. Nothing: the row stays uncategorized for the optional AI step or manual review.
+1. Money movement: a card issuer collecting its bill or a remittance is a transfer, not spending.
+2. The card issuer's own category when it is decisive ("Taxis", "Tankstellen"; `descriptor`).
+3. Merchant database: exact pattern, then fuzzy match against merchant names and patterns. A line
+   bought THROUGH an intermediary ("PAYPAL *STEAM GAMES") is matched on what was bought: the entry
+   for the intermediary itself never decides it.
+4. The card issuer's category when it is only a hint ("Digitalprodukte, Games").
+5. Keywords: person-to-person TWINT, incoming money, "Verguetung", Swiss transaction types.
+6. History: the same merchant name was categorized before BY A PERSON OR A RULE. An automatic
+   category is never evidence for the next one (a wrong guess would repeat itself).
+7. The user's own classifier model (trained by a job on the same trusted lines, never inline).
+8. Nothing: the row stays uncategorized for the optional AI step or manual review.
 
 `Categorizer` loads the user's merchants, patterns, rules and category names once, so a file with
 thousands of lines does not repeat those queries per line.
@@ -22,14 +28,14 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from thefuzz import fuzz
 
 from app.models.categorization import CategorizationRule, Category, Merchant
 from app.models.enums import CategorySource
 from app.models.ledger import Transaction
-from app.services import classifier, rules
+from app.services import classifier, descriptor, rules
 from app.services.merchant_patterns import load_patterns
 
 logger = logging.getLogger(__name__)
@@ -82,7 +88,17 @@ SOURCE_BY_METHOD = {
     "keyword": CategorySource.RULE.value,
     "history": CategorySource.HISTORY.value,
     "classifier": CategorySource.CLASSIFIER.value,
+    "card": CategorySource.CARD.value,
 }
+# Whose categories count as evidence for history and for training: a person's choice, a rule the
+# person approved, or the card issuer's own category. Never a guess of this chain.
+TRUSTED_SOURCES = (
+    CategorySource.USER.value,
+    CategorySource.AGENT.value,
+    CategorySource.RULE.value,
+    CategorySource.TRIP.value,
+    CategorySource.CARD.value,
+)
 
 
 def normalize_description(raw: str) -> dict[str, str | None]:
@@ -280,13 +296,35 @@ class Categorizer:
             self.hits.append(hit)
             return Categorization(hit.category_id, merchant_name, "rule", 1.0, kind=hit.set_kind)
 
-        # 1. Merchant DB
+        # 1. Money movement: the bill of a card issuer, a remittance. Not a kind of spending.
+        if amount < 0 and (
+            descriptor.is_money_movement(merchant_raw or counterparty)
+            or descriptor.is_money_movement(str(parsed["merchant"]))
+        ):
+            cat = self._category("Transfer")
+            if cat:
+                return Categorization(cat, merchant_name, "keyword", 1.0)
+
+        # 2. The card issuer's own category, when it leaves no doubt.
+        card = descriptor.card_category_choice(description, self._categories)
+        if card is not None and card[1]:
+            return Categorization(card[0], merchant_name, "card", 0.9)
+
+        # 3. Merchant DB. Through an intermediary, only what was bought counts.
+        via = descriptor.split(merchant_raw or counterparty or str(parsed["merchant"]))
+        merchants = self._merchants
+        if via.intermediary:
+            merchants = [m for m in merchants if not descriptor.is_intermediary_name(m.name)]
         search_text = f"{normalized} {counterparty.lower()}"
-        matched = _fuzzy_match_merchant(self._merchants, self._patterns, search_text)
+        matched = _fuzzy_match_merchant(merchants, self._patterns, search_text)
         if matched:
             return Categorization(
                 matched.default_category_id, matched.name, "merchant_db", 0.95, merchant_id=matched.id
             )
+
+        # 4. The card issuer's category as a hint, when no merchant entry knows better.
+        if card is not None:
+            return Categorization(card[0], merchant_name, "card", 0.7)
 
         # 2a. TWINT with a person name is a transfer to a friend.
         if pm == "twint" and is_person_name(str(parsed["merchant"])):
@@ -326,7 +364,7 @@ class Categorizer:
                 if cat:
                     return Categorization(cat, merchant_name, "keyword", 1.0)
 
-        # 3. History: the same merchant was categorized before
+        # 6. History: the same merchant was categorized before by a person, a rule or the card
         history = (
             await db.execute(
                 select(Transaction.category_id, func.count().label("cnt"))
@@ -335,6 +373,11 @@ class Categorizer:
                         Transaction.user_id == self.user_id,
                         Transaction.merchant == merchant_name,
                         Transaction.category_id.is_not(None),
+                        # no source at all is an older hand-set line: a person's choice
+                        or_(
+                            Transaction.category_source.is_(None),
+                            Transaction.category_source.in_(TRUSTED_SOURCES),
+                        ),
                         Transaction.status != "void",
                     )
                 )

@@ -39,7 +39,8 @@ async def test_value_rises_on_each_payment_day_and_net_worth_does_not_jump(db, u
     assert track.value_on(date(2026, 12, 1)) == 650 and track.basis(date(2026, 12, 1)) == "paid_in"
 
     today = await user_today(db, user_id)
-    series = await stats_trend.net_worth_series(db, user_id, 90)
+    # A window that always reaches back to the payment days, whatever today is.
+    series = await stats_trend.net_worth_series(db, user_id, max(90, (today - date(2026, 9, 1)).days + 1))
     by_date = {p["date"]: p for p in series["points"]}
     before, after = by_date["2026-09-08"], by_date["2026-09-09"]
     assert after["held"] == 150 and after["bank"] == before["bank"] - 150

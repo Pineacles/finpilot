@@ -8,9 +8,12 @@ derived rows (`source = derived`, `kind = adjustment`, merchant "Card spending n
 adjustment is no spending and no income (`stats.counts_in_flow`), but it moves the balance, so:
 
 - **per payment**: each payment credit outside a bill's period (a stand-in for a bank debit, or a
-  real credit) gets a debit of the same amount on the same day and in the same status. The pair
-  cancels, so net worth is exactly what it was before the card existed. This is also all that
-  happens after the last bill, and for a card with no bill at all.
+  real credit) gets a debit on the same day and in the same status. Between and before the bills
+  it is the whole amount: the pair cancels and the gap row below does the rest. After the last
+  bill, and for a card with no bill at all, the payment first pays what the ledger says is owed
+  (the last bill's closing balance, purchases known since): only the part beyond that gets a
+  debit, because only that part paid for spending no line shows. So paying the bill brings the
+  card's debt down on the day the bank books it, not when the next bill is uploaded.
 - **per gap**: where a bill's opening balance is known and the ledger before it does not reach it
   (the periods between two bills, or before the first when the card has an opening balance), one
   booked row on the day before the bill puts the ledger on the bill's opening balance. Together with
@@ -117,14 +120,29 @@ async def recompute(db: AsyncSession, user_id: str, card: Account) -> None:
     def covered(day: dt.date) -> bool:
         return any(s.start <= day <= s.end for s in spans)
 
+    last_end = max((s.end for s in spans), default=None)
     desired: dict[str, Want] = {}
-    for leg in others:
-        if leg.kind != "settlement" or leg.amount <= ZERO or covered(_day(leg)):
-            continue
+    payments = sorted(
+        (r for r in others if r.kind == "settlement" and r.amount > ZERO and not covered(_day(r))),
+        key=lambda r: (_day(r), str(r.id)),
+    )
+    cancelled = ZERO  # what placeholders after the last bill already took off the payments
+    for leg in payments:
         day = _day(leg)
-        desired[f"{PAYMENT_PREFIX}{leg.id}"] = Want(
-            leg.status, day, day if leg.status == "booked" else None, -leg.amount
-        )
+        unknown = leg.amount
+        if last_end is None or day > last_end:
+            # After the last bill (or with no bill) the ledger is all that is known: the payment
+            # pays what the ledger says is owed, and only what goes beyond it paid for spending
+            # no line shows yet.
+            balance = (card.opening_balance or ZERO) + cancelled
+            balance += sum((r.amount for r in others if r is not leg and _day(r) <= day), ZERO)
+            owed = max(-balance, ZERO)
+            unknown = max(leg.amount - owed, ZERO)
+            cancelled -= unknown
+        if unknown > ZERO:
+            desired[f"{PAYMENT_PREFIX}{leg.id}"] = Want(
+                leg.status, day, day if leg.status == "booked" else None, -unknown
+            )
 
     booked: list[tuple[dt.date, Decimal]] = [(_day(r), r.amount) for r in others if r.status == "booked"]
     booked += [(w.date, w.amount) for w in desired.values() if w.status == "booked"]

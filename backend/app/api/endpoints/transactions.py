@@ -35,7 +35,9 @@ async def list_transactions(
     search: str | None = None,
     status: Literal["pending", "booked", "void"] | None = None,
     kind: Literal["regular", "transfer", "settlement", "adjustment"] | None = None,
-    category_source: Literal["rule", "merchant", "history", "classifier", "ai", "agent", "user", "trip"]
+    category_source: Literal[
+        "rule", "merchant", "history", "classifier", "ai", "agent", "user", "trip", "card"
+    ]
     | None = None,
     needs_review: bool | None = None,
     estimated: bool | None = None,

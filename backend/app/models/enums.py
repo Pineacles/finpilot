@@ -58,6 +58,7 @@ class CategorySource(StrEnum):
     AGENT = "agent"
     USER = "user"
     TRIP = "trip"  # set by confirming a trip
+    CARD = "card"  # the card issuer's own category printed on the statement line
 
 
 class NotesSource(StrEnum):

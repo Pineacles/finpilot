@@ -361,7 +361,7 @@ async def test_list_users_and_run_job(db):
     assert job.code == 0 and "session_cleanup: ok" in job.out
 
 
-async def test_every_command_writes_audit(db):
+async def test_every_command_writes_audit(db, tmp_path):
     commands = [
         ["create-user", "--email", EMAIL, "--display-name", "O", "--password-stdin"],
         ["list-users"],
@@ -374,6 +374,7 @@ async def test_every_command_writes_audit(db):
         ["backfill-creditor-refs", "--email", EMAIL],
         ["backfill-instrument-types", "--email", EMAIL],
         ["rebalance-category-colors", "--email", EMAIL],
+        ["recategorize", "--email", EMAIL, "--apply", "--undo-file", str(tmp_path / "undo.json")],
     ]
     expected = [
         "user.create",
@@ -387,6 +388,7 @@ async def test_every_command_writes_audit(db):
         "backfill.creditor_refs",
         "backfill.instrument_types",
         "colors.rebalance",
+        "recategorize.rerun",
     ]
     seen: set[str] = set()
     for argv, action in zip(commands, expected, strict=True):

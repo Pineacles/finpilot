@@ -19,7 +19,7 @@ import joblib
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import SGDClassifier
 from sklearn.pipeline import Pipeline
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.categorization import Category
@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 # /tmp, which gets wiped on reboot and is world-readable on shared hosts.
 _DEFAULT_LOCAL_MODEL_DIR = Path(__file__).resolve().parent.parent.parent / ".local" / "models"
 MODEL_DIR = Path(os.environ.get("CLASSIFIER_MODEL_DIR") or _DEFAULT_LOCAL_MODEL_DIR)
+TRAINING_SOURCES = ("user", "agent", "rule", "trip", "card")  # see categorization.TRUSTED_SOURCES
 MIN_SAMPLES = 50  # Minimum categorized transactions before training
 MIN_SAMPLES_PER_CLASS = 3  # Minimum samples per category to include
 
@@ -75,6 +76,9 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
             and_(
                 Transaction.user_id == user_id,
                 Transaction.category_id.isnot(None),
+                # Only a person's choice, an approved rule or the card issuer's category teaches
+                # the model: its own guesses (and those of the merchant list) would repeat themselves.
+                or_(Transaction.category_source.is_(None), Transaction.category_source.in_(TRAINING_SOURCES)),
                 # Void rows (expired, contradicted or deleted by the user) are not evidence.
                 Transaction.status != TransactionStatus.VOID.value,
                 Transaction.void_reason.is_(None),
@@ -85,6 +89,7 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
 
     if len(rows) < MIN_SAMPLES:
         logger.info(f"Not enough samples to train ({len(rows)}/{MIN_SAMPLES})")
+        remove_model(user_id)  # a model trained on earlier guesses must not keep predicting
         return {
             "status": "skipped",
             "reason": f"Need {MIN_SAMPLES} categorized transactions, have {len(rows)}",
@@ -119,6 +124,7 @@ async def train_classifier(db: AsyncSession, user_id: str) -> dict:
 
     if len(set(filtered_labels)) < 2:
         logger.info("Not enough distinct categories to train classifier")
+        remove_model(user_id)
         return {"status": "skipped", "reason": "Need at least 2 categories with enough samples"}
 
     # Build pipeline

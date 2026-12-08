@@ -52,7 +52,7 @@ from app.schemas.rule_tools import (
     RuleProposal,
     RuleSuggestions,
 )
-from app.services import audit, rule_gate, rules
+from app.services import audit, descriptor, rule_gate, rules
 from app.services.actor import Actor
 from app.services.agent import undo
 from app.services.categorization import exact_pattern_match
@@ -618,8 +618,16 @@ async def suggest(
     )
 
 
-def _group_rule(members: list[Row]) -> tuple[RuleDraft | None, str]:
-    """The strictest rule that covers the receiver's lines, or None and why not."""
+def _group_rule(
+    members: list[Row], rows: Sequence[Row] | None = None, budget: Budget | None = None
+) -> tuple[RuleDraft | None, str]:
+    """The strictest rule that covers the receiver's lines, or None and why not.
+
+    One receiver often has several spellings ("GOOGLE *Photo Vault Plus", "Google Photo Vault Plus").
+    What they share at the start can be the intermediary alone ("Google"), which would catch every
+    other purchase made through it. So with `rows` (all of the user's lines) a wider pattern is
+    only proposed when it catches this receiver and no other; else the rule names the commonest
+    spelling exactly."""
     iban = {m.counterparty_iban.replace(" ", "").upper() for m in members if m.counterparty_iban}
     if (
         len(iban) == 1
@@ -630,6 +638,17 @@ def _group_rule(members: list[Row]) -> tuple[RuleDraft | None, str]:
             RuleDraft(match_field="counterparty_iban", match_type="equals", pattern=next(iter(iban))),
             "IBAN",
         )
+    own_key = members[0].key("counterparty_name") if members else ""
+
+    def only_this_receiver(draft: RuleDraft) -> bool:
+        if rows is None:
+            return True
+        try:
+            matched = match_rows(rows, draft, budget)
+        except MatchTimeout:
+            return False
+        return bool(matched) and all(r.key("counterparty_name") == own_key for r in matched)
+
     for field_name, getter in (
         ("counterparty_name", lambda m: m.counterparty_name),
         ("merchant_raw", lambda m: m.merchant_raw),
@@ -641,9 +660,19 @@ def _group_rule(members: list[Row]) -> tuple[RuleDraft | None, str]:
         top = values.most_common(1)[0][0]
         if len(values) == 1:
             return RuleDraft(match_field=field_name, match_type="equals", pattern=top), field_name
+        wider: list[RuleDraft] = []
         prefix = _common_prefix(list(values)).strip(" -,.*/")
         if len(prefix) >= 4 and rule_gate.distinctive_words(prefix):
-            return RuleDraft(match_field=field_name, match_type="prefix", pattern=prefix), field_name
+            wider.append(RuleDraft(match_field=field_name, match_type="prefix", pattern=prefix))
+        # The same purchase behind differently written intermediaries: what was bought is shared.
+        bought = {descriptor.split(v).merchant.casefold() for v in values}
+        if len(bought) == 1:
+            shared = descriptor.split(top).merchant
+            if len(shared) >= 4 and rule_gate.distinctive_words(shared):
+                wider.append(RuleDraft(match_field=field_name, match_type="contains", pattern=shared))
+        for draft in wider:
+            if only_this_receiver(draft):
+                return draft, field_name
         return RuleDraft(match_field=field_name, match_type="equals", pattern=top), field_name
     return None, ""
 
@@ -693,7 +722,7 @@ def _suggest(
     budget = Budget()
     for key, members in ordered[offset : offset + limit]:
         label = Counter(m.label for m in members).most_common(1)[0][0]
-        draft, basis_field = _group_rule(members)
+        draft, basis_field = _group_rule(members, rows, budget)
         evidence, evidence_rows = _history(key, categorized)
         guess_id: str | None = None
         basis: list[str] = []

@@ -507,3 +507,137 @@ async def test_the_gap_note_is_per_user_and_endpoint_lists_it(db, auth_client):
     await run_import(db, auth_client.user.id, pdf(bill_march()), "march.pdf")
     rows = (await auth_client.get("/api/dashboard/card-gaps")).json()
     assert {"month": "2026-04", "amount": 62.0} in rows
+
+
+# --------------------------------------------------------------------------- payments after the last bill
+
+
+def big_bill() -> vt.Bill:
+    """One purchase and nothing else: the bill closes with 1500.00 owed."""
+    return vt.Bill(
+        bill_date="14.03.2026",
+        previous_date="14.02.26",
+        previous_total=D("0.00"),
+        payments=[],
+        fees=[],
+        purchases=[vt.Purchase("20.02.26", "21.02.26", "Example Grocer, Zurich CH", D("1500.00"))],
+    )
+
+
+def pays(*items: tuple[str, str]) -> bytes:
+    return camt(
+        [pay(day, amount, f"Q{n}") for n, (day, amount) in enumerate(items, start=1)],
+        start="2026-01-01",
+        end="2026-06-30",
+        opening=None,
+    )
+
+
+async def owed(db, card_id) -> Decimal:
+    """What the card's ledger says is owed (negative), the way a balance is taken: opening plus live rows."""
+    card = await db.get(Account, card_id)
+    return (card.opening_balance or D("0")) + sum((r.amount for r in await live_rows(db, card_id)), D("0"))
+
+
+async def placeholder_amounts(db, card_id) -> list[Decimal]:
+    return sorted(
+        r.amount
+        for r in await live_rows(db, card_id)
+        if r.source == "derived" and r.kind == "adjustment" and (r.external_ref or "").startswith("gap:")
+    )
+
+
+async def test_payments_after_the_last_bill_pay_what_is_owed_and_need_no_placeholder(db, user_id):
+    bank = await make_bank(db, user_id)
+    await run_import(
+        db, user_id, pays(("2026-03-20", "-900.00"), ("2026-04-02", "-600.00")), account_id=bank.id
+    )
+    await run_import(db, user_id, pdf(big_bill()), "big.pdf")
+    card = await card_of(db, user_id)
+    assert await placeholder_amounts(db, card.id) == []
+    assert await owed(db, card.id) == D("0.00")
+    # the same end state when the bill arrives first
+    other = "00000000-0000-4000-8000-0000000000b2"
+    await ensure_user(db, other)
+    bank2 = await make_account(
+        db, other, name="Bank", opening_balance=D("1000.00"), opening_balance_date=date(2026, 1, 1)
+    )
+    await run_import(db, other, pdf(big_bill()), "big.pdf")
+    await run_import(
+        db, other, pays(("2026-03-20", "-900.00"), ("2026-04-02", "-600.00")), account_id=bank2.id
+    )
+    card2 = await card_of(db, other)
+    assert await placeholder_amounts(db, card2.id) == []
+    assert await owed(db, card2.id) == D("0.00")
+
+
+async def test_a_payment_beyond_what_is_owed_gets_a_placeholder_for_the_excess_only(db, user_id):
+    bank = await make_bank(db, user_id)
+    await run_import(db, user_id, pays(("2026-03-20", "-2000.00")), account_id=bank.id)
+    await run_import(db, user_id, pdf(big_bill()), "big.pdf")
+    card = await card_of(db, user_id)
+    assert await placeholder_amounts(db, card.id) == [D("-500.00")]  # 2000.00 - 1500.00
+    assert await owed(db, card.id) == D("0.00")
+
+
+async def test_a_payment_pays_only_what_the_earlier_payments_left_owed(db, user_id):
+    bank = await make_bank(db, user_id)
+    await run_import(
+        db, user_id, pays(("2026-03-20", "-1000.00"), ("2026-04-02", "-1000.00")), account_id=bank.id
+    )
+    await run_import(db, user_id, pdf(big_bill()), "big.pdf")
+    card = await card_of(db, user_id)
+    # the first pays 1000.00 of 1500.00; the second pays the remaining 500.00 and 500.00 is unknown
+    assert await placeholder_amounts(db, card.id) == [D("-500.00")]
+    assert await owed(db, card.id) == D("0.00")
+
+
+async def test_a_card_with_no_bill_and_no_purchases_keeps_the_full_placeholder_per_payment(db, user_id):
+    bank = await make_bank(db, user_id)
+    await run_import(db, user_id, bank_file(), account_id=bank.id)
+    card = await make_account(
+        db, user_id, name="Manual card", kind="card", iban=None, institution="viseca", opening_balance=D("0"),
+        opening_balance_date=date(2026, 1, 1),
+    )  # fmt: skip
+    await card_statements.configure_settlement(
+        db, user_id, card.id, settlement_account_id=bank.id, counterparty_ibans=[PAYEE], bills=True
+    )
+    assert await placeholder_amounts(db, card.id) == sorted(
+        -D(a) for a in ("80.00", "100.00", "62.00", "30.00")
+    )
+    assert await owed(db, card.id) == D("0.00")
+
+
+async def test_a_payment_between_two_bills_keeps_the_full_placeholder_and_each_bill_adds_up(db, user_id):
+    bank = await make_bank(db, user_id)
+    may = vt.Bill(
+        bill_date="14.05.2026",
+        previous_date="14.04.26",
+        previous_total=D("0.00"),
+        payments=[],
+        fees=[],
+        purchases=[vt.Purchase("01.05.26", "02.05.26", "Example Kiosk, Bern CH", D("10.00"))],
+    )
+    await run_import(db, user_id, pays(("2026-04-02", "-1500.00")), account_id=bank.id)
+    await run_import(db, user_id, pdf(big_bill()), "big.pdf")
+    await run_import(db, user_id, pdf(may), "may.pdf")
+    card = await card_of(db, user_id)
+    batches = (
+        (
+            await db.execute(
+                select(ImportBatch).where(ImportBatch.account_id == card.id).order_by(ImportBatch.period_end)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # bills a month apart do not touch, so the second is a "gap" batch; each one still adds up by itself
+    assert [b.reconciliation for b in batches] == ["balanced", "gap"]
+    assert [(b.opening_balance, b.closing_balance) for b in batches] == [
+        (D("0.00"), D("-1500.00")),
+        (D("0.00"), D("-10.00")),
+    ]
+    assert D("-1500.00") in await placeholder_amounts(db, card.id)  # the payment between the bills
+    fills = [r for r in await live_rows(db, card.id) if (r.external_ref or "").startswith("gapfill:")]
+    assert [r.amount for r in fills] == [D("1500.00")]  # the gap row puts the ledger on May's opening 0.00
+    assert await owed(db, card.id) == D("-10.00")

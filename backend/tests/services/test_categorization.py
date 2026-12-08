@@ -426,3 +426,111 @@ async def test_seed_adds_charging_and_swisscharge_once_for_an_existing_user(db, 
         .all()
     )
     assert len(cats) == 1 and len(merchants) == 1
+
+
+async def test_a_purchase_through_paypal_is_not_filed_under_paypal(db, user_id):
+    """The merchant list has "PayPal" (Online Shopping). A line that names what was bought through
+    it is decided by that: a known sub-merchant by its entry, an unknown one stays open."""
+    await seed_merchants(db, user_id)
+    categorizer = await Categorizer.load(db, user_id)
+
+    steam = await categorizer.categorize(
+        db,
+        description="- PAYPAL *STEAM GAMES - 15.05.2026",
+        amount=Decimal("-20"),
+        merchant_raw="PAYPAL *STEAM GAMES",
+    )
+    gaming = await _category(db, user_id, "Gaming")
+    assert (steam.method, steam.category_id) == ("merchant_db", gaming.id)
+
+    unknown = await categorizer.categorize(
+        db,
+        description="- PAYPAL *CITY CABS - 17.06.2026",
+        amount=Decimal("-9"),
+        merchant_raw="PAYPAL *CITY CABS",
+    )
+    assert unknown.method == "unmatched" and unknown.category_id is None
+
+
+async def test_the_card_issuers_category_decides_a_taxi_and_only_hints_at_a_game(db, user_id):
+    await seed_merchants(db, user_id)
+    categorizer = await Categorizer.load(db, user_id)
+
+    taxi = await categorizer.categorize(
+        db,
+        description="PAYPAL *CITY CABS, 1234 KR (Taxis)",
+        amount=Decimal("-9"),
+        merchant_raw="PAYPAL *CITY CABS",
+    )
+    rides = await _category(db, user_id, "Taxi & Rides")
+    assert (taxi.method, taxi.source, taxi.category_id) == ("card", "card", rides.id)
+    assert taxi.confidence == pytest.approx(0.9)
+
+    game = await categorizer.categorize(
+        db,
+        description="PAYPAL *PIXELFORGE, 1234 SG (Digitalprodukte, Games)",
+        amount=Decimal("-15"),
+        merchant_raw="PAYPAL *PIXELFORGE",
+    )
+    gaming = await _category(db, user_id, "Gaming")
+    assert (game.method, game.category_id) == ("card", gaming.id)
+    assert game.confidence == pytest.approx(0.7)
+
+    # A merchant entry knows better than a hint, but not better than a decisive category.
+    fuel_shop = await categorizer.categorize(
+        db, description="Migros Zuerich (Tankstellen)", amount=Decimal("-60"), merchant_raw="Migros Zuerich"
+    )
+    fuel = await _category(db, user_id, "Fuel")
+    assert (fuel_shop.method, fuel_shop.category_id) == ("card", fuel.id)
+
+
+async def test_a_card_bill_and_a_remittance_are_transfers_not_spending(db, user_id):
+    await seed_merchants(db, user_id)
+    categorizer = await Categorizer.load(db, user_id)
+    transfer = await _category(db, user_id, "Transfer")
+
+    for description, raw in (
+        ("Cembra Money Bank AG", "Cembra Money Bank AG"),
+        ("Zahlung Money Send - Wise - 08.07.2026 17:19", "Zahlung Money Send - Wise"),
+        ("Wise, London GB (Geldüberweisung)", "Wise"),
+    ):
+        result = await categorizer.categorize(
+            db, description=description, amount=Decimal("-50"), merchant_raw=raw
+        )
+        assert result.category_id == transfer.id, description
+
+
+async def test_history_copies_only_what_a_person_or_a_rule_decided(db, user_id):
+    """An automatic category is not evidence: a wrong guess must not repeat itself."""
+    await seed_merchants(db, user_id)
+    supermarket = await _category(db, user_id, "Supermarket")
+    account = Account(user_id=user_id, name="Konto", kind="bank", currency="CHF")
+    db.add(account)
+    await db.flush()
+
+    def line(source: str) -> Transaction:
+        return Transaction(
+            user_id=user_id,
+            account_id=account.id,
+            status="booked",
+            date=date(2026, 5, 1),
+            booking_date=date(2026, 5, 1),
+            amount=Decimal("-12"),
+            currency="CHF",
+            description="Zorblat Quux",
+            merchant="Zorblat Quux",
+            category_id=supermarket.id,
+            category_source=source,
+            source="manual",
+        )
+
+    db.add(line("classifier"))
+    await db.flush()
+    categorizer = await Categorizer.load(db, user_id)
+    guessed = await categorizer.categorize(db, description="Zorblat Quux", amount=Decimal("-12"))
+    assert guessed.method != "history"
+
+    db.add(line("user"))
+    await db.flush()
+    chosen = await categorizer.categorize(db, description="Zorblat Quux", amount=Decimal("-12"))
+    assert (chosen.method, chosen.category_id) == ("history", supermarket.id)
