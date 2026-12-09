@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { setNavTarget, useNavTarget } from "@/hooks/use-nav-target";
 import { cn } from "@/lib/utils";
 import { SETTINGS_NAV, isActive } from "@/lib/nav";
@@ -26,7 +26,7 @@ export function SettingsTabs() {
             )}
           >
             {active && (
-              <motion.span
+              <m.span
                 layoutId="settings-tab"
                 aria-hidden="true"
                 className="absolute inset-0 -z-10 rounded-[9px] bg-control shadow-[0_1px_2px_rgb(0_0_0/.12),inset_0_1px_0_var(--sheen)]"

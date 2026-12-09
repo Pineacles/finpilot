@@ -2,7 +2,7 @@
 
 import { ViewTransition, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { MotionConfig } from "motion/react";
+import { LazyMotion, MotionConfig } from "motion/react";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -45,6 +45,8 @@ function ShellPrefetch() {
  * Breakpoints: phone under 768, tablet 768 to 1023 (rail), desktop from 1024, content capped at
  * 1320px from 1600.
  */
+const loadMotionFeatures = () => import("./motion-features").then((mod) => mod.default);
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const wide = useMediaQuery("(min-width: 1024px)", true);
   const pathname = usePathname();
@@ -57,6 +59,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <MotionConfig reducedMotion="user">
+    <LazyMotion features={loadMotionFeatures}>
     <TooltipProvider>
       <Toaster>
         <AddSheetProvider>
@@ -102,6 +105,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </AddSheetProvider>
       </Toaster>
     </TooltipProvider>
+    </LazyMotion>
     </MotionConfig>
   );
 }

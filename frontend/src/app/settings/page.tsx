@@ -2,6 +2,7 @@ import { AccountsSection } from "@/components/settings/accounts-section";
 import { AgentKeysSection } from "@/components/settings/agent-keys-section";
 import { AppearanceSection } from "@/components/settings/appearance-section";
 import { AssistantSection } from "@/components/settings/assistant-section";
+import { DataSection } from "@/components/settings/data-section";
 import { MailSection } from "@/components/settings/mail-section";
 import { PlanningSection } from "@/components/settings/planning-section";
 import { SectionNav } from "@/components/settings/section-nav";
@@ -21,6 +22,7 @@ export default function SettingsPage() {
         <AssistantSection />
         <AgentKeysSection />
         <SecuritySection />
+        <DataSection />
         <AppearanceSection />
       </div>
     </div>

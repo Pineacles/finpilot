@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, m as motionEl, useReducedMotion } from "motion/react";
 import { Lightbulb, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -333,7 +333,7 @@ export function BudgetsCard() {
               {list.map((b) => {
                 const { state, pace } = statusOf(b);
                 return (
-                  <motion.li
+                  <motionEl.li
                     key={b.id}
                     layout={reduced ? false : "position"}
                     initial={reduced ? false : { opacity: 0 }}
@@ -362,7 +362,7 @@ export function BudgetsCard() {
                         {b.amount - b.spent >= 0 ? `${amount(b.amount - b.spent)} left` : `${amount(b.spent - b.amount)} over`}
                       </span>
                     </div>
-                  </motion.li>
+                  </motionEl.li>
                 );
               })}
               </AnimatePresence>

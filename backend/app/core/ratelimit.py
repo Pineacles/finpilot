@@ -17,6 +17,9 @@ INGEST_LIMIT = "60/minute"
 # throttled too. Above INGEST_LIMIT so one phone with a valid key never reaches it.
 INGEST_IP_LIMIT = "120/minute"
 PUBLIC_LIMIT = "60/minute"
+# Data export: the CSV reads the filtered ledger, the archive reads everything the user owns.
+EXPORT_LIMIT = "30/hour"
+EXPORT_ARCHIVE_LIMIT = "6/hour"
 
 
 def key_bucket(request: Request) -> str:

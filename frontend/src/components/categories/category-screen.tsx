@@ -3,7 +3,7 @@
 import { Suspense, useMemo } from "react";
 import Link from "next/link";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, Cell, ReferenceLine } from "recharts";
+import dynamic from "next/dynamic";
 import { ArrowLeftRight, BarChart3, ChevronLeft, ListTree, Store } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading } from "@/components/fp/card-heading";
 import { CategoryLink } from "@/components/fp/category-link";
-import { CartesianGrid, ChartFrame, StackTooltipContent, Tooltip, XAxis, YAxis, chartMotion, chartTheme, steadyTooltip } from "@/components/fp/chart";
+import { ChartSkeleton } from "@/components/fp/lazy-chart";
+import { CATEGORY_CHART_CLASS } from "./category-chart-class";
 import { EmptyState } from "@/components/fp/empty-state";
 import { Money } from "@/components/fp/money";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
@@ -36,6 +37,11 @@ import { cn } from "@/lib/utils";
 
 const PAGE = 30;
 const NO_CATEGORIES: ToneCategory[] = [];
+
+const CategoryChart = dynamic(() => import("./category-chart"), {
+  ssr: false,
+  loading: () => <ChartSkeleton chartClassName={CATEGORY_CHART_CLASS} />,
+});
 
 function Figure({ label, value, note, tone }: { label: string; value: React.ReactNode; note?: React.ReactNode; tone?: "loss" | "gain" }) {
   return (
@@ -211,24 +217,7 @@ function Inner({ id }: { id: string }) {
           <CardHeading icon={BarChart3} kind="bank" title={`${d.kind === "income" ? "Earned" : "Spent"} per month`} description={`Last 12 months, ${d.payments} payments. The running month is lighter.`} />
           <CardContent>
             {!hasBars ? <EmptyState icon={BarChart3} title={`Nothing ${kindWord} in this period`} /> : (
-              <ChartFrame
-                config={{ total: { label: d.category.name, color } }}
-                label={`${d.category.name} ${kindWord} per month for the last 12 months, average ${amount(d.monthly_average)} a month.`}
-                rows={rows}
-                columns={[{ key: "longLabel", label: "Month" }, { key: "total", label: `CHF`, numeric: true, format: (v: unknown) => amount(Number(v)) }]}
-                chartClassName="h-[220px] aspect-auto"
-              >
-                <BarChart data={rows} margin={chartTheme.margin} accessibilityLayer>
-                  <CartesianGrid {...chartTheme.grid} />
-                  <XAxis dataKey="label" {...chartTheme.xAxis} interval={0} />
-                  <YAxis {...chartTheme.yAxis} />
-                  <Tooltip cursor={chartTheme.barCursor} {...steadyTooltip} content={<StackTooltipContent series={[{ key: "total", label: d.category.name, color }]} labelKey="longLabel" note={(r) => (r.running ? "so far" : undefined)} />} />
-                  {d.monthly_average > 0 && <ReferenceLine y={d.monthly_average} stroke="var(--foreground)" strokeOpacity={0.45} strokeDasharray="4 4" />}
-                  <Bar dataKey="total" fill={color} radius={chartTheme.bar.radius} {...chartMotion()}>
-                    {rows.map((r) => <Cell key={r.month} fillOpacity={r.running ? 0.5 : 1} />)}
-                  </Bar>
-                </BarChart>
-              </ChartFrame>
+              <CategoryChart rows={rows} name={d.category.name} color={color} kindWord={kindWord} average={d.monthly_average} />
             )}
             <p className="type-caption mt-2 flex items-center gap-1.5 text-muted-foreground"><span className="h-0 w-4 border-t border-dashed border-foreground/50" aria-hidden="true" />Average {amount(d.monthly_average)} a month</p>
           </CardContent>

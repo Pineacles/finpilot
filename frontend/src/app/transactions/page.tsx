@@ -10,6 +10,7 @@ import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { Refreshing } from "@/components/fp/refreshing";
 import { ActivitySkeleton } from "@/components/fp/page-skeletons";
+import { ExportCsvButton } from "@/components/fp/export-csv-button";
 import { PageActions } from "@/components/shell/page-actions";
 import { ActivityList } from "@/components/activity/activity-list";
 import { SelectionProvider } from "@/components/activity/selection";
@@ -182,6 +183,7 @@ function ActivityInner() {
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
       <div className="flex min-w-0 flex-col gap-5">
         <PageActions>
+          <ExportCsvButton query={query} />
           <Button variant="outline" nativeButton={false} render={<Link href="/import" />} aria-label="Import statement">
             <FilePlus2 aria-hidden="true" />
             <span className="max-md:sr-only">Import statement</span>
