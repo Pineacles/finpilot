@@ -295,3 +295,16 @@ async def test_net_worth_ignores_other_users_and_account_snapshots_and_validates
             await auth_client.get("/api/dashboard/stats/net-worth", params={"days": bad})
         ).status_code == 422
     assert (await client.get("/api/dashboard/stats/net-worth")).status_code == 401
+
+
+async def test_spending_by_month_leaves_out_money_out_under_an_income_category(db, auth_client):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    pay = await _cat(db, uid, "Pay", 1, type="income")
+    shop = await _cat(db, uid, "Shop", 2)
+    await _txn(db, uid, bank.id, dt.date(2026, 11, 3), "-40", category_id=shop.id)
+    await _txn(db, uid, bank.id, dt.date(2026, 11, 4), "-25", category_id=pay.id)
+    body = (await auth_client.get("/api/dashboard/stats/spending-by-month", params={"months": 1})).json()
+    nov = body["months"][0]
+    assert [c["name"] for c in nov["categories"]] == ["Shop"] and d(nov["total"]) == 40
+    assert [e["name"] for e in body["legend"]] == ["Shop"]

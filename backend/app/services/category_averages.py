@@ -49,7 +49,7 @@ from app.services import budget_service
 from app.services.stats import (
     SPLIT_JOIN,
     counts_in_flow,
-    is_spending_row,
+    is_spending_line,
     line_category_id,
     line_income,
     line_spend,
@@ -137,7 +137,7 @@ async def _window(db: AsyncSession, user_id: str, months: int) -> Window:
 
 async def _matrix(db: AsyncSession, user_id: str, kind: Kind, win: Window) -> _Matrix:
     amount = line_spend() if kind == "expense" else line_income()
-    direction = is_spending_row() if kind == "expense" else amount > 0
+    direction = is_spending_line() if kind == "expense" else amount > 0
     rows = await db.execute(
         select(
             line_category_id().label("category_id"),
@@ -381,7 +381,7 @@ async def category_detail(
     )
 
     amount = line_spend() if kind == "expense" else line_income()
-    direction = is_spending_row() if kind == "expense" else amount > 0
+    direction = is_spending_line() if kind == "expense" else amount > 0
     merchant_rows = await db.execute(
         select(
             Transaction.merchant,

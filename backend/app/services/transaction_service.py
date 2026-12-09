@@ -55,6 +55,7 @@ class TransactionFilter:
     """
 
     category_id: str | None = None
+    include_children: bool = False  # with `category_id`: also every category below it
     category_name: str | None = None
     account_id: str | None = None
     from_date: date | None = None
@@ -81,7 +82,17 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
         conditions.append(Transaction.status == f.status)
     if f.kind:
         conditions.append(Transaction.kind == f.kind)
-    if f.category_id:
+    if f.category_id and f.include_children:
+        tree = (
+            select(Category.id)
+            .where(Category.id == f.category_id, Category.user_id == user_id)
+            .cte("category_tree", recursive=True)
+        )
+        tree = tree.union_all(
+            select(Category.id).where(Category.parent_id == tree.c.id, Category.user_id == user_id)
+        )
+        conditions.append(Transaction.category_id.in_(select(tree.c.id)))
+    elif f.category_id:
         conditions.append(Transaction.category_id == f.category_id)
     if f.category_name:
         conditions.append(Category.name == f.category_name)
@@ -149,6 +160,9 @@ async def list_transactions(
         search=search,
         include_void=include_void,
     )
+    if f.category_id and f.include_children:
+        # a category of someone else (or none at all) is a 404, not an empty list
+        await get_owned(db, Category, user_id, f.category_id)
     ParentCat = aliased(Category)
     query = (
         select(Transaction, Category, ParentCat)
