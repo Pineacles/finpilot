@@ -170,6 +170,12 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
     return conditions
 
 
+def filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement[bool]]:
+    """The WHERE conditions of a filter, always including `user_id`. The data export reads the same
+    rows the list shows by calling this."""
+    return _filter_conditions(user_id, f)
+
+
 async def list_transactions(
     db: AsyncSession,
     user_id: str,
