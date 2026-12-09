@@ -67,3 +67,26 @@ async def test_downgrade_base_and_upgrade_again(engine: AsyncEngine) -> None:
         await conn.run_sync(upgrade)
         assert await conn.run_sync(_diff) == []
         assert await conn.run_sync(_table_names) == {*Base.metadata.tables, "alembic_version"}
+
+
+async def test_category_date_index_exists_and_revision_0007_reverses(engine: AsyncEngine) -> None:
+    async def index_def(conn) -> str | None:
+        row = await conn.execute(
+            text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_txn_user_category_date'")
+        )
+        found = row.scalar_one_or_none()
+        return None if found is None else str(found)
+
+    async with engine.connect() as conn:
+        definition = await index_def(conn)
+    assert definition is not None
+    assert "(user_id, category_id, date DESC, id DESC)" in definition
+
+    def step(connection: Connection, direction: str) -> None:
+        getattr(command, direction)(alembic_config(connection), "-1" if direction == "downgrade" else "head")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(step, "downgrade")
+        assert await index_def(conn) is None
+        await conn.run_sync(step, "upgrade")
+        assert await index_def(conn) is not None

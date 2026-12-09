@@ -101,6 +101,7 @@ class Transaction(Base):
             "original_currency IS NULL OR original_amount IS NOT NULL", name="original_currency_amount"
         ),
         Index("ix_txn_user_date", "user_id", text("date DESC")),
+        Index("ix_txn_user_category_date", "user_id", "category_id", text("date DESC"), text("id DESC")),
         Index("ix_txn_account_date", "account_id", "date"),
         Index(
             "ix_txn_pending_match",
