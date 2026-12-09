@@ -67,3 +67,10 @@ test("Subscriptions is a nav item, a phone Plan page and has a title", () => {
   assert.equal(titleFor("/subscriptions"), "Subscriptions");
   assert.equal(phoneTitleFor("/subscriptions"), "Plan");
 });
+
+test("Cash flow is a nav item and a phone Plan page", () => {
+  assert.equal(isActive("/cashflow", find(DESKTOP_NAV, "Cash flow")), true);
+  assert.equal(isActive("/cashflow", find(TAB_NAV, "Plan")), true);
+  assert.equal(titleFor("/cashflow"), "Cash flow");
+  assert.equal(phoneTitleFor("/cashflow"), "Plan");
+});

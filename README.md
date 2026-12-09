@@ -40,7 +40,8 @@ the app with invented data, follow the quick start and run the `demo-data` comma
 - **Mail reader**: reads bank and card notification mails over IMAP (any provider) and records the payments; see `docs/mail-reader.md`.
 - **Planning**: monthly and yearly statistics, budgets, savings goals with milestones, recurring
   payment detection with an upcoming-payments view, a subscriptions screen (monthly and yearly cost,
-  price changes, confirm, ignore or mark cancelled; see `docs/subscriptions.md`), and a watchlist.
+  price changes, confirm, ignore or mark cancelled; see `docs/subscriptions.md`), a 30, 60 and 90 day cash-flow projection per account
+  (`docs/cashflow-forecast.md`), and a watchlist.
 - **Everyday tools**: averages per category (usual spending over 3, 6 or 12 months), trips (runs of
   foreign-currency payments kept out of everyday figures), a names check to fix a merchant name once
   for all its lines, move money between your own accounts, loan and purchase scenarios, a review queue

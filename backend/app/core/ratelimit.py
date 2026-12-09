@@ -23,6 +23,8 @@ EXPORT_ARCHIVE_LIMIT = "6/hour"
 # Subscriptions read the ledger of the signed-in user on every call; decisions are writes.
 SUBSCRIPTIONS_LIMIT = "60/minute"
 SUBSCRIPTIONS_WRITE_LIMIT = "30/minute"
+# The projection reads the whole recent ledger of the signed-in user.
+FORECAST_LIMIT = "30/minute"
 
 
 def key_bucket(request: Request) -> str:

@@ -7,6 +7,7 @@ from app.api.endpoints import (
     agent_keys,
     auth,
     cards,
+    cashflow_forecast,
     categorize,
     connectors,
     csv_import,
@@ -111,6 +112,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(names.router)
     app.include_router(export.router)
     app.include_router(subscriptions.router)
+    app.include_router(cashflow_forecast.router)
     app.include_router(docs.router)
     app.include_router(portfolio_sharing.public_router)
     app.include_router(watchlist.router)

@@ -11,7 +11,7 @@ settlements and confirmed-trip payments are left out like everywhere else (`coun
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -64,8 +64,10 @@ class Charge:
 
     date: date
     merchant: str
-    amount: Decimal  # positive: what was paid
+    amount: Decimal  # positive: what was paid (or, for income detection, what was received)
     currency: str
+    category_id: str | None = None
+    account_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,8 @@ class Subscription:
     late: bool  # the next charge is past due
     stopped: bool  # two periods without a charge: probably over
     price_change: PriceChange | None
+    category_id: str | None = None
+    account_id: str | None = None
     status: str = SUGGESTED
     cancelled_on: date | None = None
     charged_after_cancel: bool = False
@@ -132,7 +136,7 @@ def _merge_same_day(charges: list[Charge]) -> list[Charge]:
     by_day: dict[date, Charge] = {}
     for c in sorted(charges, key=lambda c: c.date):
         prev = by_day.get(c.date)
-        by_day[c.date] = c if prev is None else Charge(c.date, c.merchant, prev.amount + c.amount, c.currency)
+        by_day[c.date] = c if prev is None else replace(c, amount=prev.amount + c.amount)
     return list(by_day.values())
 
 
@@ -215,6 +219,8 @@ def detect(charges: list[Charge], today: date) -> list[Subscription]:
                 late=today > nxt + timedelta(days=max(tolerance, LATE_GRACE_DAYS)),
                 stopped=today > nxt + timedelta(days=2 * nominal),
                 price_change=_price_change(run, today),
+                category_id=last.category_id,
+                account_id=last.account_id,
             )
         )
     found.sort(key=lambda s: (-s.monthly_cost, s.key))
@@ -235,21 +241,34 @@ def _apply_state(subs: list[Subscription], states: dict[str, SubscriptionState])
         )
 
 
-async def _charges(db: AsyncSession, user_id: str, today: date) -> list[Charge]:
+async def load_flow(db: AsyncSession, user_id: str, today: date) -> list[Charge]:
+    """Income and spending of the history window, signed: `amount` is negative for money out."""
     rows = await db.execute(
-        select(Transaction.date, Transaction.merchant, Transaction.amount, Transaction.currency).where(
+        select(
+            Transaction.date,
+            Transaction.merchant,
+            Transaction.amount,
+            Transaction.currency,
+            Transaction.category_id,
+            Transaction.account_id,
+        ).where(
             Transaction.user_id == user_id,
             counts_in_flow(),
-            Transaction.amount < 0,
             Transaction.date >= today - timedelta(days=HISTORY_DAYS),
         )
     )
-    return [Charge(d, m or "", -to_decimal(a), c) for d, m, a, c in rows.all()]
+    return [Charge(d, m or "", to_decimal(a), c, cat, acc) for d, m, a, c, cat, acc in rows.all()]
 
 
-async def list_subscriptions(db: AsyncSession, user_id: str) -> list[Subscription]:
-    today = await user_today(db, user_id)
-    subs = detect(await _charges(db, user_id, today), today)
+def spending(flow: list[Charge]) -> list[Charge]:
+    return [replace(c, amount=-c.amount) for c in flow if c.amount < 0]
+
+
+def income(flow: list[Charge]) -> list[Charge]:
+    return [c for c in flow if c.amount > 0]
+
+
+async def apply_decisions(db: AsyncSession, user_id: str, subs: list[Subscription]) -> None:
     states = {
         s.key: s
         for s in (await db.execute(select(SubscriptionState).where(SubscriptionState.user_id == user_id)))
@@ -257,6 +276,12 @@ async def list_subscriptions(db: AsyncSession, user_id: str) -> list[Subscriptio
         .all()
     }
     _apply_state(subs, states)
+
+
+async def list_subscriptions(db: AsyncSession, user_id: str) -> list[Subscription]:
+    today = await user_today(db, user_id)
+    subs = detect(spending(await load_flow(db, user_id, today)), today)
+    await apply_decisions(db, user_id, subs)
     return subs
 
 

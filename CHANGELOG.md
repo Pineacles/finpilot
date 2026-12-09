@@ -7,6 +7,8 @@ everything below is "unreleased" and sits on the `revival` branch.
 
 - Subscriptions screen: recurring charges with monthly and yearly cost, next expected date, price changes and
   confirm, ignore or cancelled decisions (migration 0008).
+- Cash-flow projection: 30, 60 and 90 day balance per account and in total from recurring income,
+  subscriptions and budgets, with the assumptions listed.
 - Average spending per category, a page per category, and the matching agent route and MCP tool.
 - Agent API and MCP adviser tools: recurring payments, goals, loan scenarios, portfolio depth, net worth
   history, money signals, budget preview and apply with a diff hash, category creation.

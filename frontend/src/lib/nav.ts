@@ -7,6 +7,7 @@ import {
   ListChecks,
   ListTree,
   PiggyBank,
+  LineChart,
   Plane,
   Repeat,
   Scale,
@@ -41,6 +42,7 @@ export const DESKTOP_NAV: readonly NavItem[] = [
   { href: "/stats", label: "Statistics", icon: BarChart3, match: ["/stats", "/categories/"] },
   { href: "/averages", label: "Averages", icon: Scale, match: ["/averages"] },
   { href: "/subscriptions", label: "Subscriptions", icon: Repeat, match: ["/subscriptions"] },
+  { href: "/cashflow", label: "Cash flow", icon: LineChart, match: ["/cashflow"] },
 ];
 
 /** The phone tab bar: Home, Activity, (centre Add), Invest, Plan. Plan holds Budgets, Goals and Statistics. */
@@ -48,7 +50,7 @@ export const TAB_NAV: readonly NavItem[] = [
   { href: "/", label: "Home", icon: Home, match: ["/"] },
   { href: "/transactions", label: "Activity", icon: ArrowLeftRight, match: ["/transactions", "/review"], badge: "review" },
   { href: "/portfolio", label: "Invest", icon: TrendingUp, match: ["/portfolio"] },
-  { href: "/budgets", label: "Plan", icon: PiggyBank, match: ["/budgets", "/goals", "/stats", "/averages", "/subscriptions", "/categories/"] },
+  { href: "/budgets", label: "Plan", icon: PiggyBank, match: ["/budgets", "/goals", "/stats", "/averages", "/subscriptions", "/cashflow", "/categories/"] },
 ];
 
 export const SETTINGS_ITEM: NavItem = { href: "/settings", label: "Settings", icon: Settings, match: ["/settings"] };
@@ -85,6 +87,7 @@ export const PAGE_TITLES: Record<string, string> = {
   "/stats": "Statistics",
   "/averages": "Averages",
   "/subscriptions": "Subscriptions",
+  "/cashflow": "Cash flow",
   "/stats/merchants": "Merchants",
   "/categories/": "Category",
   "/settings": "Settings",
@@ -114,6 +117,7 @@ export const PHONE_TITLES: Record<string, string> = {
   "/stats": "Plan",
   "/averages": "Plan",
   "/subscriptions": "Plan",
+  "/cashflow": "Plan",
   "/stats/merchants": "Plan",
   "/portfolio": "Invest",
 };
