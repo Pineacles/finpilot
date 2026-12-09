@@ -517,3 +517,11 @@ body::before {
 @media (min-width: 1024px) and (min-height: 900px) {
   .recent-extra { display: list-item; }
 }
+
+/* A chart's keyboard focus is shown by the ring on its frame; the layers inside take focus on a
+   mouse click too and would draw the browser's own outline. */
+.recharts-wrapper g:focus,
+.recharts-wrapper g:focus-visible,
+.recharts-wrapper svg:focus {
+  outline: none;
+}

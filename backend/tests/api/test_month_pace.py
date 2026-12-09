@@ -149,3 +149,7 @@ async def test_a_save_that_repeats_the_stored_note_does_not_stamp_its_source(aut
     assert (await auth_client.patch(url, json={"notes": "shared with Lena"})).status_code == 200
     await db.refresh(row)
     assert row.notes_source == "agent"
+    # an emptied note is no note: null, and nobody named as its writer
+    assert (await auth_client.patch(url, json={"notes": ""})).status_code == 200
+    await db.refresh(row)
+    assert row.notes is None and row.notes_source is None
