@@ -50,6 +50,24 @@ curl -X POST https://finpilot.example.com/api/ingest/notifications \
 Answers never contain amounts or text. Raw notification text is stored encrypted (so a pattern fix
 can be applied later) and is deleted after the retention period; it is never written to logs.
 
+## Through the MCP server
+
+A forwarder program that runs next to FinPilot's MCP server (stdio) can hand over a notification
+with the tool `ingest_notification` instead of calling the HTTP endpoint itself, so the two
+programs share no address or key handling. The arguments mirror the payload: `event_id`, `app`,
+`text`, `posted_at`, optional `title` and `source`. The tool posts to the same endpoint with an
+ingest key read from the file named by `FINPILOT_INGEST_KEY_FILE` (mode 600); it never uses the
+read or write key, is not behind the write gate, and refuses with `no_ingest_key` when no ingest
+key is configured.
+
+The first line of the answer is for a program. On success it is one of `pending_created`,
+`linked_booked`, `duplicate`, `unparsed`, `unrouted`, `ignored` or `retry` (the same notification
+again). A failure is an error whose first word is `key_refused` (401/403), `invalid_notification`
+(413/415/422, or a field that would be refused), `rate_limited` ("Rate limited ... Wait N
+seconds"), `unreachable` (no answer, timeout, 5xx) or `no_ingest_key`. The text and amounts are
+never echoed in an answer or a log. The tool is for the forwarder only: its description tells a
+language model not to call it, and a host should leave it out of the model's allowed tools.
+
 ## What happens to a notification
 
 1. The same notification twice is a no-op (`notifications` is unique per user, source and id).

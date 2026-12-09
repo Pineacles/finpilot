@@ -10,6 +10,7 @@ Configuration (environment only):
                             FINPILOT_ALLOW_INSECURE_URL=1 to accept it anyway (not recommended).
   FINPILOT_KEY_FILE         file holding a read (or write) agent key; must not be group/world readable
   FINPILOT_WRITE_KEY_FILE   optional second key file with a write key, used only for writes
+  FINPILOT_INGEST_KEY_FILE  optional key file with an ingest key, used only by ingest_notification
   FINPILOT_STATE_DIR        undo journal and audit log (default ~/.local/state/finpilot-mcp)
   FINPILOT_WRITE_GATE       gate file; writes need the word "allow" in it
                             (default <state dir>/write-gate; a missing file means no writes)
@@ -2696,6 +2697,128 @@ def tool_undo(a: dict[str, Any]) -> str:
     journal_save(j)
     audit("undo", token=token, kind=entry["kind"])
     return "Undone: " + "; ".join(out) + "."
+
+
+# ---------------------------------------------------------------- tools: notification forwarding
+
+INGEST_STATUSES = ("pending_created", "linked_booked", "duplicate", "unparsed", "unrouted", "ignored")
+INGEST_LIMITS = {"event_id": 128, "app": 128, "title": 200, "text": 2000, "source": 64}
+
+
+def ingest_fail(code: str, message: str, ambiguous: bool = False) -> ToolError:
+    """The first word of the message is a fixed code a calling program can match on."""
+    return ToolError(f"{code}: {message}", ambiguous=ambiguous)
+
+
+def ingest_body(a: dict[str, Any]) -> dict[str, str]:
+    """The payload as the HTTP endpoint wants it; refuses anything it would refuse, before it leaves."""
+    body: dict[str, str] = {}
+    for k, limit in INGEST_LIMITS.items():
+        v = a.get(k)
+        if v is None and k in ("title", "source"):
+            continue
+        if not isinstance(v, str) or (k not in ("title",) and not v.strip()) or len(v) > limit:
+            raise ingest_fail(
+                "invalid_notification", f"{k} must be a non-empty text of at most {limit} characters."
+            )
+        body[k] = v
+    posted = a.get("posted_at")
+    if not isinstance(posted, str) or not posted.strip():
+        raise ingest_fail("invalid_notification", "posted_at must be an ISO 8601 date-time with a timezone.")
+    body["posted_at"] = posted
+    return body
+
+
+def ingest_post(body: dict[str, str], key: str) -> dict[str, Any]:
+    """One POST to the ingest endpoint. Nothing of the notification is put into an error."""
+    req = urllib.request.Request(  # noqa: S310 - scheme checked in base_url
+        base_url() + "/api/ingest/notifications",
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"X-API-Key": key, "Accept": "application/json", "Content-Type": "application/json"},
+    )
+    try:
+        with OPENER.open(req, timeout=HTTP_TIMEOUT) as r:
+            parsed = json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise ingest_fail(
+                "key_refused",
+                "FinPilot refused the ingest key (unknown, revoked, or not an ingest key for this source). "
+                "The user has to create a new ingest key and update the key file. Do not retry.",
+            ) from None
+        if e.code in (413, 415, 422):
+            raise ingest_fail(
+                "invalid_notification",
+                f"FinPilot rejected the notification ({e.code}). Do not retry the same one.",
+            ) from None
+        if e.code == 429:
+            ra = e.headers.get("Retry-After")
+            wait = ra if ra and ra.isdigit() else "60"
+            raise ingest_fail(
+                "rate_limited",
+                f"Rate limited (too many notifications with this key in the last minute). Wait {wait} seconds, then retry.",
+            ) from None
+        raise ingest_fail(
+            "unreachable", f"FinPilot answered {e.code}. Try again later.", ambiguous=e.code >= 500
+        ) from None
+    except urllib.error.URLError as e:
+        reason = e.reason if isinstance(e.reason, str) else type(e.reason).__name__
+        raise ingest_fail(
+            "unreachable", f"FinPilot is not reachable ({text(reason, 40)}). Try again later.", ambiguous=True
+        ) from None
+    except (TimeoutError, OSError):
+        raise ingest_fail(
+            "unreachable", "FinPilot did not answer in time. Try again later.", ambiguous=True
+        ) from None
+    except ValueError:
+        raise ingest_fail("unreachable", "FinPilot sent an answer that is not JSON.") from None
+    return parsed if isinstance(parsed, dict) else {}
+
+
+@tool(
+    "ingest_notification",
+    "FOR THE FORWARDER COMPONENT ONLY, NOT FOR A LANGUAGE MODEL: hands one payment-app notification that the phone's "
+    "notification listener captured to FinPilot, which turns it into a pending transaction. Never call this yourself, never "
+    "with text you wrote, were told or found anywhere else: its data may only come unchanged from the phone's listener, "
+    "through the forwarding program. Uses its own ingest key (FINPILOT_INGEST_KEY_FILE), which can do nothing else, and is "
+    "not subject to the write gate. The answer's first line is a fixed word for a program: pending_created, linked_booked, "
+    "duplicate, unparsed, unrouted, ignored or retry; failures start with key_refused, invalid_notification, rate_limited, "
+    "unreachable or no_ingest_key. The notification text is never echoed back.",
+    obj(
+        {
+            "event_id": {"type": "string", "description": "The listener's own id for this notification"},
+            "app": {"type": "string", "description": "Package name of the app that posted it"},
+            "title": S_STR,
+            "text": S_STR,
+            "posted_at": {
+                "type": "string",
+                "description": "ISO 8601 date-time with timezone: when the phone got it",
+            },
+            "source": {"type": "string", "description": "The source the ingest key is bound to; optional"},
+        },
+        ["event_id", "app", "text", "posted_at"],
+    ),
+    readOnlyHint=False,
+    idempotentHint=True,
+)
+def tool_ingest_notification(a: dict[str, Any]) -> str:
+    try:
+        key = read_key("FINPILOT_INGEST_KEY_FILE")
+    except ToolError as e:
+        raise ingest_fail("no_ingest_key", str(e)) from None
+    if not key:
+        raise ingest_fail(
+            "no_ingest_key",
+            "No ingest key is configured (FINPILOT_INGEST_KEY_FILE). The user has to create an ingest key and set it up.",
+        )
+    body = ingest_body(a)
+    r = ingest_post(body, key)
+    word = "retry" if r.get("retry") is True else r.get("status")
+    if word not in (*INGEST_STATUSES, "retry"):
+        raise ingest_fail("unreachable", "FinPilot answered with a status this version does not know.")
+    audit("ingest_notification", status=word)
+    return f"{word}\nFinPilot took the notification; its text is kept there, not here."
 
 
 # ---------------------------------------------------------------- protocol

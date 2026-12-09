@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1887,6 +1888,130 @@ class Http(Base):
         self.assertIn("not JSON", self.fails("accounts"))
 
 
+INGEST_KEY = "fp_i_ingest_secret_key_0123456789"
+INGEST_TEXT = "Invented kiosk paid CHF 23.50 with the demo card"
+
+
+class IngestNotification(Base):
+    def setUp(self):
+        super().setUp()
+        (self.t / "ingest.key").write_text(INGEST_KEY + "\n")
+        (self.t / "ingest.key").chmod(0o600)
+        os.environ["FINPILOT_INGEST_KEY_FILE"] = str(self.t / "ingest.key")
+        self.route = ("POST", "/api/ingest/notifications")
+        self.stub.routes[self.route] = (201, {"status": "pending_created", "retry": False}, {})
+        self.args = {
+            "event_id": "evt-1",
+            "app": "com.example.cards",
+            "title": "Card payment",
+            "text": INGEST_TEXT,
+            "posted_at": "2026-11-11T14:03:00+01:00",
+            "source": "demo_push",
+        }
+
+    def no_leak(self, out):
+        for secret in (INGEST_TEXT, "23.50", "Invented kiosk", INGEST_KEY):
+            self.assertNotIn(secret, out)
+        log = self.t / "state" / "audit.jsonl"
+        if log.exists():
+            for secret in (INGEST_TEXT, "23.50", "Invented kiosk", INGEST_KEY, "evt-1"):
+                self.assertNotIn(secret, log.read_text())
+
+    def test_each_status_is_the_first_line_and_the_ingest_key_is_the_only_key_sent(self):
+        cases = [
+            (201, {"status": "pending_created", "retry": False}, "pending_created"),
+            (201, {"status": "linked_booked", "retry": False}, "linked_booked"),
+            (201, {"status": "duplicate", "retry": False}, "duplicate"),
+            (202, {"status": "unparsed", "retry": False}, "unparsed"),
+            (202, {"status": "unrouted", "retry": False}, "unrouted"),
+            (200, {"status": "ignored", "retry": False}, "ignored"),
+            (200, {"status": "pending_created", "retry": True}, "retry"),
+        ]
+        for code, body, word in cases:
+            with self.subTest(word):
+                self.stub.routes[self.route] = (code, body, {})
+                out = self.ok("ingest_notification", **self.args)
+                self.assertEqual(out.splitlines()[0], word)
+                self.no_leak(out)
+        sent = self.stub.calls("POST", "/api/ingest/notifications")[-1]
+        self.assertEqual(sent["headers"]["x-api-key"], INGEST_KEY)
+        self.assertEqual(sent["json"]["event_id"], "evt-1")
+        self.assertEqual(sent["json"]["source"], "demo_push")
+        self.assertEqual(sent["json"]["text"], INGEST_TEXT)
+
+    def test_it_ignores_the_gate_and_never_uses_the_read_or_write_key(self):
+        (self.t / "gate").write_text("deny\n")
+        self.ok("ingest_notification", **self.args)
+        for r in self.stub.requests:
+            self.assertNotIn(r["headers"]["x-api-key"], (READ_KEY, WRITE_KEY))
+
+    def test_no_ingest_key_is_refused_clearly(self):
+        del os.environ["FINPILOT_INGEST_KEY_FILE"]
+        out = self.fails("ingest_notification", **self.args)
+        self.assertTrue(out.startswith("no_ingest_key:"), out)
+        self.assertEqual(self.stub.calls("POST"), [])
+        os.environ["FINPILOT_INGEST_KEY_FILE"] = str(self.t / "missing.key")
+        self.assertTrue(self.fails("ingest_notification", **self.args).startswith("no_ingest_key:"))
+        (self.t / "ingest.key").chmod(0o644)
+        os.environ["FINPILOT_INGEST_KEY_FILE"] = str(self.t / "ingest.key")
+        self.assertTrue(self.fails("ingest_notification", **self.args).startswith("no_ingest_key:"))
+        self.assertEqual(self.stub.calls("POST"), [])
+
+    def test_failures_are_told_apart(self):
+        cases = [
+            (401, {}, "key_refused:"),
+            (403, {}, "key_refused:"),
+            (422, {"detail": INGEST_TEXT}, "invalid_notification:"),
+            (413, {}, "invalid_notification:"),
+            (415, {}, "invalid_notification:"),
+            (500, {}, "unreachable:"),
+        ]
+        for code, body, prefix in cases:
+            with self.subTest(code):
+                self.stub.routes[self.route] = (code, body, {})
+                out = self.fails("ingest_notification", **self.args)
+                self.assertTrue(out.startswith(prefix), out)
+                self.no_leak(out)
+
+    def test_429_says_how_long_to_wait(self):
+        self.stub.routes[self.route] = (429, {"detail": "slow"}, {"Retry-After": "23"})
+        out = self.fails("ingest_notification", **self.args)
+        self.assertTrue(out.startswith("rate_limited:"), out)
+        self.assertIn("Rate limited", out)
+        self.assertIn("Wait 23 seconds", out)
+        self.stub.routes[self.route] = (429, {}, {})
+        self.assertIn("Wait 60 seconds", self.fails("ingest_notification", **self.args))
+
+    def test_unreachable_and_timeout(self):
+        def slow(_req):
+            time.sleep(1.0)
+            return 201, {"status": "pending_created", "retry": False}, {}
+
+        self.stub.routes[self.route] = slow
+        with mock.patch.object(m, "HTTP_TIMEOUT", 0.2):
+            out = self.fails("ingest_notification", **self.args)
+        self.assertTrue(out.startswith("unreachable:"), out)
+        self.assertIn("did not answer in time", out)
+        self.no_leak(out)
+        self.stub.stop()
+        out = self.fails("ingest_notification", **self.args)
+        self.assertTrue(out.startswith("unreachable:"), out)
+        self.no_leak(out)
+        self.stub = Stub()
+
+    def test_a_bad_notification_never_leaves(self):
+        for patch in ({"text": ""}, {"text": "x" * 2001}, {"event_id": ""}, {"posted_at": ""}, {"app": 5}):
+            with self.subTest(patch):
+                out = self.fails("ingest_notification", **{**self.args, **patch})
+                self.assertTrue(out.startswith("invalid_notification:"), out)
+        self.assertEqual(self.stub.calls("POST"), [])
+
+    def test_the_description_tells_a_model_not_to_call_it(self):
+        d = m.BY_NAME["ingest_notification"].description
+        self.assertIn("NOT FOR A LANGUAGE MODEL", d)
+        self.assertIn("Never call this yourself", d)
+
+
 class Config(Base):
     def test_key_file_must_not_be_group_or_world_readable(self):
         for mode in (0o640, 0o604, 0o644, 0o660):
@@ -1998,12 +2123,14 @@ class Registry(unittest.TestCase):
             "portfolio_import_undo",
             "budget_preview",
             "budget_apply",
+            "ingest_notification",
         }
         self.assertEqual(names, expected)
         for t in m.TOOLS:
             self.assertEqual(t.schema["type"], "object")
             self.assertGreater(len(t.description), 60)
-            self.assertEqual(t.annotations["readOnlyHint"], not t.write)
+            if t.name != "ingest_notification":  # stores a notification, but has its own key and no gate
+                self.assertEqual(t.annotations["readOnlyHint"], not t.write)
             for k in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
                 self.assertIn(k, t.annotations)
             if t.write:
