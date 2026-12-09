@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { activityShortcut, moveFocus } from "./activity-keys.ts";
+
+const k = (key, o = {}) => activityShortcut({ key, typing: false, overlayOpen: false, ...o });
+
+test("J, K, C and slash map to their actions, in either case", () => {
+  assert.equal(k("j"), "next");
+  assert.equal(k("K"), "prev");
+  assert.equal(k("c"), "category");
+  assert.equal(k("/"), "search");
+  assert.equal(k("x"), null);
+});
+
+test("shortcuts stay out of the way of typing, modifiers and open sheets", () => {
+  assert.equal(k("j", { typing: true }), null);
+  assert.equal(k("c", { metaKey: true }), null);
+  assert.equal(k("c", { ctrlKey: true }), null);
+  assert.equal(k("/", { overlayOpen: true }), null);
+});
+
+test("focus moves one row, starts at an end and stops at the ends", () => {
+  assert.equal(moveFocus(-1, 5, "next"), 0);
+  assert.equal(moveFocus(-1, 5, "prev"), 4);
+  assert.equal(moveFocus(2, 5, "next"), 3);
+  assert.equal(moveFocus(4, 5, "next"), 4);
+  assert.equal(moveFocus(0, 5, "prev"), 0);
+  assert.equal(moveFocus(0, 0, "next"), -1);
+});

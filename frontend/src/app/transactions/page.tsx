@@ -20,6 +20,7 @@ import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
 import { AddTransactionDialog } from "@/components/transactions/add-transaction-dialog";
 import { chipCounts, filterActivity, groupActivity, monthTotals, monthsIn } from "@/lib/activity";
 import { zurichDay } from "@/lib/format";
+import { activityShortcut, moveFocus } from "@/lib/activity-keys";
 import { useOverviewQuery } from "@/hooks/queries";
 import { useReviewCount } from "@/hooks/use-review-count";
 import { invalidateMoney, useActivityQuery, useToneCategoriesQuery } from "@/hooks/use-screen-data";
@@ -79,6 +80,35 @@ function ActivityInner() {
   const refresh = () => invalidateMoney(qc);
   const open = (id: string) => set({ tx: id, view: null, focus: null }, "push");
   const openCategory = (id: string) => set({ tx: id, view: null, focus: "category" }, "push");
+  // Keyboard: J and K move between rows, C changes the focused row's category, / searches.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const action = activityShortcut({
+        key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
+        typing: !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)),
+        overlayOpen: !!params.tx || !!document.querySelector("[role=dialog], [role=alertdialog]"),
+      });
+      if (!action) return;
+      const rows = [...document.querySelectorAll<HTMLElement>("button[data-tx]")];
+      const at = rows.findIndex((r) => r === document.activeElement);
+      if (action === "search") {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+      } else if (action === "category") {
+        const id = at >= 0 ? rows[at].dataset.tx : undefined;
+        if (id) { e.preventDefault(); openCategory(id); }
+      } else {
+        e.preventDefault();
+        const next = rows[moveFocus(at, rows.length, action)];
+        next?.focus();
+        next?.scrollIntoView({ block: "nearest" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const openSplit = (id: string) => set({ tx: id, view: "split", focus: null }, "push");
   const close = () => set({ tx: null, view: null, focus: null });
   const onDelete = (id: string) => {
