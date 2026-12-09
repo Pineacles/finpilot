@@ -227,6 +227,8 @@ function PasswordCard() {
       description="Changing it signs out your other devices. This one stays signed in."
     >
       <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="flex max-w-sm flex-col gap-3">
+        {/* Password managers want the account name next to a password field. Hidden from the page and from assistive tech. */}
+        <input type="text" name="username" autoComplete="username" value={user?.email ?? ""} readOnly hidden tabIndex={-1} aria-hidden="true" />
         <Field label="Current password">{(p) => <Input {...p} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />}</Field>
         {totp && <Field label="6-digit code">{(p) => <Input {...p} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />}</Field>}
         <Field label="New password" hint="At least 12 characters." error={newError}>

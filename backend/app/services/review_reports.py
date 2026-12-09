@@ -64,6 +64,7 @@ from app.services.stats import (
     SPLIT_JOIN,
     counts_in_flow,
     income_amount,
+    is_spending_line,
     is_spending_row,
     line_category_id,
     line_spend,
@@ -195,7 +196,7 @@ async def _spend_by_category(
         )
         .select_from(Transaction)
         .outerjoin(TransactionSplit, SPLIT_JOIN)
-        .where(*_flow(user_id, start, end, lines=True), is_spending_row())
+        .where(*_flow(user_id, start, end, lines=True), is_spending_line())
         .group_by(line_category_id())
     )
     return {cat: _Spend(Decimal(total), Decimal(est), int(n)) for cat, total, est, n in rows.all()}
@@ -313,7 +314,7 @@ async def _budgets(db: AsyncSession, user_id: str, start: dt.date, end: dt.date)
     )
     out = []
     for b in budgets:
-        where = [*_flow(user_id, start, end, lines=True), is_spending_row()]
+        where = [*_flow(user_id, start, end, lines=True), is_spending_line()]
         if b.category_id:
             where.append(line_category_id() == b.category_id)
         spent = Decimal(

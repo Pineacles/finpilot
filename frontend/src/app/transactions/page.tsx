@@ -23,7 +23,7 @@ import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
 import { AddTransactionDialog } from "@/components/transactions/add-transaction-dialog";
 import { groupActivity } from "@/lib/activity";
 import { isFiltered, listQuery } from "@/lib/activity-query";
-import { activityShortcut, moveFocus } from "@/lib/activity-keys";
+import { activityShortcut, firstVisible, moveFocus } from "@/lib/activity-keys";
 import { useOverviewQuery } from "@/hooks/queries";
 import { useReviewCount } from "@/hooks/use-review-count";
 import { invalidateMoney, useActivityList, useListFacets, useToneCategoriesQuery } from "@/hooks/use-screen-data";
@@ -134,7 +134,10 @@ function ActivityInner() {
         if (id) { e.preventDefault(); openCategory(id); }
       } else {
         e.preventDefault();
-        const next = rows[moveFocus(at, rows.length, action)];
+        // Nothing focused: start at the first row on screen, not at the top of the list.
+        const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+        const seen = at < 0 ? firstVisible(rows.map((r) => r.getBoundingClientRect()), header, window.innerHeight) : -1;
+        const next = seen >= 0 ? rows[seen] : rows[moveFocus(at, rows.length, action)];
         next?.focus();
         next?.scrollIntoView({ block: "nearest" });
       }

@@ -33,3 +33,10 @@ export function moveFocus(current: number, count: number, dir: "next" | "prev"):
   if (current < 0) return dir === "next" ? 0 : count - 1;
   return Math.min(count - 1, Math.max(0, current + (dir === "next" ? 1 : -1)));
 }
+
+/** The index of the first row that is on screen: the first whose bottom edge is below `top` (the
+ *  bottom of the sticky header) and whose top edge is above `viewport`. -1 when none is. J and K start
+ *  here when no row is focused, so after scrolling deep they do not jump back to the top of the list. */
+export function firstVisible(rects: ReadonlyArray<{ top: number; bottom: number }>, top: number, viewport: number): number {
+  return rects.findIndex((r) => r.bottom > top && r.top < viewport);
+}

@@ -156,8 +156,8 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
             <AnimatePresence initial={false}>
               {single && <SelectionChip key="month" label={monthTitle(cur.month)} onClear={() => setSel({ month: null })} />}
             </AnimatePresence>
-            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/stats/merchants" />}><Store data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Merchants</span></Button>
-            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/averages" />}><Scale data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Averages</span></Button>
+            <Button variant="ghost" size="sm" className="max-sm:min-w-11" nativeButton={false} render={<Link href="/stats/merchants" />}><Store data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Merchants</span></Button>
+            <Button variant="ghost" size="sm" className="max-sm:min-w-11" nativeButton={false} render={<Link href="/averages" />}><Scale data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Averages</span></Button>
           </div>
         }
       />
@@ -322,7 +322,15 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
                   onClick={(_d: unknown, index: number) => { const r = chartRows[index]; if (r) pickMonth(String(r.month)); }}
                   style={{ cursor: "pointer", transition: "opacity 150ms ease-out" }}
                 >
-                  {chartRows.map((r) => <Cell key={String(r.month)} fillOpacity={(r.running ? 0.55 : 1) * (active != null && active !== s.key ? SOFT : 1) * monthDim(r.month)} />)}
+                  {chartRows.map((r) => (
+                    <Cell
+                      key={String(r.month)}
+                      role="button"
+                      aria-pressed={sel.month === r.month}
+                      aria-label={`${String(r.longLabel)}, ${s.label}`}
+                      fillOpacity={(r.running ? 0.55 : 1) * (active != null && active !== s.key ? SOFT : 1) * monthDim(r.month)}
+                    />
+                  ))}
                 </Bar>
               ))}
             </BarChart>

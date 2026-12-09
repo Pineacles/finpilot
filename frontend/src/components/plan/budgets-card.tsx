@@ -257,7 +257,7 @@ export function BudgetsCard() {
             </div>
           )}
           {list.length === 0 ? (
-            <EmptyState icon={PiggyBank} title="Add a budget to follow a category" action={<Button onClick={() => setAdding(true)}>New budget</Button>} secondaryAction={<Button variant="ghost" onClick={() => setPlanning(true)}>Plan from averages</Button>} />
+            <EmptyState icon={PiggyBank} title="Add a budget to follow a category" action={<Button onClick={() => setPlanning(true)}><Sparkles data-icon="inline-start" aria-hidden="true" />Plan from averages</Button>} secondaryAction={<Button variant="ghost" onClick={() => setAdding(true)}>New budget</Button>} />
           ) : (
             <ul className="flex flex-col">
               <AnimatePresence initial={false}>
@@ -299,10 +299,10 @@ export function BudgetsCard() {
             </div>
             <span className="text-[14.5px] font-[640] tabular-nums">{amount(fixedTotal)}</span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {list.length > 0 && <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" aria-hidden="true" />New budget</Button>
             <Button variant="outline" size="sm" onClick={() => setPlanning(true)}><Sparkles data-icon="inline-start" aria-hidden="true" />Plan from averages</Button>
-          </div>
+          </div>}
         </CardContent>
       </Card>
       {tip && (

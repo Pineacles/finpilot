@@ -7,15 +7,17 @@ parse/validate the request, call into this module, shape the response.
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, String, and_, case, cast, delete, desc, func, not_, or_, select
+from dateutil.relativedelta import relativedelta
+from sqlalchemy import ColumnElement, String, and_, cast, delete, desc, func, not_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.errors import Conflict, NotFound
+from app.core.money import to_decimal
 from app.core.sql import LIKE_ESCAPE, escape_like
 from app.ingest import reconcile, settle
 from app.ingest.expire import DELETED_BY_USER
@@ -33,7 +35,14 @@ from app.schemas.finance import (
 from app.services import colors
 from app.services.merchant_patterns import set_patterns
 from app.services.ownership import NotOwnedError, check_owned, get_owned, get_owned_many
-from app.services.stats import counts_in_flow, income_amount, is_spending_row
+from app.services.stats import (
+    SPLIT_JOIN,
+    counts_in_flow,
+    income_amount,
+    is_spending_row,
+    line_income,
+    spent_between,
+)
 from app.services.transaction_splits import split_counts
 
 
@@ -251,23 +260,36 @@ async def list_facets(db: AsyncSession, user_id: str, *, month: str | None, toda
     chosen = month if month in months else (this if this in months else (months[0] if months else None))
     spent = pending = income = volume = Decimal(0)
     if chosen:
-        out = case((and_(not_(moves), Transaction.amount < 0), -Transaction.amount), else_=0)
-        row = (
-            await db.execute(
-                select(
-                    func.coalesce(func.sum(out), 0),
-                    func.coalesce(func.sum(out).filter(Transaction.status == "pending"), 0),
-                    func.coalesce(
-                        func.sum(
-                            case((and_(not_(moves), Transaction.amount > 0), Transaction.amount), else_=0)
-                        ),
-                        0,
-                    ),
-                    func.coalesce(func.sum(func.abs(Transaction.amount)).filter(moves), 0),
-                ).where(*live, month_key == chosen)
-            )
-        ).one()
-        spent, pending, income, volume = (Decimal(v) for v in row)
+        # The month card's figures use the statistics page's rules (`stats.spent_between`, line income)
+        # so Activity and Statistics always agree; transfers are kind-based and only shown beside.
+        first = date.fromisoformat(f"{chosen}-01")
+        last = (first + relativedelta(months=1)) - timedelta(days=1)
+        spent = await spent_between(db, user_id, first, last)
+        pending = await spent_between(db, user_id, first, last, pending_only=True)
+        income = to_decimal(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(line_income()), 0))
+                    .select_from(Transaction)
+                    .outerjoin(TransactionSplit, SPLIT_JOIN)
+                    .where(
+                        Transaction.user_id == user_id,
+                        counts_in_flow(lines=True),
+                        Transaction.date >= first,
+                        Transaction.date <= last,
+                    )
+                )
+            ).scalar()
+        )
+        volume = to_decimal(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(
+                        *live, moves, month_key == chosen
+                    )
+                )
+            ).scalar()
+        )
     return ListFacets(
         pending=counts[0],
         review=counts[1],

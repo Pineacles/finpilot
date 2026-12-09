@@ -28,7 +28,8 @@ test("Categories and Rules sit under Settings but keep their routes", () => {
   assert.deepEqual(SETTINGS_NAV.map((i) => i.href), ["/settings", "/categories", "/merchants", "/names", "/trips"]);
   assert.equal(find(DESKTOP_NAV, "Categories"), undefined);
   assert.equal(find(DESKTOP_NAV, "Rules"), undefined);
-  assert.equal(titleFor("/categories"), "Settings");
+  assert.equal(titleFor("/categories"), "Categories");
+  assert.equal(titleFor("/merchants"), "Merchant rules");
 });
 
 test("prefix matching needs a path boundary", () => {
@@ -56,5 +57,5 @@ test("averages sit beside statistics, and a category page belongs to neither Set
   assert.equal(isActive("/categories/abc", find(DESKTOP_NAV, "Statistics")), true);
   assert.equal(isActive("/categories", find(DESKTOP_NAV, "Statistics")), false);
   assert.equal(titleFor("/categories/abc"), "Category");
-  assert.equal(titleFor("/categories"), "Settings");
+  assert.equal(titleFor("/categories"), "Categories");
 });

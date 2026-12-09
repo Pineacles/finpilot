@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronDown, Scale } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { SkeletonRows } from "@/components/fp/empty-state";
 import { CardHeading } from "@/components/fp/card-heading";
 import { CategoryLink } from "@/components/fp/category-link";
 import { EmptyState } from "@/components/fp/empty-state";
@@ -177,7 +177,7 @@ export function AveragesScreen() {
   });
   const data = q.data;
   return (
-    <div className="flex max-w-[980px] flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <PageActions>
         <SegmentedControl<Months> aria-label="Period" value={months} onValueChange={setMonths} options={[{ value: "3", label: "3M" }, { value: "6", label: "6M" }, { value: "12", label: "12M" }]} />
       </PageActions>
@@ -196,7 +196,7 @@ export function AveragesScreen() {
           {q.isError && !data ? (
             <ErrorState title="Averages could not be loaded" message="Check your connection and try again." onRetry={() => void q.refetch()} />
           ) : !data ? (
-            <LoadingBlock><Skeleton className="h-64" /></LoadingBlock>
+            <LoadingBlock><SkeletonRows count={8} /></LoadingBlock>
           ) : data.categories.length === 0 ? (
             <EmptyState icon={Scale} title="No counted payments yet" description="Averages appear once there is at least one full month of data." />
           ) : (

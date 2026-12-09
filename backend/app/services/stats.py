@@ -117,11 +117,11 @@ async def spent_between(
 ) -> Decimal:
     """Spending from `start` to `end` (inclusive, event dates): booked and pending purchases, refunds
     counted negatively, card purchases on the day they were made, transfers and bill settlements
-    left out. `pending_only` returns just the part that is still pending."""
+    and lines under an income category left out (the same rule as the statistics page). `pending_only` returns just the part that is still pending."""
     conditions = [
         Transaction.user_id == user_id,
         counts_in_flow(lines=True),
-        is_spending_row(),
+        is_spending_line(),
         Transaction.date >= start,
         Transaction.date <= end,
     ]

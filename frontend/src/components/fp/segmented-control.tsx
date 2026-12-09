@@ -58,7 +58,7 @@ export function SegmentedControl<T extends string>({
           onFocus={onIntent ? () => onIntent(o.value) : undefined}
           onTouchStart={onIntent ? () => onIntent(o.value) : undefined}
           className={cn(
-            "relative isolate rounded-[9px] px-3 text-muted-foreground transition-colors duration-150 hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:font-semibold aria-pressed:text-foreground data-[pressed]:bg-transparent data-[pressed]:text-foreground",
+            "relative isolate min-w-11 rounded-[9px] px-3 text-muted-foreground transition-colors duration-150 hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:font-semibold aria-pressed:text-foreground data-[pressed]:bg-transparent data-[pressed]:text-foreground",
             size === "sm" ? "h-11 md:h-7 md:pointer-coarse:h-11" : "h-11 md:h-8 md:pointer-coarse:h-11",
           )}
         >

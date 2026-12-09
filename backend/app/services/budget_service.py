@@ -21,7 +21,7 @@ from app.services.ownership import check_owned
 from app.services.stats import (
     SPLIT_JOIN,
     counts_in_flow,
-    is_spending_row,
+    is_spending_line,
     line_category_id,
     line_spend,
 )
@@ -81,7 +81,7 @@ async def list_budgets(db: AsyncSession, user_id: str, month: date | None = None
                     counts_in_flow(lines=True),
                     Transaction.date >= period_start,
                     Transaction.date <= period_end,
-                    is_spending_row(),
+                    is_spending_line(),
                 )
             )
         )

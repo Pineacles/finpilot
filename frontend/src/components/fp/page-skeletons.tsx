@@ -167,3 +167,12 @@ export function NamesSkeleton({ delay }: { delay?: number } = {}) {
     </LoadingBlock>
   );
 }
+
+/** Averages: the card with its header, then a row per category (the real rows are about 48 px). */
+export function AveragesSkeleton({ delay }: { delay?: number } = {}) {
+  return (
+    <LoadingBlock delay={delay}>
+      <CardSkeleton rows={8} />
+    </LoadingBlock>
+  );
+}

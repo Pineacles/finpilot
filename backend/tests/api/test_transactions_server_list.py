@@ -117,3 +117,26 @@ async def test_facets_count_every_row_and_pick_a_month(auth_client, db):
 async def test_facets_validate_the_month(auth_client):
     r = await auth_client.get("/api/dashboard/transactions/facets", params={"month": "June"})
     assert r.status_code == 422
+
+
+async def test_month_card_follows_the_statistics_spending_rule(auth_client, db):
+    """A payment filed under a transfer category, and money out under an income category, are not
+    spending: the card must show what the statistics page shows."""
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    transfer_cat = Category(user_id=uid, name="To a friend", type="transfer", color_index=1)
+    income_cat = Category(user_id=uid, name="Salary back", type="income", color_index=2)
+    shop = Category(user_id=uid, name="Shops", type="expense", color_index=3)
+    db.add_all([transfer_cat, income_cat, shop])
+    await db.flush()
+    await _txn(db, uid, bank, dt.date(2026, 3, 2), "-20", "Shop", category=shop)
+    await _txn(db, uid, bank, dt.date(2026, 3, 3), "-70", "A friend", category=transfer_cat)
+    await _txn(db, uid, bank, dt.date(2026, 3, 4), "-30", "Repayment", category=income_cat)
+    await db.commit()
+    facets = (await auth_client.get("/api/dashboard/transactions/facets", params={"month": "2026-03"})).json()
+    assert facets["spent"] == 20.0
+    stats = (await auth_client.get("/api/dashboard/stats/spending-by-month", params={"months": 12})).json()
+    march = next(m for m in stats["months"] if m["month"] == "2026-03")
+    assert float(march["total"]) == facets["spent"]
+    month = (await auth_client.get("/api/dashboard/month-summary")).json()
+    assert month["spent"]["total"] is not None  # the overview tile reads the same rule (spent_between)
