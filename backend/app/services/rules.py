@@ -98,7 +98,9 @@ def _text_matches(match_type: str, pattern: str, text: str) -> bool:
             raise RuleTimeout from exc
         except regex.error:
             return False
-    left, right = text.casefold(), pattern.casefold()
+    # Banks pad descriptors ("SumUp  *Shop"); a pattern typed or read with single spaces still
+    # means that line, so runs of whitespace count as one space on both sides.
+    left, right = " ".join(text.casefold().split()), " ".join(pattern.casefold().split())
     if match_type == MatchType.EQUALS.value:
         return left == right
     if match_type == MatchType.PREFIX.value:

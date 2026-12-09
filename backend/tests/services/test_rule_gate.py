@@ -104,3 +104,12 @@ def test_cut_off_spellings_fold_the_same_way_in_any_order_and_never_when_ambiguo
     assert amb["metro stat"] == "metro stat"
     assert rule_gate.merge_cuts(["metro stat", "metro station"])["metro stat"] == "metro station"
     assert rule_gate.merge_cuts(["?no name", "?no name longer"])["?no name"] == "?no name"
+
+
+def test_padded_spaces_in_a_descriptor_do_not_hide_it_from_a_rule():
+    from app.services import rules
+
+    assert rules._text_matches("equals", "PayCo *Corner Shop", "PayCo  *Corner Shop")
+    assert rules._text_matches("prefix", "PayCo *Corner", "PayCo   *Corner Shop 12")
+    assert rules._text_matches("contains", "corner  shop", "PayCo *Corner Shop")
+    assert not rules._text_matches("equals", "PayCo *Corner Shop", "PayCo *CornerShop")
