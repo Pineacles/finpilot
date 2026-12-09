@@ -10,7 +10,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.money import MoneyIn, MoneyOut
-from app.schemas.finance import BudgetResponse, MilestoneResponse, SplitOut, TransactionResponse
+from app.schemas.finance import (
+    BudgetResponse,
+    CategoryResponse,
+    MilestoneResponse,
+    SplitOut,
+    TransactionResponse,
+)
 from app.schemas.import_profile import CsvPreviewResponse
 from app.schemas.imports import BatchSummary, ReviewItem
 from app.schemas.monthly_review import Comparison, Filter, Reminder
@@ -32,6 +38,26 @@ class Page[T](BaseModel):
         return cls(
             items=items, total=total, limit=limit, offset=offset, next_offset=offset + limit if more else None
         )
+
+
+# --- Categories -------------------------------------------------------------------------------
+
+
+class AgentCategoryCreate(BaseModel):
+    """A new expense or income category. The colour and the order come from FinPilot."""
+
+    model_config = {"str_strip_whitespace": True}
+
+    name: str = Field(min_length=1, max_length=100)
+    type: Literal["expense", "income"] = "expense"
+    parent_id: str | None = None  # one of the user's own categories of the same type
+    icon: str | None = Field(default=None, max_length=50)
+
+
+class CategoryWrite(CategoryResponse):
+    """A category after a write: the category plus the token that takes it back."""
+
+    undo_token: str | None = None
 
 
 # --- Rules ------------------------------------------------------------------------------------
@@ -379,7 +405,7 @@ class UndoRequest(BaseModel):
 
 
 class UndoRow(BaseModel):
-    entity_type: Literal["transaction", "rule", "budget"]
+    entity_type: Literal["transaction", "rule", "budget", "category"]
     id: str
     # restored: back to its earlier state; removed: a rule the change created is switched off;
     # changed_since: touched after the change, left as it is; gone: no longer exists

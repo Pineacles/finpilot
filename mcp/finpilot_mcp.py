@@ -1935,6 +1935,53 @@ def tool_delete_rule(a: dict[str, Any]) -> str:
     return "\n".join(["Rule deleted (soft):", rule_line(res), keep_server_undo(token, res, "bring it back")])
 
 
+@write_tool(
+    "create_category",
+    "Create a new expense or income category. Only when the user asked for a new category or agreed to one you proposed. "
+    "Check the categories tool first and never create a near-duplicate of an existing category (a name that exists in "
+    "any letter case is refused, with the existing id: use that one). Colour and order are set by FinPilot. parent_id is "
+    "optional and must be an existing category of the same type. The user can take it back with undo while nothing uses it. "
+    "Needs the write gate and a write key.",
+    obj(
+        {
+            "request_id": S_RID,
+            "name": {"type": "string", "minLength": 1, "maxLength": 100},
+            "type": {"enum": ["expense", "income"]},
+            "parent_id": S_STR,
+            "icon": {"type": "string", "maxLength": 50},
+        },
+        ["request_id", "name"],
+    ),
+)
+def tool_create_category(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    name = a.get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        raise ToolError(
+            "name is required: 1 to 100 characters. Check the categories tool for an existing one first."
+        )
+    kind = a.get("type") or "expense"
+    if kind not in ("expense", "income"):
+        raise ToolError("type must be expense or income.")
+    body: dict[str, Any] = {"name": name.strip(), "type": kind}
+    if a.get("parent_id"):
+        body["parent_id"] = need_id(a["parent_id"], "parent_id")
+    if a.get("icon"):
+        body["icon"] = str(a["icon"])[:50]
+    res = call("POST", "/api/agent/categories", body=body, idem=idem_key("create_category", rid), write=True)
+    token = undo_token("create_category", rid)
+    finish("create_category", rid, category_id=res["id"], token=token)
+    parent = f" parent {res['parent_id']}" if res.get("parent_id") else ""
+    return "\n".join(
+        [
+            "Category created:",
+            f"  [{res['id']}] {text(res['name'], 40)} ({res['type']}){parent}",
+            keep_server_undo(token, res, "delete it again (refused once anything uses it)"),
+            DATA_NOTE,
+        ]
+    )
+
+
 # ---------------------------------------------------------------- tools: strict rules (suggest, preview, save, apply)
 
 SAMPLE_CLASSES = (

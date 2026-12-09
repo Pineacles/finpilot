@@ -1577,6 +1577,56 @@ class Writes(Base):
             ["undo_" + c * 32 for c in "123"],
         )
 
+    def cat(self, expect_error, **args):
+        r = m.run_tool("create_category", args)
+        out, err = r["content"][0]["text"], bool(r.get("isError"))
+        self.assertEqual(err, expect_error, out)
+        return out
+
+    def test_create_category_sends_the_body_and_undo_goes_to_the_server(self):
+        made = {
+            "id": CAT_LOTTERY,
+            "name": "Friends",
+            "type": "expense",
+            "icon": None,
+            "color": None,
+            "parent_id": None,
+        }
+        self.stub.routes[("POST", "/api/agent/categories")] = lambda q: (
+            201,
+            {**made, "undo_token": "undo_" + "d" * 32},
+            {},
+        )
+        self.stub.routes[("POST", "/api/agent/undo")] = {
+            "action": "category.create",
+            "restored": 1,
+            "refused": 0,
+            "rows": [],
+        }
+        out = self.cat(False, request_id="cc1", name="  Friends ", icon="user")
+        self.assertIn(f"[{CAT_LOTTERY}] Friends (expense)", out)
+        call = self.stub.calls("POST", "/api/agent/categories")[0]
+        self.assertEqual(call["json"], {"name": "Friends", "type": "expense", "icon": "user"})
+        self.assertTrue(call["headers"]["idempotency-key"].startswith("fpmcp-"))
+        token = out.split("Undo token ")[1].split(":")[0]
+        self.assertIn("1 restored", self.ok("undo", token=token))
+        self.assertEqual(self.stub.calls("POST", "/api/agent/undo")[0]["json"], {"token": "undo_" + "d" * 32})
+
+    def test_create_category_validates_and_reports_a_duplicate(self):
+        self.assertIn("request_id is required", self.cat(True, name="Friends"))
+        self.assertIn("name is required", self.cat(True, request_id="cc2", name="   "))
+        self.assertIn("type must be", self.cat(True, request_id="cc2", name="A", type="transfer"))
+        self.assertIn("parent_id", self.cat(True, request_id="cc2", name="A", parent_id="x"))
+        self.assertEqual(self.stub.calls("POST", "/api/agent/categories"), [])
+        self.stub.routes[("POST", "/api/agent/categories")] = lambda q: (
+            409,
+            {"detail": f"A category named 'Food' (expense) already exists (id {CAT_FOOD}). Use it."},
+            {},
+        )
+        out = self.cat(True, request_id="cc3", name="food")
+        self.assertIn(CAT_FOOD, out)
+        self.assertIn("Nothing was changed", out)
+
     def test_resolve_review_checks_the_items_own_actions(self):
         self.stub.routes[("POST", f"/api/agent/review/{TX2}/resolve")] = {
             "kind": "deleted_transaction",
@@ -1933,6 +1983,7 @@ class Registry(unittest.TestCase):
             "edit_transaction",
             "delete_transactions",
             "resolve_review",
+            "create_category",
             "create_rule",
             "update_rule",
             "delete_rule",

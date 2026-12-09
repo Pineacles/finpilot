@@ -569,13 +569,20 @@ async def list_categories(db: AsyncSession, user_id: str) -> list[Category]:
     return list(result.scalars().all())
 
 
-async def create_category(db: AsyncSession, user_id: str, body) -> Category:
+async def add_category(db: AsyncSession, user_id: str, body) -> Category:
+    """Add a category the way the dashboard does (parent checked, least used data hue) without committing."""
     await check_owned(db, Category, user_id, body.parent_id)
     fields = body.model_dump()
     if fields.get("color_index") is None:
         fields["color_index"] = await colors.next_category_color(db, user_id)
     cat = Category(user_id=user_id, **fields)
     db.add(cat)
+    await db.flush()
+    return cat
+
+
+async def create_category(db: AsyncSession, user_id: str, body) -> Category:
+    cat = await add_category(db, user_id, body)
     await db.commit()
     await db.refresh(cat)
     return cat

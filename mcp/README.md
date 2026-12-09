@@ -35,6 +35,7 @@ no write key is configured.
 | `edit_transaction` | write | Category (or `clear_category`), notes or merchant of one transaction |
 | `delete_transactions` | write | Soft delete, at most 25 per call |
 | `resolve_review` | write | One of an item's own allowed actions (restore, dismiss, move to booked, swap match, assign account) |
+| `create_category` | write | A new expense or income category, only when the user asked for it or agreed (check `categories` first; a name that exists in any letter case is refused with the existing id); undoable for 24 hours while nothing uses it |
 | `create_rule`, `update_rule`, `delete_rule` | write | Categorization rules (delete is soft). FinPilot refuses a rule on a payment channel (TWINT, Kartenzahlung, Apple Pay, Zahlung...) or one that would catch more than one receiver |
 | `suggest_rules` | read | The uncategorized lines grouped by receiver, one strict rule proposed per receiver with its preview; a receiver without a clear category is marked UNSURE and gets none. Writes nothing |
 | `preview_rule` | read | What a draft (or saved) rule would catch among the old lines: uncategorized, auto-categorized and hand-set (never changed), samples, receivers, whether the gate refuses it, and a `diff_hash`. Writes nothing |

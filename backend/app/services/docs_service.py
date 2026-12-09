@@ -114,10 +114,11 @@ SEMANTICS: dict[str, Any] = {
         "all_or_nothing": "A write that fails changes nothing. Bulk calls take at most the documented number of ids.",
         "soft_delete": "Deleting a transaction voids it (restorable); rules are switched off and hidden (restorable).",
         "undo": (
-            "A categorize, a transaction edit (`PATCH /transactions/{id}`), a rule create, change or delete "
-            "and a budget apply return an `undo_token`. `POST /undo` with it puts back the exact earlier category and its "
+            "A categorize, a transaction edit (`PATCH /transactions/{id}`), a rule create, change or delete, "
+            "a category create and a budget apply return an `undo_token`. `POST /undo` with it puts back the exact earlier category and its "
             'source (also "no category"), notes, merchant or rule fields, for the rows still as the change '
-            "left them; a row changed since is refused and reported per row. A token works once, for 24 hours, "
+            "left them (a category it created is deleted again, but only while no transaction, split, rule, budget "
+            "or other category refers to it: otherwise 409 and nothing changes); a row changed since is refused and reported per row. A token works once, for 24 hours, "
             "for its own user. `category_id: null` clears a category (the user's own choice stays unless "
             "`override_user`)."
         ),
