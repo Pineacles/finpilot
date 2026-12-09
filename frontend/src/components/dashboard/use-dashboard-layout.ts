@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useSettingsQuery, useUpdateSettings } from "@/hooks/queries";
+import { pickLayoutRaw, readLayoutCache, writeLayoutCache } from "@/lib/layout-cache";
 import { moveEntry, parseLayout, type WidgetSpan } from "@/lib/dashboard";
 import { DEFAULT_LAYOUT, WIDGET_BY_ID, type LayoutItem, type WidgetId } from "./widget-registry";
 
 const SETTINGS_KEY = "dashboard_layout";
+
+const noopSubscribe = () => () => {};
 
 /** Persists widget visibility, order and width as JSON under the `dashboard_layout` user setting
  *  (generic k/v store). Array order IS the display order. Every entry comes back with a span
@@ -14,13 +17,24 @@ export function useDashboardLayout() {
   const settingsQuery = useSettingsQuery();
   const updateSettings = useUpdateSettings();
 
+  // The Overview never waits for the settings request: it paints the layout this browser saw last
+  // time (or the default), then switches to the server's answer if that differs. Server render and
+  // hydration use the default; the cached copy applies right after.
+  const cached = useSyncExternalStore(noopSubscribe, readLayoutCache, () => null);
+  const serverRaw = settingsQuery.data?.settings?.[SETTINGS_KEY];
+  const raw = pickLayoutRaw(serverRaw, !!settingsQuery.data, cached);
+
+  useEffect(() => {
+    if (settingsQuery.data) writeLayoutCache(serverRaw);
+  }, [settingsQuery.data, serverRaw]);
+
   const layout: LayoutItem[] = useMemo(
     () =>
-      (parseLayout(settingsQuery.data?.settings?.[SETTINGS_KEY], DEFAULT_LAYOUT) as LayoutItem[]).map((item) => ({
+      (parseLayout(raw, DEFAULT_LAYOUT) as LayoutItem[]).map((item) => ({
         ...item,
         span: item.span ?? WIDGET_BY_ID[item.id].defaultSpan,
       })),
-    [settingsQuery.data],
+    [raw],
   );
 
   const persist = useCallback(
@@ -47,7 +61,6 @@ export function useDashboardLayout() {
 
   return {
     layout,
-    loading: settingsQuery.isLoading,
     saving: updateSettings.isPending,
     toggleVisible,
     moveUp: (id: WidgetId) => move(id, -1),
