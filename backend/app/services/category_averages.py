@@ -307,6 +307,7 @@ async def category_averages(
             share=share,
             budget=_budget_for(budgets.get(cid, []), own) if cid else None,
             suggested_budget=suggest_budget(whole.median_month) if kind == "expense" else None,
+            own_suggested_budget=suggest_budget(own.median_month) if kind == "expense" else None,
             children=kids,
         )
 

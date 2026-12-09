@@ -219,6 +219,12 @@ export const api = {
   budgets: () => request<Budget[]>("/api/dashboard/budgets"),
   createBudget: (data: CreateBudget) =>
     request<Budget>("/api/dashboard/budgets", { method: "POST", body: JSON.stringify(data) }),
+  /** Several budgets in one request, all or none. */
+  createBudgets: (budgets: CreateBudget[]) =>
+    request<Budget[]>("/api/dashboard/budgets/bulk", { method: "POST", body: JSON.stringify({ budgets }) }),
+  /** The Undo of createBudgets. */
+  deleteBudgets: (ids: string[]) =>
+    request<{ status: string; deleted: number }>("/api/dashboard/budgets/bulk-delete", { method: "POST", body: JSON.stringify({ ids }) }),
   deleteBudget: (id: string) =>
     request<void>(`/api/dashboard/budgets/${id}`, { method: "DELETE" }),
 

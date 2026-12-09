@@ -143,6 +143,16 @@ class BudgetCreate(BaseModel):
     end_date: date | None = None
 
 
+class BudgetBulkCreate(BaseModel):
+    """Several budgets in one request (the plan-from-averages step); all are created or none."""
+
+    budgets: list[BudgetCreate] = Field(min_length=1, max_length=100)
+
+
+class BudgetBulkDelete(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+
 class BudgetUpdate(BaseModel):
     """Fields left out stay as they are; `category_id: null` makes the budget an overall one."""
 

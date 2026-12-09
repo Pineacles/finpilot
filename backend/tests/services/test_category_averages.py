@@ -102,6 +102,10 @@ async def test_averages_follow_the_spending_rules_and_roll_up_children(db, auth_
     assert [c["name"] for c in food_row["children"]] == ["Groceries"]
     child = food_row["children"][0]
     assert child["total"]["series"] == [100, 200, 60] and child["total"] == child["own"]
+    # the own-lines suggestion follows the same rule on the category's own median: none for Food
+    # (its own median month is 0), the same as the whole for a category without children
+    assert food_row["own_suggested_budget"] is None
+    assert child["own_suggested_budget"] == child["suggested_budget"] == 100
     # a refund-only month nets negative; transfers, settlements, void and out-of-window rows are out
     fun_row = by_name(body["categories"], "Fun")
     assert fun_row["total"]["series"] == [0, 40, -15]

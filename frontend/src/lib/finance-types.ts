@@ -313,6 +313,8 @@ export interface CategoryAverage {
   share: number;
   budget: CategoryBudgetFigure | null;
   suggested_budget: number | null;
+  /** The same rule on the category's own lines (a budget counts those only). */
+  own_suggested_budget: number | null;
   children: CategoryAverage[];
 }
 

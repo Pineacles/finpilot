@@ -7,6 +7,8 @@ from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.finance import (
+    BudgetBulkCreate,
+    BudgetBulkDelete,
     BudgetCreate,
     BudgetMove,
     BudgetResponse,
@@ -53,6 +55,26 @@ async def create_budget(
     db: AsyncSession = Depends(get_db),
 ):
     return await budget_service.create_budget(db, user.id, body)
+
+
+@router.post("/budgets/bulk", response_model=list[BudgetResponse])
+async def create_budgets(
+    body: BudgetBulkCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create several budgets in one request, all or none."""
+    return await budget_service.create_budgets(db, user.id, body)
+
+
+@router.post("/budgets/bulk-delete")
+async def delete_budgets(
+    body: BudgetBulkDelete,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete several budgets in one request: the Undo of a bulk create."""
+    return {"status": "deleted", "deleted": await budget_service.delete_budgets(db, user.id, body.ids)}
 
 
 @router.post("/budgets/move", response_model=list[BudgetResponse])

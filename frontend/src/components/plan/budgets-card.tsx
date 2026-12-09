@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Lightbulb, Pencil, Plus, Trash2 } from "lucide-react";
+import { Lightbulb, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,6 +25,7 @@ import { amount } from "@/lib/format";
 import { budgetBar, budgetState, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { useQueryFlag } from "@/hooks/use-query-flag";
+import { PlanFromAverages } from "@/components/plan/plan-from-averages";
 import { toneSlot } from "@/lib/tone";
 import type { Budget } from "@/lib/types";
 import { PiggyBank } from "lucide-react";
@@ -166,6 +167,7 @@ export function BudgetsCard() {
   const recurring = useQuery({ queryKey: ["recurring"], queryFn: api.recurring });
   const [editPlan, setEditPlan] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const [removing, setRemoving] = useState<Budget | null>(null);
   const reduced = useReducedMotion();
   const [dismissed, setDismissed] = useState(false);
@@ -255,7 +257,7 @@ export function BudgetsCard() {
             </div>
           )}
           {list.length === 0 ? (
-            <EmptyState icon={PiggyBank} title="Add a budget to follow a category" action={<Button onClick={() => setAdding(true)}>New budget</Button>} />
+            <EmptyState icon={PiggyBank} title="Add a budget to follow a category" action={<Button onClick={() => setAdding(true)}>New budget</Button>} secondaryAction={<Button variant="ghost" onClick={() => setPlanning(true)}>Plan from averages</Button>} />
           ) : (
             <ul className="flex flex-col">
               <AnimatePresence initial={false}>
@@ -297,7 +299,10 @@ export function BudgetsCard() {
             </div>
             <span className="text-[14.5px] font-[640] tabular-nums">{amount(fixedTotal)}</span>
           </div>
-          <div><Button variant="outline" size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" aria-hidden="true" />New budget</Button></div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start" aria-hidden="true" />New budget</Button>
+            <Button variant="outline" size="sm" onClick={() => setPlanning(true)}><Sparkles data-icon="inline-start" aria-hidden="true" />Plan from averages</Button>
+          </div>
         </CardContent>
       </Card>
       {tip && (
@@ -331,6 +336,7 @@ export function BudgetsCard() {
         </Card>
       )}
       {editPlan && <PlanEdit current={plan} month={ms?.month ?? asOf.slice(0, 7)} open onOpenChange={setEditPlan} />}
+      <PlanFromAverages open={planning} onOpenChange={setPlanning} startDate={`${runningMonth}-01`} />
       <NewBudget key={prefill.key} open={adding} onOpenChange={setAdding} prefill={prefill.values} />
       <AlertDialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>

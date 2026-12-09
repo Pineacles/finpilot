@@ -53,6 +53,9 @@ class CategoryAverage(BaseModel):
     share: MoneyOut  # percent of all spending (or income) in the window, by `total`
     budget: CategoryBudget | None = None
     suggested_budget: MoneyOut | None = None  # median month of `total`, rounded up to a sensible step
+    # The same rule on `own`: what a budget on this category alone (which counts its own lines only)
+    # would be. Plan-from-averages lists categories one by one, so it uses this one.
+    own_suggested_budget: MoneyOut | None = None
     children: list[CategoryAverage] = []
 
 

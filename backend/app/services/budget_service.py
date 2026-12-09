@@ -16,7 +16,7 @@ from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.categorization import Category
 from app.models.ledger import Transaction, TransactionSplit
 from app.models.planning import Budget
-from app.schemas.finance import BudgetCreate, BudgetMove, BudgetResponse, BudgetUpdate
+from app.schemas.finance import BudgetBulkCreate, BudgetCreate, BudgetMove, BudgetResponse, BudgetUpdate
 from app.services.ownership import check_owned
 from app.services.stats import (
     SPLIT_JOIN,
@@ -133,6 +133,45 @@ async def create_budget(db: AsyncSession, user_id: str, body: BudgetCreate) -> B
         remaining=budget.amount,
         pct_used=ZERO,
     )
+
+
+async def create_budgets(db: AsyncSession, user_id: str, body: BudgetBulkCreate) -> list[BudgetResponse]:
+    """Create every budget in `body` in one transaction (one commit): a category that is not the
+    caller's fails the whole request and nothing is saved. Answers in the order given."""
+    for category_id in {b.category_id for b in body.budgets}:
+        await check_owned(db, Category, user_id, category_id)
+    rows = [Budget(user_id=user_id, **b.model_dump()) for b in body.budgets]
+    db.add_all(rows)
+    await db.commit()
+    return [
+        BudgetResponse(
+            id=r.id,
+            name=r.name,
+            category_id=r.category_id,
+            amount=r.amount,
+            period=r.period,
+            start_date=r.start_date,
+            end_date=r.end_date,
+            spent=ZERO,
+            remaining=r.amount,
+            pct_used=ZERO,
+        )
+        for r in rows
+    ]
+
+
+async def delete_budgets(db: AsyncSession, user_id: str, ids: list[str]) -> int:
+    """Delete the caller's budgets with these ids in one commit (the Undo of a bulk create); ids that
+    are not theirs, or gone already, are skipped. Returns how many went."""
+    rows = (
+        (await db.execute(select(Budget).where(Budget.user_id == user_id, Budget.id.in_(ids))))
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        await db.delete(row)
+    await db.commit()
+    return len(rows)
 
 
 async def delete_budget(db: AsyncSession, user_id: str, budget_id: str) -> None:
