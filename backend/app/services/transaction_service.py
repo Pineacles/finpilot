@@ -431,7 +431,9 @@ async def update_transaction(
     if notes_changed:
         # An emptied note is no note: stored as null, with nobody named as its writer.
         txn.notes = body.notes or None
-        txn.notes_source = source if body.notes else None  # a person's notes make the row "edited" (see `expire`)
+        txn.notes_source = (
+            source if body.notes else None
+        )  # a person's notes make the row "edited" (see `expire`)
     if body.category_id is not None:
         txn.category_source = source
         txn.category_confidence = None
