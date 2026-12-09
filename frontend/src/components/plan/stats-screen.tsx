@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, m } from "motion/react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { ArrowUpRight, BarChart3, ChevronDown, PieChart, Scale, Store, Table2, TrendingUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -59,6 +59,11 @@ function Tween({ value }: { value: number }) {
 
 type Months = Period;
 const DAYS: Record<Months, number> = { "3": 92, "6": 183, "12": 365 };
+
+// Query options shared by the cards and by StatsScreen's early prefetch (see there).
+const paceQuery = () => queryOptions({ queryKey: ["month-pace"], queryFn: screensApi.monthPace, staleTime: 60_000 });
+const dailyQuery = () => queryOptions({ queryKey: ["daily-spending"], queryFn: screensApi.dailySpending, staleTime: 60_000 });
+const netWorthQuery = (months: Months) => queryOptions({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]), placeholderData: keepPreviousData });
 type SpendingData = NonNullable<ReturnType<typeof useSpending>["data"]>;
 interface Highlight { active: string | null; setActive: (key: string | null) => void }
 interface Select { sel: StatsSelection; setSel: (patch: Partial<StatsSelection>) => void }
@@ -259,7 +264,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
 
 /** A few sentences about the loaded months; the ones about one category narrow the page to it. */
 function InsightStrip({ data, sel, setSel }: { data: SpendingData } & Select) {
-  const pace = useQuery({ queryKey: ["month-pace"], queryFn: screensApi.monthPace, staleTime: 60_000 });
+  const pace = useQuery(paceQuery());
   const list = useMemo(() => {
     const p = pace.data ? paceInsight(pace.data) : null;
     return [...(p ? [p] : []), ...insights(data.months)];
@@ -428,7 +433,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
 /** Running spending by day: this month's line against last month's, so the gap reads at a glance. The
  *  tooltip is shared (both months at the hovered day); arrow keys step through the days. */
 function MonthVersusLast() {
-  const q = useQuery({ queryKey: ["daily-spending"], queryFn: screensApi.dailySpending, staleTime: 60_000 });
+  const q = useQuery(dailyQuery());
   const rows = useMemo(() => (q.data ? dailyRows(q.data.current, q.data.previous) : []), [q.data]);
   if (q.isLoading) return <Card className="lg:col-span-2"><CardContent><LoadingBlock><Skeleton className="h-[260px]" /></LoadingBlock></CardContent></Card>;
   if (q.isError || !q.data) return null;
@@ -457,7 +462,7 @@ function MonthVersusLast() {
 }
 
 function NetWorth({ months }: { months: Months }) {
-  const q = useQuery({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]), placeholderData: keepPreviousData });
+  const q = useQuery(netWorthQuery(months));
   const all = useMemo(() => (q.data?.points ?? []).map((p) => ({ date: p.date, net_worth: p.net_worth })), [q.data]);
   const zoom = useZoom(all.length);
   const { reset } = zoom;
@@ -509,6 +514,14 @@ export function StatsScreen() {
   }, [pathname, router]);
   const months = sel.period;
   const spending = useSpending(Number(months));
+  // The cards below mount only once the spending data is in, so their own requests would start after
+  // it. Start them now, in parallel; the cards then read the same cache entries.
+  const qc = useQueryClient();
+  useEffect(() => {
+    void qc.prefetchQuery(paceQuery());
+    void qc.prefetchQuery(dailyQuery());
+    void qc.prefetchQuery(netWorthQuery(months));
+  }, [qc, months]);
   const [active, setActive] = useState<string | null>(null);
   const [otherOpen, setOtherOpen] = useState(false);
   const hl: Highlight = { active, setActive };
