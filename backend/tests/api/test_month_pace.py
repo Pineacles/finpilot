@@ -1,0 +1,93 @@
+"""A fair pace: this month so far against the same day of earlier months."""
+
+from __future__ import annotations
+
+import datetime as dt
+from decimal import Decimal
+
+import pytest
+
+from app.models.categorization import Category
+from app.models.ledger import Transaction
+from app.services import month_pace
+from tests.ingest.helpers import make_account
+
+TODAY = dt.date(2026, 12, 9)
+
+
+@pytest.fixture(autouse=True)
+def _today(monkeypatch):
+    async def fake(db, user_id):
+        return TODAY
+
+    monkeypatch.setattr(month_pace, "user_today", fake)
+
+
+async def _spend(db, uid, account, day, amount, *, category=None):
+    db.add(
+        Transaction(
+            user_id=uid, account_id=account.id, status="booked", kind="regular", date=day,
+            booking_date=day, amount=Decimal(f"-{amount}"), currency="CHF", merchant="Shop",
+            source="manual", category_id=category.id if category else None,
+        )
+    )  # fmt: skip
+    await db.flush()
+
+
+async def test_fixed_costs_early_make_a_straight_line_wrong_but_the_comparison_fair(auth_client, db):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    # Rent of 1800 lands on the 1st of every month; everything else is small and spread out.
+    for month in (9, 10, 11, 12):
+        await _spend(db, uid, bank, dt.date(2026, month, 1), 1800)
+    await _spend(db, uid, bank, dt.date(2026, 11, 5), 100)  # before the 9th: in the 9-day figure
+    await _spend(db, uid, bank, dt.date(2026, 11, 20), 500)  # after the 9th: not in it
+    await _spend(db, uid, bank, dt.date(2026, 10, 8), 200)
+    await _spend(db, uid, bank, dt.date(2026, 9, 25), 300)  # after the 9th
+    await _spend(db, uid, bank, dt.date(2026, 12, 4), 250)
+    await db.commit()
+    body = (await auth_client.get("/api/dashboard/stats/month-pace")).json()
+    assert body["month"] == "2026-12" and body["day"] == 9
+    assert float(body["spent"]) == 2050.0
+    assert body["previous"]["month"] == "2026-11" and float(body["previous"]["spent"]) == 1900.0
+    assert float(body["vs_previous"]) == 150.0
+    # by the 9th: Nov 1900, Oct 2000, Sep 1800 -> usual 1900
+    assert body["usual_months"] == 3 and float(body["usual"]) == 1900.0
+    assert float(body["vs_usual"]) == 150.0
+
+
+async def test_new_user_has_no_usual_and_leaves_out_empty_months(auth_client, db):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    await _spend(db, uid, bank, dt.date(2026, 12, 2), 80)
+    await db.commit()
+    body = (await auth_client.get("/api/dashboard/stats/month-pace")).json()
+    assert float(body["spent"]) == 80.0
+    assert (
+        body["previous"] is None
+        and body["usual"] is None
+        and body["vs_usual"] is None
+        and body["vs_previous"] is None
+    )
+    assert body["usual_months"] == 0
+
+
+async def test_only_one_earlier_month_is_the_usual_and_the_spending_rule_applies(auth_client, db):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    income = Category(user_id=uid, name="Salary back", type="income", color_index=1)
+    db.add(income)
+    await db.flush()
+    await _spend(db, uid, bank, dt.date(2026, 11, 3), 400)
+    await _spend(db, uid, bank, dt.date(2026, 11, 4), 999, category=income)  # not spending
+    await _spend(db, uid, bank, dt.date(2026, 12, 3), 450)
+    await db.commit()
+    body = (await auth_client.get("/api/dashboard/stats/month-pace")).json()
+    assert body["usual_months"] == 1 and float(body["usual"]) == 400.0
+    assert float(body["vs_usual"]) == 50.0
+
+
+async def test_a_short_month_is_counted_to_its_last_day(db):
+    # The 31st of a month against February: the whole of February is compared, not an empty day 31.
+    assert month_pace._through_day(dt.date(2026, 2, 1), 31) == dt.date(2026, 2, 28)
+    assert month_pace._through_day(dt.date(2026, 12, 1), 9) == dt.date(2026, 12, 9)

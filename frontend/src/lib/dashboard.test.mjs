@@ -123,7 +123,7 @@ test("spending rows: nothing this month and no data at all", () => {
 test("spending row links open Activity on that month and category", () => {
   assert.equal(spendingHref("2026-12", { key: "g", categoryId: "g" }), "/transactions?month=2026-12&category=g");
   assert.equal(spendingHref("2026-12", { key: "uncategorized", categoryId: null }), "/transactions?month=2026-12&chip=uncategorized");
-  assert.equal(spendingHref("2026-12", { key: "other", categoryId: null }), "/stats");
+  assert.equal(spendingHref("2026-12", { key: "other", categoryId: null }), "/stats?month=2026-12&period=3");
 });
 
 test("month ticks: the first date of each month, thinned to at most `max`", () => {

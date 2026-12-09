@@ -28,7 +28,8 @@ function AccountsScreen() {
   const txs = useQuery({
     queryKey: ["transactions", "accounts-screen", openId],
     queryFn: () => screensApi.transactionsFull(300, openId),
-    enabled: !!openId,
+    // Only a card needs rows beyond the five shown: its cycle total adds up payments since the statement.
+    enabled: !!openId && all.find((a) => a.id === openId)?.type === "credit_card",
     placeholderData: keepPreviousData,
   });
 

@@ -29,8 +29,7 @@ import { useCountUpText } from "@/hooks/use-count-up";
 import { niceScale, rangeTrend } from "@/lib/portfolio";
 import { balanceDomain, balanceLineType, monthTicks } from "@/lib/dashboard";
 import { toneVar } from "@/lib/tone";
-import { insights } from "@/lib/stats-insights";
-import { zurichDay } from "@/lib/format";
+import { insights, paceInsight } from "@/lib/stats-insights";
 import { categoryInfo, categoryTrend, monthsFor, parseSelection, trendAverage, type Period, type StatsSelection } from "@/lib/stats-select";
 import { cn } from "@/lib/utils";
 
@@ -243,11 +242,11 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
 
 /** A few sentences about the loaded months; the ones about one category narrow the page to it. */
 function InsightStrip({ data, sel, setSel }: { data: SpendingData } & Select) {
+  const pace = useQuery({ queryKey: ["month-pace"], queryFn: screensApi.monthPace, staleTime: 60_000 });
   const list = useMemo(() => {
-    const today = zurichDay(new Date());
-    const [y, m, d] = today.split("-").map(Number);
-    return insights(data.months, d, new Date(Date.UTC(y, m, 0)).getUTCDate());
-  }, [data]);
+    const p = pace.data ? paceInsight(pace.data) : null;
+    return [...(p ? [p] : []), ...insights(data.months)];
+  }, [data, pace.data]);
   if (list.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-2" aria-label="What stands out">

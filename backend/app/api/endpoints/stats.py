@@ -16,11 +16,12 @@ from app.schemas.category_averages import CategoryAveragesResponse, CategoryDeta
 from app.schemas.merchant_stats import MerchantSpendingResponse
 from app.schemas.stats import (
     MonthlyStatsResponse,
+    MonthPace,
     NetWorthResponse,
     SpendingByMonthResponse,
     YearlyStatsResponse,
 )
-from app.services import category_averages, merchant_stats, stats_trend
+from app.services import category_averages, merchant_stats, month_pace, stats_trend
 from app.services import stats as stats_service
 
 router = APIRouter(prefix="/api/dashboard/stats", tags=["stats"])
@@ -68,6 +69,16 @@ async def merchants(
     """Spending per merchant over the last `months` months (the running one included): total, payments,
     average, share and one amount per month. Same rules as the spending breakdowns."""
     return await merchant_stats.spending_by_merchant(db, user.id, months, limit=limit)
+
+
+@router.get("/month-pace", response_model=MonthPace)
+async def month_pace_route(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """This month's spending so far against the same day of last month and the usual of the last three
+    full months. A fair pace: fixed costs land early, so a straight-line projection misleads."""
+    return await month_pace.month_pace(db, user.id)
 
 
 @router.get("/net-worth", response_model=NetWorthResponse)

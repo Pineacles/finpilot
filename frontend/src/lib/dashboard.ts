@@ -185,7 +185,7 @@ export function spendingRows(current: SpendMonthLike | undefined, previous: Spen
 
 /** Where a spending row leads: Activity filtered to that month and category. */
 export function spendingHref(month: string, row: Pick<SpendingRow, "key" | "categoryId">): string {
-  if (row.key === "other") return "/stats";
+  if (row.key === "other") return `/stats?month=${encodeURIComponent(month)}&period=3`;
   const m = encodeURIComponent(month);
   if (!row.categoryId) return `/transactions?month=${m}&chip=uncategorized`;
   return `/transactions?month=${m}&category=${encodeURIComponent(row.categoryId)}`;

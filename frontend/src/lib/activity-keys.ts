@@ -40,3 +40,18 @@ export function moveFocus(current: number, count: number, dir: "next" | "prev"):
 export function firstVisible(rects: ReadonlyArray<{ top: number; bottom: number }>, top: number, viewport: number): number {
   return rects.findIndex((r) => r.bottom > top && r.top < viewport);
 }
+
+export interface Rect { top: number; bottom: number }
+
+/** The row J or K lands on. The focused row counts as the current one only while it is on screen:
+ *  after scrolling away from it (a keyboard focus is not lost by scrolling), the move starts at the
+ *  first row fully below the header instead of walking back from the old row, which would scroll the
+ *  page back up. `headerBottom` is the bottom edge of the fixed or sticky header, `viewport` the window
+ *  height; rects are viewport coordinates (getBoundingClientRect). Returns -1 without rows. */
+export function pickRow(rects: readonly Rect[], active: number, dir: "next" | "prev", headerBottom: number, viewport: number): number {
+  if (rects.length === 0) return -1;
+  const onScreen = (i: number) => i >= 0 && i < rects.length && rects[i].bottom > headerBottom && rects[i].top < viewport;
+  if (onScreen(active)) return moveFocus(active, rects.length, dir);
+  const full = rects.findIndex((r) => r.top >= headerBottom && r.top < viewport);
+  return full >= 0 ? full : Math.max(0, firstVisible(rects, headerBottom, viewport));
+}

@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { screenApi } from "@/lib/screen-api";
 import { ArrowLeftRight, ChevronLeft, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,18 +28,21 @@ function Initial({ name }: { name: string }) {
   );
 }
 
-function LatestOnAccount({ account, transactions, label }: { account: AccountRow; transactions: TxRow[]; label: string }) {
-  const rows = transactions
-    .filter((t) => t.account_id === account.id && t.status !== "void")
-    .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at))
-    .slice(0, 5);
+function LatestOnAccount({ account, label }: { account: AccountRow; label: string }) {
+  // Five rows are shown, five are asked for (newest first, the server filters by account).
+  const latest = useQuery({
+    queryKey: ["transactions", "account-latest", account.id],
+    queryFn: () => screenApi.activity({ account_id: account.id, limit: 5 }),
+    placeholderData: keepPreviousData,
+  });
+  const rows = (latest.data ?? []) as unknown as TxRow[];
   return (
     <Card>
       <CardHeading
         icon={ArrowLeftRight}
         title={label}
         action={
-          <Link href="/transactions" className="type-meta font-semibold text-accent-foreground underline-offset-4 hover:underline">
+          <Link href={`/transactions?account=${encodeURIComponent(account.id)}`} className="type-meta font-semibold text-accent-foreground underline-offset-4 hover:underline">
             All
           </Link>
         }
@@ -194,7 +199,7 @@ export function AccountDetail({
       </Card>
       {account.held && <HeldValueCard account={account} />}
       {account.type !== "brokerage" && <StatementsCard account={reconcile} />}
-      <LatestOnAccount account={account} transactions={transactions} label={isCard ? "Latest on this card" : "Latest on this account"} />
+      <LatestOnAccount account={account} label={isCard ? "Latest on this card" : "Latest on this account"} />
       {account.type === "brokerage" && !account.held && (
         <EmptyState
           icon={ArrowLeftRight}

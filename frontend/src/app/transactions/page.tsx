@@ -23,7 +23,7 @@ import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
 import { AddTransactionDialog } from "@/components/transactions/add-transaction-dialog";
 import { groupActivity } from "@/lib/activity";
 import { isFiltered, listQuery } from "@/lib/activity-query";
-import { activityShortcut, firstVisible, moveFocus } from "@/lib/activity-keys";
+import { activityShortcut, pickRow } from "@/lib/activity-keys";
 import { useOverviewQuery } from "@/hooks/queries";
 import { useReviewCount } from "@/hooks/use-review-count";
 import { invalidateMoney, useActivityList, useListFacets, useToneCategoriesQuery } from "@/hooks/use-screen-data";
@@ -134,11 +134,18 @@ function ActivityInner() {
         if (id) { e.preventDefault(); openCategory(id); }
       } else {
         e.preventDefault();
-        // Nothing focused: start at the first row on screen, not at the top of the list.
-        const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
-        const seen = at < 0 ? firstVisible(rows.map((r) => r.getBoundingClientRect()), header, window.innerHeight) : -1;
-        const next = seen >= 0 ? rows[seen] : rows[moveFocus(at, rows.length, action)];
-        next?.focus();
+        // The page scrolls in the window; the header is fixed or sticky. A focused row that has been
+        // scrolled out of view is not "current": the move starts at the first row on screen.
+        let header = 0;
+        for (const h of document.querySelectorAll("header")) {
+          const pos = getComputedStyle(h).position;
+          const r = h.getBoundingClientRect();
+          if ((pos === "fixed" || pos === "sticky") && r.top <= 1) header = Math.max(header, r.bottom);
+        }
+        const target = pickRow(rows.map((r) => r.getBoundingClientRect()), at, action, header, window.innerHeight);
+        const next = rows[target];
+        if (next) next.style.scrollMarginTop = `${header + 8}px`;
+        next?.focus({ preventScroll: true });
         next?.scrollIntoView({ block: "nearest" });
       }
     };

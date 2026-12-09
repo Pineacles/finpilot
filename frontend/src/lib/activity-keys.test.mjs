@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { firstVisible, activityShortcut, moveFocus } from "./activity-keys.ts";
+import { pickRow, firstVisible, activityShortcut, moveFocus } from "./activity-keys.ts";
 
 const k = (key, o = {}) => activityShortcut({ key, typing: false, overlayOpen: false, ...o });
 
@@ -35,4 +35,34 @@ test("firstVisible finds the first row on screen below the header", () => {
   assert.equal(firstVisible(rows, 64, 800), 4); // rows 0..3 end above the header
   assert.equal(firstVisible([], 64, 800), -1);
   assert.equal(firstVisible([{ top: 900, bottom: 960 }], 64, 800), -1);
+});
+
+// 300 rows of 64 px with a 12 px gap, the page scrolled so that row 127 is just under a 56 px header.
+const ROW = 76;
+const scrolled = (top127) => Array.from({ length: 300 }, (_, i) => ({ top: top127 + (i - 127) * ROW, bottom: top127 + (i - 127) * ROW + 64 }));
+
+test("J after scrolling deep starts at the first row below the header, not at row 0", () => {
+  const rects = scrolled(60);
+  assert.equal(pickRow(rects, -1, "next", 56, 900), 127);
+  assert.equal(pickRow(rects, -1, "prev", 56, 900), 127);
+});
+
+test("a focused row that was scrolled away from does not drag the page back to the top", () => {
+  const rects = scrolled(60);
+  assert.equal(pickRow(rects, 0, "next", 56, 900), 127); // row 0 is thousands of pixels up
+  assert.equal(pickRow(rects, 0, "prev", 56, 900), 127);
+});
+
+test("a focused row on screen moves one step and stops at the ends", () => {
+  const rects = scrolled(60);
+  assert.equal(pickRow(rects, 130, "next", 56, 900), 131);
+  assert.equal(pickRow(rects, 130, "prev", 56, 900), 129);
+  const top = scrolled(127 * ROW + 60); // the page is at the very top: row 0 at y = 60
+  assert.equal(pickRow(top, 0, "prev", 56, 900), 0);
+});
+
+test("a row half hidden under the header is skipped for the next fully visible one", () => {
+  const rects = scrolled(20); // row 127 spans 20..84, under a 56 px header
+  assert.equal(pickRow(rects, -1, "next", 56, 900), 128);
+  assert.equal(pickRow([], -1, "next", 56, 900), -1);
 });

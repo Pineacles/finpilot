@@ -280,7 +280,10 @@ export function BudgetsCard() {
   const [y, m, d] = asOf.split("-").map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
   const tip = dismissed || !isRunning ? null : suggest(list, d, daysInMonth);
-  const pace = (b: Budget) => (isRunning ? budgetPace(b.spent, b.amount, b.period, asOf) : null);
+  // A projection is only fair for spending that is spread out. A category with a recurring payment
+  // (rent, a subscription) has it land at one point, so it shows spent and left without a projection.
+  const fixedCategories = new Set((recurring.data ?? []).filter((r) => r.active && r.category_id).map((r) => r.category_id));
+  const pace = (b: Budget) => (isRunning && !(b.category_id && fixedCategories.has(b.category_id)) ? budgetPace(b.spent, b.amount, b.period, asOf) : null);
   const fixed = (recurring.data ?? []).filter((r) => r.active);
   const fixedTotal = fixed.reduce((s, r) => s + monthlyEquivalent(r.amount, String(r.frequency)), 0);
   const catColor = (id: string | null) => cats.data?.find((c) => c.id === id)?.color_index ?? null;
@@ -355,7 +358,7 @@ export function BudgetsCard() {
                     <div className="col-span-2 flex items-center justify-between gap-3">
                       <StatusBadge status={state} />
                       <span className="type-meta tabular-nums text-muted-foreground">
-                        {pace(b) && b.spent <= b.amount && <span className={pace(b)?.within ? "" : "text-loss"}>{pace(b)?.within ? `On pace for ${amountInt(pace(b)?.projected ?? 0)}` : `On pace for ${amountInt(pace(b)?.projected ?? 0)}, over`}. </span>}
+                        {pace(b) && b.spent <= b.amount && <span className={pace(b)?.within ? "" : "text-loss"}>{`On pace for CHF ${amountInt(pace(b)?.projected ?? 0)}${pace(b)?.within ? "" : ", over"}, `}</span>}
                         {b.amount - b.spent >= 0 ? `${amount(b.amount - b.spent)} left` : `${amount(b.spent - b.amount)} over`}
                       </span>
                     </div>

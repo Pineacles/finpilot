@@ -168,3 +168,21 @@ class NetWorthResponse(BaseModel):
         "daily"  # daily, or weekly (lowest, highest and closing day of each week) for long ranges
     )
     points: list[NetWorthSeriesPoint]  # oldest first
+
+
+class PaceMonth(BaseModel):
+    month: str  # YYYY-MM
+    spent: MoneyOut  # up to the same day of that month
+
+
+class MonthPace(BaseModel):
+    """The running month against the same day of earlier months (see `services/month_pace.py`)."""
+
+    month: str  # YYYY-MM, the running month
+    day: int  # day of the month today
+    spent: MoneyOut  # so far this month
+    previous: PaceMonth | None = None  # the month before, up to the same day
+    usual: MoneyOut | None = None  # average of the last full months, each up to the same day
+    usual_months: int = 0  # how many months the usual is made of (0 to 3)
+    vs_previous: MoneyOut | None = None  # spent minus the previous month's figure; null without one
+    vs_usual: MoneyOut | None = None  # spent minus the usual; null without one
