@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.core.money import MoneyOut, PriceIn, QtyIn
-from app.schemas.portfolio import TradeHistoryItem
+from app.schemas.portfolio import PortfolioResponse, TradeHistoryItem
 
 RangeKey = Literal["1D", "1W", "1M", "1Y", "ALL"]
 
@@ -94,3 +94,9 @@ class TradeUpdate(BaseModel):
 
 class TradeUpdateResponse(TradeHistoryItem):
     pass
+
+
+class PortfolioWithHolding(PortfolioResponse):
+    """The positions plus, with `include_holding=true`, the holding the page opens on (one round trip)."""
+
+    holding: HoldingDetail | None = None

@@ -10,6 +10,7 @@ import { ErrorState } from "@/components/fp/states";
 import { PortfolioSkeleton } from "@/components/fp/page-skeletons";
 import { Button } from "@/components/ui/button";
 import { PortfolioValueCard } from "@/components/portfolio/value-card";
+import { portfolioQueryOptions } from "@/hooks/prefetch";
 import { HoldingsList } from "@/components/portfolio/holdings-list";
 import { HoldingCard } from "@/components/portfolio/holding-card";
 import { TradeList } from "@/components/portfolio/trade-list";
@@ -29,17 +30,8 @@ function PortfolioScreen() {
   const pathname = usePathname();
   const params = useSearchParams();
 
-  // The first holding's card is requested as soon as the positions arrive (inside this query), not after
-  // the page has rendered and chosen a holding: the chart is already on its way when the list appears.
-  const portfolio = useQuery({
-    queryKey: ["portfolio"],
-    queryFn: async () => {
-      const view = await screensApi.portfolioView();
-      const first = selectHolding(view.positions ?? [], new URLSearchParams(window.location.search).get("h"));
-      if (first) void qc.prefetchQuery({ queryKey: ["holding", first, "1Y"], queryFn: () => screensApi.holding(first, "1Y"), staleTime: 30_000 });
-      return view;
-    },
-  });
+  // The first holding's card comes inside the positions response (one round trip, no waterfall).
+  const portfolio = useQuery(portfolioQueryOptions());
   const trades = useQuery({ queryKey: ["trades"], queryFn: () => api.trades() });
   const timeline = useQuery({ queryKey: ["value-timeline"], queryFn: api.portfolioValueTimeline });
 

@@ -188,7 +188,16 @@ def _combine(rows: list[dict[str, Any]], base: str) -> dict[str, Any]:
     }
 
 
-async def holding_detail(db: AsyncSession, user_id: str, symbol: str, range_key: str) -> dict[str, Any]:
+async def holding_detail(
+    db: AsyncSession,
+    user_id: str,
+    symbol: str,
+    range_key: str,
+    *,
+    portfolio: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """`portfolio` is a valuation the caller already has (the portfolio route builds the first holding
+    in the same request), so the positions are not valued twice."""
     ticker = symbol.upper().strip()
     if range_key not in RANGES:
         raise Invalid("range must be one of 1D, 1W, 1M, 1Y, ALL")
@@ -206,7 +215,7 @@ async def holding_detail(db: AsyncSession, user_id: str, symbol: str, range_key:
         .scalars()
         .all()
     )
-    portfolio = await valuation.get_portfolio(db, user_id)
+    portfolio = portfolio if portfolio is not None else await valuation.get_portfolio(db, user_id)
     rows = [p for p in portfolio["positions"] if p["symbol"] == ticker]
     if not rows and not trades:
         raise NotFound(f"Holding not found: {symbol}")

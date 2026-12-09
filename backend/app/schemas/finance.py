@@ -184,6 +184,10 @@ class BudgetResponse(BaseModel):
     spent: MoneyOut = Decimal(0)
     remaining: MoneyOut = Decimal(0)
     pct_used: MoneyOut = Decimal(0)
+    # How the spending in the period is spread: the number of payments and on how many different days.
+    # A projection is only fair for spending that is spread out (see the budget status on the client).
+    payment_count: int = 0
+    payment_days: int = 0
 
     model_config = {"from_attributes": True}
 

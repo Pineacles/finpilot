@@ -253,3 +253,30 @@ export function budgetPace(spent: number, amount: number, period: string, asOf: 
   const projected = Math.round((Math.max(0, spent) / elapsed) * 100) / 100;
   return { elapsed, projected, within: projected <= amount };
 }
+
+/** A projection needs spending that is spread out: at least this many payments on at least this many
+ *  different days in the period. One big early payment, or rent, would project to nonsense. */
+export const PACE_MIN_PAYMENTS = 6;
+export const PACE_MIN_DAYS = 4;
+
+export interface BudgetStatus {
+  /** The one status shown on the chip; the sentence next to it comes from the same value. */
+  state: BudgetState;
+  /** The projection, or null when the spending is lumpy or the period is too young. */
+  pace: Pace | null;
+}
+
+/** The single source for a budget's chip and its pace sentence. `lumpy` marks a category with a
+ *  recurring payment. A budget that is within its amount so far but on pace to pass it is Close, so
+ *  the chip never says On track beside "On pace for ..., over". */
+export function budgetStatus(
+  b: { spent: number; amount: number; period: string; payment_count?: number; payment_days?: number },
+  asOf: string,
+  opts: { running: boolean; lumpy?: boolean },
+): BudgetStatus {
+  const spread = (b.payment_count ?? 0) >= PACE_MIN_PAYMENTS && (b.payment_days ?? 0) >= PACE_MIN_DAYS;
+  const pace = opts.running && !opts.lumpy && spread ? budgetPace(b.spent, b.amount, b.period, asOf) : null;
+  let state = budgetState(b.spent, b.amount);
+  if (state === "on-track" && pace && !pace.within) state = "close";
+  return { state, pace };
+}

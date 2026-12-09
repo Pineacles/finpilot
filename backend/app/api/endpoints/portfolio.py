@@ -17,16 +17,17 @@ from app.core.database import get_db
 from app.core.money import ZERO, MoneyIn, PriceIn, QtyIn
 from app.models.portfolio import StockPosition
 from app.models.user import User
+from app.schemas.holding import PortfolioWithHolding, RangeKey
 from app.schemas.portfolio import (
     ClassificationOut,
     PortfolioHistoryPoint,
-    PortfolioResponse,
     PublicShareStatusResponse,
     TradeExecutionResponse,
     TradeHistoryItem,
     ValueTimelinePoint,
 )
 from app.services.market.prices import get_history
+from app.services.portfolio import holding as holding_svc
 from app.services.portfolio import positions as position_svc
 from app.services.portfolio import snapshots as snapshot_svc
 from app.services.portfolio import timeline as timeline_svc
@@ -71,12 +72,25 @@ class UpdatePosition(BaseModel):
 # ── Portfolio overview with live prices ──────────────────────────
 
 
-@router.get("", response_model=PortfolioResponse)
+@router.get("", response_model=PortfolioWithHolding)
 async def get_portfolio(
+    include_holding: bool = Query(default=False, description="also return the holding the page opens on"),
+    holding: str | None = Query(
+        default=None, description="with include_holding: this symbol, else the largest"
+    ),
+    range: RangeKey = Query(default="1Y", description="with include_holding: price series range"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await valuation_svc.get_portfolio(db, user.id)
+    """Positions with live prices. With `include_holding` the first holding's card comes in the same
+    response (one round trip instead of two): the requested symbol when held, else the largest by weight."""
+    payload = await valuation_svc.get_portfolio(db, user.id)
+    if include_holding and payload["positions"]:
+        symbols = [p["symbol"] for p in payload["positions"]]
+        largest = sorted(payload["positions"], key=lambda p: (-p["weight_pct"], p["symbol"]))[0]["symbol"]
+        symbol: str = holding if holding is not None and holding in symbols else largest
+        payload["holding"] = await holding_svc.holding_detail(db, user.id, symbol, range, portfolio=payload)
+    return payload
 
 
 # ── Trade (buy/sell/deposit/withdraw) ────────────────────────────

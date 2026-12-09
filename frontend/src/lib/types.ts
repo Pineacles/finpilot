@@ -99,7 +99,7 @@ export interface CreateTransaction { account_id: string; date: string; merchant:
 
 export interface Category { id: string; name: string; type: string; icon: string | null; color: string | null; parent_id: string | null }
 
-export interface Budget { id: string; name: string; category_id: string | null; category_name: string | null; amount: number; period: string; start_date: string; end_date: string | null; spent: number; remaining: number; pct_used: number }
+export interface Budget { id: string; name: string; category_id: string | null; category_name: string | null; amount: number; period: string; start_date: string; end_date: string | null; spent: number; remaining: number; pct_used: number; payment_count?: number; payment_days?: number }
 export interface CreateBudget { name: string; category_id?: string; amount: number; period?: string; start_date: string; end_date?: string }
 
 export interface SavingsGoal { id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; currency: string; progress_pct: number; created_at: string }

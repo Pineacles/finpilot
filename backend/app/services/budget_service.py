@@ -72,7 +72,11 @@ async def list_budgets(db: AsyncSession, user_id: str, month: date | None = None
         period_start, period_end = get_period_range(budget.period, today)
 
         spent_query = (
-            select(func.coalesce(func.sum(line_spend()), 0))
+            select(
+                func.coalesce(func.sum(line_spend()), 0),
+                func.count(func.distinct(Transaction.id)),
+                func.count(func.distinct(Transaction.date)),
+            )
             .select_from(Transaction)
             .outerjoin(TransactionSplit, SPLIT_JOIN)
             .where(
@@ -88,8 +92,8 @@ async def list_budgets(db: AsyncSession, user_id: str, month: date | None = None
         if budget.category_id:
             spent_query = spent_query.where(line_category_id() == budget.category_id)
 
-        spent_result = await db.execute(spent_query)
-        spent = to_decimal(spent_result.scalar())
+        total, payment_count, payment_days = (await db.execute(spent_query)).one()
+        spent = to_decimal(total)
 
         responses.append(
             BudgetResponse(
@@ -104,6 +108,8 @@ async def list_budgets(db: AsyncSession, user_id: str, month: date | None = None
                 spent=spent,
                 remaining=max(budget.amount - spent, ZERO),
                 pct_used=quantize_to(spent / budget.amount * 100, "0.01") if budget.amount else ZERO,
+                payment_count=payment_count,
+                payment_days=payment_days,
             )
         )
     return responses

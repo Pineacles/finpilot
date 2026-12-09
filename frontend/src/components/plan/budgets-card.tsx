@@ -19,7 +19,7 @@ import { toast } from "@/components/ui/toast";
 import { api, screensApi } from "@/lib/api";
 import Link from "next/link";
 import { amount, amountInt } from "@/lib/format";
-import { budgetBar, budgetPace, budgetState, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
+import { type BudgetState, budgetBar, budgetStatus, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { useQueryFlag } from "@/hooks/use-query-flag";
 import { PlanFromAverages } from "@/components/plan/plan-from-averages";
@@ -27,7 +27,7 @@ import { toneSlot } from "@/lib/tone";
 import type { Budget } from "@/lib/types";
 import { PiggyBank } from "lucide-react";
 
-function BudgetBar({ spent, amountValue, state, marker }: { spent: number; amountValue: number; state: ReturnType<typeof budgetState>; marker?: number }) {
+function BudgetBar({ spent, amountValue, state, marker }: { spent: number; amountValue: number; state: BudgetState; marker?: number }) {
   const bar = budgetBar(spent, amountValue);
   const fill = state === "close" ? "var(--warning)" : "var(--primary)";
   return (
@@ -283,7 +283,7 @@ export function BudgetsCard() {
   // A projection is only fair for spending that is spread out. A category with a recurring payment
   // (rent, a subscription) has it land at one point, so it shows spent and left without a projection.
   const fixedCategories = new Set((recurring.data ?? []).filter((r) => r.active && r.category_id).map((r) => r.category_id));
-  const pace = (b: Budget) => (isRunning && !(b.category_id && fixedCategories.has(b.category_id)) ? budgetPace(b.spent, b.amount, b.period, asOf) : null);
+  const statusOf = (b: Budget) => budgetStatus(b, asOf, { running: isRunning, lumpy: !!b.category_id && fixedCategories.has(b.category_id) });
   const fixed = (recurring.data ?? []).filter((r) => r.active);
   const fixedTotal = fixed.reduce((s, r) => s + monthlyEquivalent(r.amount, String(r.frequency)), 0);
   const catColor = (id: string | null) => cats.data?.find((c) => c.id === id)?.color_index ?? null;
@@ -331,7 +331,7 @@ export function BudgetsCard() {
             <ul className="flex flex-col">
               <AnimatePresence initial={false}>
               {list.map((b) => {
-                const state = budgetState(b.spent, b.amount);
+                const { state, pace } = statusOf(b);
                 return (
                   <motion.li
                     key={b.id}
@@ -354,11 +354,11 @@ export function BudgetsCard() {
                       <span className="flex items-center whitespace-nowrap tabular-nums text-[14px]"><span className="font-semibold">{amount(b.spent)}</span>&nbsp;<AmountEdit b={b} onSave={(n) => reamount.mutate({ id: b.id, amount: n })} /></span>
                       <Button variant="ghost" size="icon-sm" className="-mr-1.5 text-muted-foreground" aria-label={`Delete budget ${b.name}`} onClick={() => removeWithUndo(b)}><Trash2 aria-hidden="true" /></Button>
                     </div>
-                    <div className="col-span-2"><BudgetBar spent={b.spent} amountValue={b.amount} state={state} marker={pace(b)?.elapsed} /></div>
+                    <div className="col-span-2"><BudgetBar spent={b.spent} amountValue={b.amount} state={state} marker={pace?.elapsed} /></div>
                     <div className="col-span-2 flex items-center justify-between gap-3">
                       <StatusBadge status={state} />
                       <span className="type-meta tabular-nums text-muted-foreground">
-                        {pace(b) && b.spent <= b.amount && <span className={pace(b)?.within ? "" : "text-loss"}>{`On pace for CHF ${amountInt(pace(b)?.projected ?? 0)}${pace(b)?.within ? "" : ", over"}, `}</span>}
+                        {pace && b.spent <= b.amount && <span className={pace.within ? "" : "text-loss"}>{`On pace for CHF ${amountInt(pace.projected)}${pace.within ? "" : ", over"}, `}</span>}
                         {b.amount - b.spent >= 0 ? `${amount(b.amount - b.spent)} left` : `${amount(b.spent - b.amount)} over`}
                       </span>
                     </div>

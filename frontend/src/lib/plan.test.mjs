@@ -125,3 +125,35 @@ test("budget pace: the share of the period gone and what the spending adds up to
   assert.equal(budgetPace(70, 100, "weekly", "2026-12-09").elapsed, 3 / 7); // a Wednesday
   assert.equal(budgetPace(0, 100, "yearly", "2026-07-02").elapsed.toFixed(2), "0.50");
 });
+
+test("budgetStatus: a steady category projects, and the chip agrees with the sentence", async () => {
+  const { budgetStatus } = await import("./plan.ts");
+  // 500 of 600 by day 10 of 30, 12 payments on 9 days: on pace for 1500, so not On track.
+  const steady = budgetStatus({ spent: 500, amount: 600, period: "monthly", payment_count: 12, payment_days: 9 }, "2026-11-10", { running: true });
+  assert.equal(steady.pace.within, false);
+  assert.equal(steady.state, "close");
+  // Within pace stays On track.
+  const fine = budgetStatus({ spent: 100, amount: 600, period: "monthly", payment_count: 8, payment_days: 6 }, "2026-11-15", { running: true });
+  assert.equal(fine.pace.within, true);
+  assert.equal(fine.state, "on-track");
+  // Already over is Over whatever the pace.
+  assert.equal(budgetStatus({ spent: 700, amount: 600, period: "monthly", payment_count: 9, payment_days: 7 }, "2026-11-20", { running: true }).state, "over");
+});
+
+test("budgetStatus: one big early payment gets no projection and no pace warning", async () => {
+  const { budgetStatus } = await import("./plan.ts");
+  const lump = budgetStatus({ spent: 500, amount: 600, period: "monthly", payment_count: 1, payment_days: 1 }, "2026-11-10", { running: true });
+  assert.equal(lump.pace, null);
+  assert.equal(lump.state, "on-track"); // spent and left only
+  // Few payments on few days is still lumpy, even above the payment count.
+  assert.equal(budgetStatus({ spent: 500, amount: 600, period: "monthly", payment_count: 6, payment_days: 3 }, "2026-11-10", { running: true }).pace, null);
+  assert.equal(budgetStatus({ spent: 500, amount: 600, period: "monthly", payment_count: 5, payment_days: 5 }, "2026-11-10", { running: true }).pace, null);
+});
+
+test("budgetStatus: a recurring category and a past month get no projection", async () => {
+  const { budgetStatus } = await import("./plan.ts");
+  const spread = { spent: 500, amount: 600, period: "monthly", payment_count: 12, payment_days: 9 };
+  assert.equal(budgetStatus(spread, "2026-11-10", { running: true, lumpy: true }).pace, null);
+  assert.equal(budgetStatus(spread, "2026-11-10", { running: false }).pace, null);
+  assert.equal(budgetStatus(spread, "2026-11-10", { running: true, lumpy: true }).state, "on-track");
+});

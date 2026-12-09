@@ -391,7 +391,11 @@ export const screensApi = {
     request<TxRow[]>(`/api/dashboard/transactions?limit=${limit}${accountId ? `&account_id=${encodeURIComponent(accountId)}` : ""}`),
   monthSummary: () => request<MonthSummary>("/api/dashboard/month-summary"),
   reconcileStatus: (limit = 6) => request<AccountReconcile[]>(`/api/dashboard/accounts/reconcile-status?limit=${limit}`),
-  portfolioView: () => request<PortfolioView>("/api/dashboard/portfolio"),
+  /** Positions, plus the card of the holding the page opens on in the same response (one round trip). */
+  portfolioView: (holding?: string | null) =>
+    request<PortfolioView & { holding?: HoldingDetail | null }>(
+      `/api/dashboard/portfolio?include_holding=true&range=1Y${holding ? `&holding=${encodeURIComponent(holding)}` : ""}`,
+    ),
   holding: (symbol: string, range: HoldingRange) =>
     request<HoldingDetail>(`/api/dashboard/portfolio/holdings/${encodeURIComponent(symbol)}?range=${range}`),
   setCardSettlement: (cardId: string, bankAccountId: string | null) =>

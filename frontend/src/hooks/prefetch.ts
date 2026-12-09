@@ -8,13 +8,24 @@ import { useCallback } from "react";
 import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, screensApi } from "@/lib/api";
 import { screenApi } from "@/lib/screen-api";
-import { activityQueryOptions, budgetsQueryOptions, screenKeys } from "@/hooks/use-screen-data";
+import { LIST_PAGE, budgetsQueryOptions, screenKeys } from "@/hooks/use-screen-data";
 import { queryKeys } from "@/hooks/queries";
 
 /** A prefetch that is younger than this is not repeated, so hovering a link twice costs nothing. */
 const STALE = 30_000;
 
-export const q = {
+/** Positions plus the opening holding in one request; the holding card goes straight into its own cache. */
+export const portfolioQueryOptions = () =>
+  queryOptions({
+    queryKey: ["portfolio"],
+    queryFn: async ({ client }) => {
+      const { holding, ...view } = await screensApi.portfolioView(new URLSearchParams(window.location.search).get("h"));
+      if (holding) client.setQueryData(["holding", holding.symbol, "1Y"], holding);
+      return view;
+    },
+  });
+
+const q = {
   overview: () => queryOptions({ queryKey: queryKeys.overview(), queryFn: () => api.overview() }),
   settings: () => queryOptions({ queryKey: queryKeys.settings(), queryFn: () => api.getSettings() }),
   monthSummary: () => queryOptions({ queryKey: screenKeys.monthSummary(), queryFn: () => screenApi.monthSummary() }),
@@ -24,7 +35,7 @@ export const q = {
   tone: () => queryOptions({ queryKey: screenKeys.toneCategories(), queryFn: () => screenApi.toneCategories() }),
   accounts: () => queryOptions({ queryKey: ["accounts"], queryFn: screensApi.accounts }),
   reconcile: () => queryOptions({ queryKey: ["reconcile-status"], queryFn: () => screensApi.reconcileStatus(6) }),
-  portfolio: () => queryOptions({ queryKey: ["portfolio"], queryFn: screensApi.portfolioView }),
+  portfolio: portfolioQueryOptions,
   trades: () => queryOptions({ queryKey: ["trades"], queryFn: () => api.trades() }),
   valueTimeline: () => queryOptions({ queryKey: ["value-timeline"], queryFn: api.portfolioValueTimeline }),
   colored: () => queryOptions({ queryKey: ["categories", "colored"], queryFn: screensApi.coloredCategories }),
@@ -45,7 +56,7 @@ export function routeQueries(href: string) {
     case "/":
       return [q.overview(), q.settings(), q.monthSummary(), q.spending(2), q.netWorthDays(183), q.review()];
     case "/transactions":
-      return [activityQueryOptions(), q.tone(), q.overview()];
+      return [q.tone(), q.overview()]; // the list itself is warmed by prefetchRoute (an infinite query)
     case "/review":
       return [q.review()];
     case "/accounts":
@@ -68,6 +79,13 @@ export function routeQueries(href: string) {
 }
 
 export function prefetchRoute(qc: QueryClient, href: string) {
+  if (href.split("?")[0] === "/transactions") {
+    // The first page of the unfiltered list, its pending group and its chip counts: the same keys the page reads.
+    const first = (extra: object) => ({ initialPageParam: 0, staleTime: STALE, queryFn: () => screenApi.activity({ ...extra, limit: LIST_PAGE, offset: 0 }) });
+    void qc.prefetchInfiniteQuery({ queryKey: ["transactions", "list", "rows", {}], ...first({}) });
+    void qc.prefetchInfiniteQuery({ queryKey: ["transactions", "list", "pending", {}], ...first({ status: "pending" }) });
+    void qc.prefetchQuery({ queryKey: ["transactions", "facets", null], queryFn: () => screenApi.facets(null), staleTime: STALE });
+  }
   for (const opts of routeQueries(href)) void qc.prefetchQuery({ ...opts, staleTime: STALE } as Parameters<QueryClient["prefetchQuery"]>[0]);
 }
 

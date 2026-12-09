@@ -342,3 +342,39 @@ async def test_the_days_last_quote_is_its_close_and_a_backfill_keeps_it(db):
     rows = {r.close_date: r for r in (await db.execute(select(DailyClose))).scalars().all()}
     assert rows[day.date()].close == Decimal("103.5") and rows[day.date()].source == "quote"
     assert rows[day.date() - dt.timedelta(days=1)].source == "feed"
+
+
+async def test_the_portfolio_route_can_carry_the_first_holding_in_one_round_trip(db, auth_client):
+    await _world(db, auth_client.user.id)
+    history = [{"date": f"2026-03-{day:02d}", "close": Decimal(100 + day)} for day in range(1, 16)]
+    with market(history):
+        plain = (await auth_client.get("/api/dashboard/portfolio")).json()
+        assert plain["holding"] is None  # nothing extra unless asked for
+        body = (
+            await auth_client.get(
+                "/api/dashboard/portfolio", params={"include_holding": "true", "range": "1M"}
+            )
+        ).json()
+        other = (
+            await auth_client.get(
+                "/api/dashboard/portfolio", params={"include_holding": "true", "holding": "BBB"}
+            )
+        ).json()
+        stray = (
+            await auth_client.get(
+                "/api/dashboard/portfolio", params={"include_holding": "true", "holding": "NOPE"}
+            )
+        ).json()
+    held = body["holding"]
+    assert held["symbol"] == "AAA"  # the largest by weight
+    assert held["series"]["range"] == "1M" and len(held["series"]["points"]) == 15
+    assert d(held["value"]) == 2250 and held["trades"]
+    assert {p["symbol"] for p in body["positions"]} == {"AAA", "BBB"}
+    assert other["holding"]["symbol"] == "BBB"  # the requested one when held
+    assert stray["holding"]["symbol"] == "AAA"  # an unknown symbol falls back to the largest
+    # the same card as the holding route gives
+    with market(history):
+        direct = (
+            await auth_client.get("/api/dashboard/portfolio/holdings/AAA", params={"range": "1M"})
+        ).json()
+    assert direct["value"] == held["value"] and direct["pnl"] == held["pnl"]

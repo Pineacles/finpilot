@@ -88,3 +88,35 @@ async def test_bulk_delete_undoes_the_create_and_skips_foreign_ids(db, auth_clie
     r = await auth_client.post("/api/dashboard/budgets/bulk-delete", json={"ids": ids})
     assert r.status_code == 200 and r.json()["deleted"] == 2
     assert await _count(db) == 1  # only the other user's budget is left
+
+
+async def test_budget_reports_how_spread_out_its_spending_is(db, auth_client):
+    import datetime as dt
+    from decimal import Decimal
+
+    from app.models.ledger import Transaction
+    from tests.ingest.helpers import make_account
+
+    uid = auth_client.user.id
+    cat = await _cat(db, uid, "Groceries")
+    bank = await make_account(db, uid, name="Bank")
+    # Two payments on one day, a third on another day, and one in a different month.
+    for day, amount in [
+        (dt.date(2026, 12, 2), "20"),
+        (dt.date(2026, 12, 2), "30"),
+        (dt.date(2026, 12, 5), "15"),
+        (dt.date(2026, 11, 28), "99"),
+    ]:
+        db.add(
+            Transaction(
+                user_id=uid, account_id=bank.id, status="booked", kind="regular", date=day, booking_date=day,
+                amount=Decimal(f"-{amount}"), currency="CHF", merchant="Shop", source="manual", category_id=cat.id,
+            )
+        )  # fmt: skip
+    await db.commit()
+    made = await auth_client.post("/api/dashboard/budgets", json={**_item(cat.id, "Groceries", "300.00")})
+    assert made.status_code in (200, 201), made.text
+    rows = (await auth_client.get("/api/dashboard/budgets", params={"month": "2026-12"})).json()
+    row = next(r for r in rows if r["name"] == "Groceries")
+    assert (row["payment_count"], row["payment_days"]) == (3, 2)
+    assert float(row["spent"]) == 65.0

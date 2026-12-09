@@ -23,7 +23,10 @@ export const screenKeys = {
   review: () => ["review"] as const,
 };
 
-export const activityQueryOptions = () => queryOptions({ queryKey: screenKeys.activity(), queryFn: () => screenApi.activity({ limit: 2000 }) });
+/** The newest rows, for the Overview's Recent widget (the optimistic handlers patch this list too).
+ *  Every other list is requested with its own server-side filters and paging. */
+export const RECENT_LIMIT = 8;
+export const activityQueryOptions = () => queryOptions({ queryKey: screenKeys.activity(), queryFn: () => screenApi.activity({ limit: RECENT_LIMIT }) });
 
 export function useActivityQuery() {
   return useQuery(activityQueryOptions());
