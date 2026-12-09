@@ -7,6 +7,7 @@ parse/validate the request, call into this module, shape the response.
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import ColumnElement, and_, delete, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +20,7 @@ from app.ingest import reconcile, settle
 from app.ingest.expire import DELETED_BY_USER
 from app.models.account import Account
 from app.models.categorization import Category, Merchant
+from app.models.enums import CategoryType
 from app.models.ledger import Transaction, TransactionSplit
 from app.schemas.finance import (
     ActivityTransactionResponse,
@@ -56,6 +58,10 @@ class TransactionFilter:
 
     category_id: str | None = None
     include_children: bool = False  # with `category_id`: also every category below it
+    merchant: str | None = None  # the merchant name exactly (not a text search)
+    # Only what the spending breakdowns count as spending: counted rows, money out (or a card refund),
+    # not filed under an income category. The rows behind a number of the merchants view.
+    spending_only: bool = False
     category_name: str | None = None
     account_id: str | None = None
     from_date: date | None = None
@@ -94,6 +100,15 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
         conditions.append(Transaction.category_id.in_(select(tree.c.id)))
     elif f.category_id:
         conditions.append(Transaction.category_id == f.category_id)
+    if f.merchant:
+        conditions.append(Transaction.merchant == f.merchant)
+    if f.spending_only:
+        income_categories = select(Category.id).where(Category.type == CategoryType.INCOME.value)
+        conditions.append(counts_in_flow())
+        conditions.append(is_spending_row())
+        conditions.append(
+            or_(Transaction.category_id.is_(None), Transaction.category_id.not_in(income_categories))
+        )
     if f.category_name:
         conditions.append(Category.name == f.category_name)
     if f.uncategorized:
@@ -466,6 +481,30 @@ async def bulk_categorize(
 
         await classifier.train_classifier(db, user_id)
     return len(txns)
+
+
+async def restore_categories(
+    db: AsyncSession, user_id: str, rows: list[tuple[str, str | None, str | None, float | None]]
+) -> int:
+    """Undo a bulk category change: set each row back to the (category, source, confidence) it had.
+    Rows are (transaction id, category id or None, source or None, confidence or None). Every
+    transaction and category must belong to user_id (NotOwnedError otherwise, nothing is changed).
+    A row that was split is not restored to its split (the bulk change ended it; the UI leaves split rows out)."""
+    if not rows:
+        return 0
+    txns = {t.id: t for t in await get_owned_many(db, Transaction, user_id, [r[0] for r in rows])}
+    for wanted in {r[1] for r in rows if r[1]}:
+        await get_owned(db, Category, user_id, wanted)
+    for txn_id, category_id, source, confidence in rows:
+        txn = txns[txn_id]
+        txn.category_id = category_id
+        txn.category_source = source
+        txn.category_confidence = None if confidence is None else Decimal(str(confidence))
+    await db.commit()
+    from app.services import classifier
+
+    await classifier.train_classifier(db, user_id)
+    return len(rows)
 
 
 async def categorize_manually(

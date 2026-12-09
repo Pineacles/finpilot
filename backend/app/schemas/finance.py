@@ -91,6 +91,9 @@ class ActivityTransactionResponse(TransactionResponse):
     description: str = ""
     merchant_raw: str | None = None
     counterparty_name: str | None = None
+    # Who set the category and how sure the classifier was: what an Undo of a bulk category change puts back.
+    category_source: str | None = None
+    category_confidence: float | None = None
 
     @field_validator("description", "merchant_raw", "counterparty_name", mode="before")
     @classmethod

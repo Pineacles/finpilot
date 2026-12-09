@@ -131,3 +131,103 @@ async def test_bulk_categorize_ends_a_split_like_a_single_edit(db, auth_client):
         await db.execute(select(TransactionSplit).where(TransactionSplit.transaction_id == split.id))
     ).all()
     assert left == []
+
+
+async def test_exact_merchant_and_spending_only_filters(db, auth_client):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    pay = Category(user_id=uid, name="Pay", type="income", color_index=1)
+    db.add(pay)
+    await db.flush()
+    await _txn(db, uid, bank, dt.date(2026, 10, 1), "-10", "Corner Shop")
+    await _txn(db, uid, bank, dt.date(2026, 10, 2), "-20", "Corner Shop")
+    await _txn(db, uid, bank, dt.date(2026, 10, 3), "50", "Corner Shop")  # money in
+    await _txn(db, uid, bank, dt.date(2026, 10, 4), "-30", "Corner Shop", kind="transfer")
+    await _txn(db, uid, bank, dt.date(2026, 10, 5), "-40", "Corner Shop", category_id=pay.id)
+    await _txn(db, uid, bank, dt.date(2026, 10, 6), "-5", "Corner Shop Annex")  # a different merchant
+    get = auth_client.get
+    exact = (await get("/api/dashboard/transactions", params={"merchant": "Corner Shop"})).json()
+    assert len(exact) == 5  # the annex is not a text match
+    spending = (
+        await get(
+            "/api/dashboard/transactions",
+            params={
+                "merchant": "Corner Shop",
+                "spending_only": "true",
+                "from_date": "2026-10-01",
+                "to_date": "2026-10-31",
+            },
+        )
+    ).json()
+    assert sorted(r["amount"] for r in spending) == [-20, -10]
+
+
+async def test_restore_categories_puts_back_category_source_and_confidence(db, auth_client, user):
+    from sqlalchemy import select
+
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    old = Category(user_id=uid, name="Old", type="expense", color_index=1)
+    new = Category(user_id=uid, name="New", type="expense", color_index=2)
+    db.add_all([old, new])
+    await db.flush()
+    row = await _txn(db, uid, bank, dt.date(2026, 10, 1), "-10", "Deli", category_id=old.id)
+    row.category_source = "classifier"
+    row.category_confidence = Decimal("0.640")
+    await db.flush()
+    await auth_client.post(
+        "/api/dashboard/categorize/bulk-manual", json={"transaction_ids": [row.id], "category_id": new.id}
+    )
+    await db.refresh(row)
+    assert row.category_id == new.id and row.category_source == "user"
+    body = {
+        "rows": [
+            {
+                "transaction_id": row.id,
+                "category_id": old.id,
+                "category_source": "classifier",
+                "category_confidence": 0.64,
+            }
+        ]
+    }
+    res = await auth_client.post("/api/dashboard/categorize/restore", json=body)
+    assert res.status_code == 200 and res.json()["updated"] == 1
+    await db.refresh(row)
+    assert (row.category_id, row.category_source, row.category_confidence) == (
+        old.id,
+        "classifier",
+        Decimal("0.640"),
+    )
+    uncategorized = {"rows": [{"transaction_id": row.id, "category_id": None, "category_source": None}]}
+    assert (
+        await auth_client.post("/api/dashboard/categorize/restore", json=uncategorized)
+    ).status_code == 200
+    await db.refresh(row)
+    assert row.category_id is None and row.category_source is None
+    # someone else's transaction or category changes nothing
+    other = await user()
+    theirs = await make_account(db, other.id)
+    foreign = await _txn(db, other.id, theirs, dt.date(2026, 10, 1), "-10", "Deli")
+    res = await auth_client.post(
+        "/api/dashboard/categorize/restore",
+        json={"rows": [{"transaction_id": foreign.id, "category_id": None}]},
+    )
+    assert res.status_code == 404
+    res = await auth_client.post(
+        "/api/dashboard/categorize/restore",
+        json={"rows": [{"transaction_id": row.id, "category_id": "00000000-0000-4000-8000-0000000000aa"}]},
+    )
+    assert res.status_code == 404
+    assert (
+        await db.execute(select(Transaction.category_id).where(Transaction.id == row.id))
+    ).scalar() is None
+
+
+async def test_list_rows_carry_category_source(db, auth_client):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    row = await _txn(db, uid, bank, dt.date(2026, 10, 1), "-10", "Deli")
+    row.category_source = "rule"
+    await db.flush()
+    rows = (await auth_client.get("/api/dashboard/transactions")).json()
+    assert rows[0]["category_source"] == "rule" and rows[0]["category_confidence"] is None

@@ -51,10 +51,18 @@ async def test_ui_and_agent_transaction_list_identical(db, auth_client, key_for,
         params = {**flt, **extra}
         ui = (await auth_client.get("/api/dashboard/transactions", params=params)).json()
         ag = (await agent.get("/api/agent/transactions", params=params)).json()
-        # The dashboard list alone carries the bank's own text (the agent must not: prompt injection).
+        # The dashboard list alone carries the bank's own text (the agent must not: prompt injection) and
+        # the category's source and confidence (what Undo of a bulk category change puts back).
+        dashboard_only = (
+            "description",
+            "merchant_raw",
+            "counterparty_name",
+            "category_source",
+            "category_confidence",
+        )
         for row in ui:
-            assert {"description", "merchant_raw", "counterparty_name"} <= set(row)
-            for k in ("description", "merchant_raw", "counterparty_name"):
+            assert set(dashboard_only) <= set(row)
+            for k in dashboard_only:
                 del row[k]
         assert [t["id"] for t in ag["items"]] == [t["id"] for t in ui]
         assert ag["items"] == ui  # same fields, same order, same rounding
