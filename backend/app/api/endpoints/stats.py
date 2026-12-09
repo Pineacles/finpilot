@@ -12,14 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
+from app.schemas.category_averages import CategoryAveragesResponse, CategoryDetailResponse
 from app.schemas.stats import (
     MonthlyStatsResponse,
     NetWorthResponse,
     SpendingByMonthResponse,
     YearlyStatsResponse,
 )
+from app.services import category_averages, stats_trend
 from app.services import stats as stats_service
-from app.services import stats_trend
 
 router = APIRouter(prefix="/api/dashboard/stats", tags=["stats"])
 
@@ -64,3 +65,27 @@ async def net_worth(
 ):
     """Net worth over time: portfolio snapshots plus bank, cash and card balances on each date."""
     return await stats_trend.net_worth_series(db, user.id, days)
+
+
+@router.get("/category-averages", response_model=CategoryAveragesResponse)
+async def category_averages_route(
+    months: int = Query(default=category_averages.DEFAULT_MONTHS, ge=1, le=category_averages.MAX_MONTHS),
+    kind: Literal["expense", "income"] = "expense",
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Average per month of every category over the last `months` full months (the running month is
+    reported beside it), with budget and a suggested budget. Same rules as every other total."""
+    return await category_averages.category_averages(db, user.id, months=months, kind=kind)
+
+
+@router.get("/categories/{category_id}", response_model=CategoryDetailResponse)
+async def category_detail(
+    category_id: str,
+    months: int = Query(default=12, ge=1, le=category_averages.MAX_MONTHS),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """One category for its page: this and last month, the average, a figure per month, the
+    receivers it was paid to, its children and its budgets."""
+    return await category_averages.category_detail(db, user.id, category_id, months=months)

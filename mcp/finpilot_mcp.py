@@ -968,6 +968,81 @@ def tool_budgets(a: dict[str, Any]) -> str:
     return "\n".join([*lines, page_footer(p), DATA_NOTE])
 
 
+def average_line(r: dict[str, Any], c: str, indent: str) -> str:
+    t = r["total"]
+    name = text(r["name"], 40)
+    cid = f"[{r['category_id']}] " if r.get("category_id") else ""
+    parts = [
+        f"{amount(t['monthly_average'])} a month",
+        f"median {amount(t['median_month'])}",
+        f"low {amount(t['min_month'])}, high {amount(t['max_month'])}",
+        f"last month {amount(t['last_month'])}",
+        f"this month so far {amount(t['current_month'])}",
+        f"{amount(r['share'])} % of total",
+        f"{t['payments']} payments",
+    ]
+    if r.get("children"):
+        parts.append(f"own lines {amount(r['own']['monthly_average'])} a month")
+    b = r.get("budget")
+    if b:
+        parts.append(
+            f"budget {money(b['amount'], c)} {b['period']} ({money(b['monthly'], c)} a month, own lines average "
+            f"{money(b['own_average'], c)}: {b['state']})"
+        )
+    if r.get("suggested_budget") is not None:
+        parts.append(f"suggested budget {money(r['suggested_budget'], c)}")
+    series = " ".join("-" if v is None else amount(v) for v in t["series"])
+    return f"{indent}{cid}{name}: " + "; ".join(parts) + f"; per month: {series}"
+
+
+@tool(
+    "category_averages",
+    "What the user spends (or earns) on average per category over the last full calendar months (3, 6 or 12, "
+    "6 by default): per category the monthly average, median month, lowest and highest month, the last full month, the "
+    "running month so far, the share of the total, the number of payments, the budget set on it and a suggested budget "
+    "(median month rounded up to a step) to plan with. Parents show a rolled-up figure with their children listed under "
+    "them. Months before the first recorded payment are left out of the average. Same rules as every other total "
+    "(transfers and settlements excluded, refunds net, splits by their parts). Reads only. Quote the figures: never add "
+    "up or average them yourself.",
+    obj(
+        {
+            "months": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 24,
+                "description": "3, 6 or 12; 6 by default",
+            },
+            "kind": {"enum": ["expense", "income"], "description": "Spending (default) or income"},
+        }
+    ),
+)
+def tool_category_averages(a: dict[str, Any]) -> str:
+    q: dict[str, Any] = {}
+    if a.get("months") is not None:
+        q["months"] = a["months"]
+    if a.get("kind"):
+        q["kind"] = a["kind"]
+    r = call("GET", "/api/agent/category-averages", query=q)
+    c = r["currency"]
+    word = "Spending" if r["kind"] == "expense" else "Income"
+    t = r["total"]
+    lines = [
+        f"{word} per category over {r['months_counted']} full months ({r['window_start']} to {r['window_end']}, "
+        f"{r['months']} asked), in {c}. The running month {r['current_month']} is shown separately and not averaged.",
+        f"Total: {money(t['monthly_average'], c)} a month, median {amount(t['median_month'])}, last month "
+        f"{amount(t['last_month'])}, this month so far {amount(t['current_month'])}; per month: "
+        + " ".join("-" if v is None else amount(v) for v in t["series"]),
+        "Months in the per-month lists: " + ", ".join(r["month_labels"]),
+    ]
+    if not r["categories"]:
+        lines.append("No counted payments in this period.")
+    for row in r["categories"]:
+        lines.append(average_line(row, c, "  "))
+        for child in row.get("children", []):
+            lines.append(average_line(child, c, "    "))
+    return "\n".join([*lines, DATA_NOTE])
+
+
 @tool(
     "goals",
     "Savings goals with progress and the milestones. Reads only. Progress is measured against total wealth, not the manual amount.",

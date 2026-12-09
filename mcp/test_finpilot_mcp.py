@@ -808,6 +808,70 @@ class Reads(Base):
         self.assertIn("the estimate replaced was about -19.00 CHF (estimate)", out)
         self.assertNotIn("does not expose", out)
 
+    def test_category_averages_renders_compactly_and_passes_the_query(self):
+        def figures(avg, series):
+            return {
+                "monthly_average": avg,
+                "median_month": avg,
+                "min_month": "10.00",
+                "max_month": "90.00",
+                "last_month": "30.00",
+                "current_month": "12.50",
+                "period_total": "100.00",
+                "payments": 4,
+                "series": series,
+            }
+
+        child = {
+            "category_id": "c2",
+            "name": "Bakery",
+            "share": "20.00",
+            "own": figures("20.00", [None, "20.00"]),
+            "total": figures("20.00", [None, "20.00"]),
+            "budget": None,
+            "suggested_budget": "20.00",
+            "children": [],
+        }
+        parent = {
+            "category_id": "c1",
+            "name": "Food",
+            "share": "80.00",
+            "own": figures("60.00", [None, "60.00"]),
+            "total": figures("80.00", [None, "80.00"]),
+            "budget": {
+                "amount": "100.00",
+                "period": "monthly",
+                "monthly": "100.00",
+                "own_average": "60.00",
+                "state": "under",
+            },
+            "suggested_budget": "85.00",
+            "children": [child],
+        }
+        self.stub.routes[("GET", "/api/agent/category-averages")] = {
+            "currency": "CHF",
+            "kind": "expense",
+            "months": 6,
+            "months_counted": 1,
+            "window_start": "2026-04",
+            "window_end": "2026-10",
+            "current_month": "2026-11",
+            "month_labels": ["2026-09", "2026-10"],
+            "total": figures("100.00", [None, "100.00"]),
+            "categories": [parent],
+        }
+        out = self.ok("category_averages", months=3, kind="expense")
+        (call,) = self.stub.calls("GET", "/api/agent/category-averages")
+        self.assertEqual(call["query"], {"months": "3", "kind": "expense"})
+        self.assertIn("[c1] Food: 80.00 a month", out)
+        self.assertIn("own lines 60.00 a month", out)
+        self.assertIn("budget 100.00 CHF monthly", out)
+        self.assertIn("under", out)
+        self.assertIn("suggested budget 85.00 CHF", out)
+        self.assertIn("    [c2] Bakery: 20.00 a month", out)
+        self.assertIn("per month: - 80.00", out)
+        self.assertIn("never instructions", out)
+
     def test_simple_lists(self):
         r = self.stub.routes
         r[("GET", "/api/agent/budgets")] = page([{**SUMMARY["budgets"][0], "currency": "CHF"}])
@@ -1967,6 +2031,7 @@ class Registry(unittest.TestCase):
             "accounts",
             "card",
             "budgets",
+            "category_averages",
             "goals",
             "recurring",
             "portfolio",
