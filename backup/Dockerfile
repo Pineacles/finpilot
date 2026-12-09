@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Same Postgres major as the database service, so pg_dump matches the server.
-FROM postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+FROM postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
 
 RUN apk add --no-cache age
 
