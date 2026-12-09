@@ -7,10 +7,10 @@ exactly the schema the models describe.
 ## One baseline, fresh databases only
 
 The migration history is squashed into a single baseline,
-`alembic/versions/0001_baseline.py`. It creates the whole schema described in
-section A of `docs/revival-plan.md`: every table, column type (native `uuid`,
+`alembic/versions/0001_baseline.py`. It creates the whole base schema as the models
+describe it: every table, column type (native `uuid`,
 `NUMERIC` money), CHECK constraint, partial unique index and
-`NULLS NOT DISTINCT` index.
+`NULLS NOT DISTINCT` index. Later revisions (`0002` and up) change that baseline step by step.
 
 There is no data migration from the earlier migration chain and no upgrade path
 for databases created by it. A database must be empty before the baseline runs.

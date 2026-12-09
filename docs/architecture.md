@@ -140,7 +140,7 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
 
 Every table except `quotes` and `daily_closes` is scoped to a user, and deleting the `users` row removes everything
 the user owns. Ids are native Postgres `uuid`; money columns are `NUMERIC`. The full column,
-constraint and index list is in `docs/revival-plan.md`, section A.
+constraint and index list is the ORM models in `backend/app/models/` and the Alembic migrations in `backend/alembic/versions/`.
 
 | Table | Purpose |
 |---|---|
@@ -260,11 +260,14 @@ the merchant rules and classifier.
 
 ## Frontend
 
-Routes: `/` (widget dashboard), `/portfolio`, `/transactions`, `/stats`, `/budgets`, `/goals`,
-`/categories`, `/merchants`, `/settings`, `/move` (move money between own accounts), `/import`,
-`/share` and `/share-target` (the PWA share target: the service worker parks a shared statement in
-Cache Storage and `/import?shared=1` picks it up), `/login`, and
-`/p/[token]` for the public portfolio view. Server state goes through TanStack Query hooks in
+Routes: `/` (widget dashboard), `/accounts`, `/portfolio`, `/transactions`, `/review` (the review queue),
+`/stats`, `/averages` (usual spending per category), `/budgets`, `/goals`, `/categories` and
+`/categories/[id]`, `/merchants`, `/names` (the names check: one row per shop, so a merchant name can be
+fixed once for all its lines), `/trips` (runs of foreign-currency card payments confirmed as a trip and kept out
+of the everyday averages unless the trip is set to count), `/settings`, `/move` (move money between own
+accounts), `/import`, `/share` and `/share-target` (the PWA share target: the service worker parks a shared
+statement in Cache Storage and `/import?shared=1` picks it up), `/login`, and `/p/[token]` for the public portfolio
+view. Loan scenarios ("can I afford it?") are served under `/api/dashboard/loans`. Server state goes through TanStack Query hooks in
 `src/hooks/queries.ts`.
 
 ## Deployment
@@ -345,3 +348,23 @@ It holds a Postgres advisory lock, so a second process waits instead of double-r
 down happens once. `python -m app.cli run-job <name>` runs one job now. `/health` is liveness only;
 `/health/ready` reports ok or fail for database, migrations, runner heartbeat and backup freshness
 (a setup without the backup profile reports ok: "not configured" is not a failure).
+
+## Known limitations and planned work
+
+Known limitations:
+
+- Month tile, statistics and net worth add amounts of different currencies as stored. A user with accounts
+  in several currencies needs conversion at each row's date; this is not built.
+- The outbound URL guard resolves DNS once per request and checks every address it got before connecting;
+  pinning the resolved address would need every caller changed.
+- The login lockout reads its last failure from the audit log, so pruning the audit log would change
+  lockout behaviour.
+- Statement reminders skip accounts without an institution (generic CSV accounts).
+
+Planned (not built, in no particular order):
+
+- Export of transactions and a full data export (only imports exist today).
+- A first-run checklist and a per-bank guide on where to download statements.
+- Notifications (bill due, budget threshold, missing statement) without amounts in the payload.
+- Foreign-currency conversion in the statistics and net worth.
+- A prebuilt container image, so installing does not need a local build.
