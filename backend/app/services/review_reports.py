@@ -294,6 +294,11 @@ async def _unusual(db: AsyncSession, user_id: str, start: dt.date, end: dt.date)
     return found[:UNUSUAL_MAX]
 
 
+async def unusual_between(db: AsyncSession, user_id: str, start: dt.date, end: dt.date) -> list[UnusualLine]:
+    """The monthly review's "unusual" rule over any span (the agent's money signals use the last 14 days)."""
+    return await _unusual(db, user_id, start, end)
+
+
 async def _budgets(db: AsyncSession, user_id: str, start: dt.date, end: dt.date) -> list[BudgetLine]:
     budgets = (
         (

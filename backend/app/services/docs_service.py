@@ -115,10 +115,11 @@ SEMANTICS: dict[str, Any] = {
         "soft_delete": "Deleting a transaction voids it (restorable); rules are switched off and hidden (restorable).",
         "undo": (
             "A categorize, a transaction edit (`PATCH /transactions/{id}`), a rule create, change or delete, "
-            "a category create and a budget apply return an `undo_token`. `POST /undo` with it puts back the exact earlier category and its "
+            "a category create, a budget apply, a recurring payment track, change or stop, a goal or milestone create or change and a loan scenario save return an `undo_token`. `POST /undo` with it puts back the exact earlier category and its "
             'source (also "no category"), notes, merchant or rule fields, for the rows still as the change '
             "left them (a category it created is deleted again, but only while no transaction, split, rule, budget "
-            "or other category refers to it: otherwise 409 and nothing changes); a row changed since is refused and reported per row. A token works once, for 24 hours, "
+            "or other category refers to it: otherwise 409 and nothing changes; a recurring payment, goal, milestone or loan scenario created is removed "
+            "again, one stopped is recreated with its id, one changed is put back: each only while it still looks as the change left it); a row changed since is refused and reported per row. A token works once, for 24 hours, "
             "for its own user. `category_id: null` clears a category (the user's own choice stays unless "
             "`override_user`)."
         ),
@@ -141,7 +142,7 @@ SEMANTICS: dict[str, Any] = {
         "user lifecycle (command line only)",
         "card settlement configuration (/api/cards/{id}/settlement) and bill resolution",
         "accepting a statement difference (/api/review/batches/{id}/accept-difference)",
-        "balance anchors, portfolio trades and positions, goals, recurring, watchlist writes (budgets: only `/budgets/preview` and `/budgets/apply`)",
+        "balance anchors, portfolio trades and positions, watchlist writes, deleting goals and milestones, a goal's manual amount, editing or deleting loan scenarios (budgets: only `/budgets/preview` and `/budgets/apply`; recurring payments, goals, milestones and loan scenarios: only the create, change and stop routes listed)",
         "public portfolio sharing, backup and job control",
     ],
 }

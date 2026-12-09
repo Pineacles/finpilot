@@ -80,10 +80,21 @@ async def _apply(row: LoanScenario, body: LoanScenarioIn) -> None:
         setattr(row, c, getattr(body, c))
 
 
-async def create(db: AsyncSession, user_id: str, body: LoanScenarioIn) -> LoanScenarioOut:
+async def add(db: AsyncSession, user_id: str, body: LoanScenarioIn) -> LoanScenario:
+    """Add the scenario and flush; the caller commits."""
     row = LoanScenario(user_id=user_id)
     await _apply(row, body)
     db.add(row)
+    await db.flush()
+    return row
+
+
+async def view(db: AsyncSession, user_id: str, row: LoanScenario) -> LoanScenarioOut:
+    return _out(row, await baseline_service.compute(db, user_id))
+
+
+async def create(db: AsyncSession, user_id: str, body: LoanScenarioIn) -> LoanScenarioOut:
+    row = await add(db, user_id, body)
     await db.commit()
     await db.refresh(row)
     return _out(row, await baseline_service.compute(db, user_id))

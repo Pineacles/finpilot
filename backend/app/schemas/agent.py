@@ -14,11 +14,14 @@ from app.schemas.finance import (
     BudgetResponse,
     CategoryResponse,
     MilestoneResponse,
+    RecurringExpenseResponse,
+    SavingsGoalResponse,
     SplitOut,
     TransactionResponse,
 )
 from app.schemas.import_profile import CsvPreviewResponse
 from app.schemas.imports import BatchSummary, ReviewItem
+from app.schemas.loans import LoanResult, LoanScenarioOut
 from app.schemas.monthly_review import Comparison, Filter, Reminder
 from app.services.agent import limits
 
@@ -405,7 +408,9 @@ class UndoRequest(BaseModel):
 
 
 class UndoRow(BaseModel):
-    entity_type: Literal["transaction", "rule", "budget", "category"]
+    entity_type: Literal[
+        "transaction", "rule", "budget", "category", "recurring", "goal", "milestone", "loan_scenario"
+    ]
     id: str
     # restored: back to its earlier state; removed: a rule the change created is switched off;
     # changed_since: touched after the change, left as it is; gone: no longer exists
@@ -420,6 +425,244 @@ class UndoResult(BaseModel):
     restored: int
     refused: int
     rows: list[UndoRow]
+
+
+# --- Advisor tools: recurring payments, goals, loan scenarios, portfolio depth, net worth, signals ----------------
+
+RecurringFrequency = Literal["weekly", "monthly", "quarterly", "yearly"]
+
+
+class AgentRecurringDetected(BaseModel):
+    """What the dashboard's detector proposes (at least three payments at a regular interval, similar amounts)."""
+
+    merchant: str
+    amount: MoneyOut  # average of the payments
+    currency: str
+    frequency: str
+    last_date: dt.date
+    next_due_date: dt.date  # last date plus one period
+    occurrences: int
+    confidence: Literal["low", "medium", "high"]  # 3 payments: low, 4 or 5: medium, 6 or more: high
+
+
+class AgentRecurringCreate(BaseModel):
+    """Track a bill or subscription. Either give `name`, `amount` and `next_due_date`, or name a detected
+    candidate with `from_detected` (its merchant, from `GET /recurring/detected`): its amount, currency,
+    frequency and next date are taken from it unless the body sets them."""
+
+    model_config = {"str_strip_whitespace": True}
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    amount: MoneyIn | None = Field(default=None, gt=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    frequency: RecurringFrequency | None = None
+    next_due_date: dt.date | None = None
+    category_id: str | None = None
+    from_detected: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _complete(self) -> "AgentRecurringCreate":
+        if self.from_detected is None and (
+            self.name is None or self.amount is None or self.next_due_date is None
+        ):
+            raise ValueError("give name, amount and next_due_date, or from_detected")
+        return self
+
+
+class AgentRecurringUpdate(BaseModel):
+    """Fields to change; one at least. `category_id: null` clears the category; the others cannot be null."""
+
+    model_config = {"str_strip_whitespace": True}
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    amount: MoneyIn | None = Field(default=None, gt=0)
+    frequency: RecurringFrequency | None = None
+    next_due_date: dt.date | None = None
+    category_id: str | None = None
+    active: bool | None = None
+
+    @model_validator(mode="after")
+    def _some_change(self) -> "AgentRecurringUpdate":
+        given = self.model_fields_set
+        if not given:
+            raise ValueError("give at least one field to change")
+        for name in given - {"category_id"}:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+class RecurringWrite(RecurringExpenseResponse):
+    """A recurring payment after a write (for a delete: as it was) plus the token that takes it back."""
+
+    undo_token: str | None = None
+
+
+class AgentGoalCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
+    name: str = Field(min_length=1, max_length=100)
+    target_amount: MoneyIn = Field(gt=0)
+    target_date: dt.date | None = None
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+
+
+class AgentGoalUpdate(BaseModel):
+    """Fields to change; one at least. `target_date: null` removes the date; the others cannot be null."""
+
+    model_config = {"str_strip_whitespace": True}
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    target_amount: MoneyIn | None = Field(default=None, gt=0)
+    target_date: dt.date | None = None
+
+    @model_validator(mode="after")
+    def _some_change(self) -> "AgentGoalUpdate":
+        given = self.model_fields_set
+        if not given:
+            raise ValueError("give at least one field to change")
+        for name in given - {"target_date"}:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+class GoalWrite(SavingsGoalResponse):
+    undo_token: str | None = None
+
+
+class AgentMilestoneCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
+    name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    target_date: dt.date | None = None
+    target_net_worth: MoneyIn | None = Field(default=None, gt=0)
+    target_savings: MoneyIn | None = Field(default=None, gt=0)
+
+
+class MilestoneWrite(AgentMilestone):
+    undo_token: str | None = None
+
+
+class AgentLoanResult(LoanResult):
+    """The dashboard's loan result plus what an adviser compares it with. A share is null when its
+    base (income or free cash flow) is not above zero. "Income" is the average net salary (lines in the
+    Salary category), "free cash flow" is that minus average spending (`free_before`)."""
+
+    currency: str  # the user's base currency: the scenario has no currency of its own
+    price: MoneyOut
+    total_paid_to_lender: MoneyOut  # price plus total interest
+    total_cost_with_running: MoneyOut  # that plus the running costs over the whole term
+    instalment_share_of_income_pct: MoneyOut | None
+    total_monthly_share_of_income_pct: MoneyOut | None
+    instalment_share_of_free_cash_flow_pct: MoneyOut | None
+    total_monthly_share_of_free_cash_flow_pct: MoneyOut | None
+
+
+class AgentLoanScenario(LoanScenarioOut):
+    result: AgentLoanResult
+
+
+class LoanScenarioWrite(AgentLoanScenario):
+    undo_token: str | None = None
+
+
+class AllocationSlice(BaseModel):
+    key: str  # asset type, currency or symbol
+    label: str
+    value: MoneyOut  # market value in the base currency
+    weight_pct: MoneyOut  # share of the invested value (cash excluded)
+    holdings: int
+
+
+class PortfolioAllocation(BaseModel):
+    """The dashboard's valuation grouped three ways. Weights are of the invested value; cash is separate."""
+
+    base_currency: str
+    invested_value: MoneyOut
+    cash_balance: MoneyOut
+    by_asset_type: list[AllocationSlice]
+    by_currency: list[AllocationSlice]  # the currency each holding is quoted in
+    by_holding: list[AllocationSlice]
+    warnings: list[str] = Field(default_factory=list)
+
+
+class PerformancePeriod(BaseModel):
+    """Change over one period of the value timeline. `pnl_change` is the gain without deposits and
+    withdrawals (value change minus net contributions); `pnl_change_pct` is it over the start value plus
+    contributions (null when that is not above zero)."""
+
+    period: Literal["1m", "3m", "6m", "ytd", "1y", "all"]
+    from_date: str
+    to_date: str
+    value_start: MoneyOut
+    value_end: MoneyOut
+    value_change: MoneyOut
+    net_contributions: MoneyOut
+    pnl_change: MoneyOut
+    pnl_change_pct: MoneyOut | None
+
+
+class TimelinePoint(BaseModel):
+    date: str
+    value: MoneyOut
+    cost: MoneyOut
+    pnl: MoneyOut
+
+
+class PortfolioPerformance(BaseModel):
+    base_currency: str
+    first_date: str | None
+    last_date: str | None
+    periods: list[PerformancePeriod]  # a period longer than the history is absent
+    timeline: list[
+        TimelinePoint
+    ]  # at most 120 points, always the first and the last; empty without `timeline=true`
+    timeline_points_total: int
+
+
+class NetWorthMonth(BaseModel):
+    month: str  # 2026-03
+    date: str  # the last day of the month with data
+    net_worth: MoneyOut
+    portfolio: MoneyOut
+    bank: MoneyOut
+    cash: MoneyOut
+    card: MoneyOut  # negative: what a card owes
+    held: MoneyOut
+    change: MoneyOut | None  # against the month before shown
+    running: bool  # the user's current month, not over yet
+
+
+class NetWorthHistory(BaseModel):
+    currency: str
+    first_snapshot: str | None  # the portfolio counts 0 before this date
+    months: list[NetWorthMonth]  # oldest first
+
+
+class Signal(BaseModel):
+    """One thing worth raising unprompted. `key` is stable for the same fact, so a caller can remember
+    what it raised; it changes when the fact does (a new amount, a new month)."""
+
+    key: str
+    kind: Literal[
+        "budget_near_limit",
+        "budget_exceeded",
+        "price_change",
+        "new_subscription",
+        "large_payment",
+        "income_missing",
+        "low_balance",
+    ]
+    severity: Literal["info", "warning", "alert"]
+    message: str
+    ids: dict[str, str | list[str]]  # what to drill into: budget_id, recurring_id, transaction_id, ...
+
+
+class SignalsResponse(BaseModel):
+    as_of: dt.date
+    signals: list[Signal]  # alert first, then warning, then info; by key within a level
 
 
 # --- Transaction provenance and bulk lookup -----------------------------------------------------

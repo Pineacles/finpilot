@@ -70,17 +70,23 @@ async def list_goals_page(
     return [goal_response(g, total_wealth) for g in goals[offset : offset + limit]], len(goals)
 
 
-async def create_goal(db: AsyncSession, user_id: str, body: SavingsGoalCreate) -> SavingsGoalResponse:
+async def add_goal(db: AsyncSession, user_id: str, body: SavingsGoalCreate) -> SavingsGoal:
+    """Add the goal and flush; the caller commits."""
     goal = SavingsGoal(user_id=user_id, **body.model_dump())
     db.add(goal)
+    await db.flush()
+    return goal
+
+
+async def create_goal(db: AsyncSession, user_id: str, body: SavingsGoalCreate) -> SavingsGoalResponse:
+    goal = await add_goal(db, user_id, body)
     await db.commit()
     await db.refresh(goal)
     return goal_response(goal, await compute_total_wealth(db, user_id))
 
 
-async def update_goal(
-    db: AsyncSession, user_id: str, goal_id: str, body: SavingsGoalUpdate
-) -> SavingsGoalResponse:
+async def change_goal(db: AsyncSession, user_id: str, goal_id: str, body: SavingsGoalUpdate) -> SavingsGoal:
+    """Apply the fields the body sets and flush; the caller commits."""
     goal = (
         await db.execute(select(SavingsGoal).where(SavingsGoal.id == goal_id, SavingsGoal.user_id == user_id))
     ).scalar_one_or_none()
@@ -88,6 +94,14 @@ async def update_goal(
         raise GoalNotFoundError(goal_id)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(goal, field, value)
+    await db.flush()
+    return goal
+
+
+async def update_goal(
+    db: AsyncSession, user_id: str, goal_id: str, body: SavingsGoalUpdate
+) -> SavingsGoalResponse:
+    goal = await change_goal(db, user_id, goal_id, body)
     await db.commit()
     await db.refresh(goal)
     return goal_response(goal, await compute_total_wealth(db, user_id))
@@ -117,25 +131,48 @@ async def list_milestones_page(
     return list(rows[offset : offset + limit]), len(rows)
 
 
-async def create_milestone(db: AsyncSession, user_id: str, body: MilestoneCreate) -> MilestoneResponse:
+async def add_milestone(db: AsyncSession, user_id: str, body: MilestoneCreate) -> Milestone:
+    """Add the milestone and flush; the caller commits."""
     ms = Milestone(user_id=user_id, **body.model_dump())
     db.add(ms)
+    await db.flush()
+    return ms
+
+
+async def create_milestone(db: AsyncSession, user_id: str, body: MilestoneCreate) -> MilestoneResponse:
+    ms = await add_milestone(db, user_id, body)
     await db.commit()
     await db.refresh(ms)
     return MilestoneResponse.model_validate(ms)
 
 
-async def achieve_milestone(
-    db: AsyncSession, user_id: str, milestone_id: str, achieved: bool
-) -> MilestoneResponse:
+async def mark_achieved(db: AsyncSession, user_id: str, milestone_id: str) -> Milestone:
+    """Mark the milestone achieved (as the dashboard does) and flush; the caller commits."""
     ms = (
         await db.execute(select(Milestone).where(Milestone.id == milestone_id, Milestone.user_id == user_id))
     ).scalar_one_or_none()
     if ms is None:
         raise MilestoneNotFoundError(milestone_id)
+    ms.achieved = True
+    ms.achieved_at = utcnow()
+    await db.flush()
+    return ms
+
+
+async def achieve_milestone(
+    db: AsyncSession, user_id: str, milestone_id: str, achieved: bool
+) -> MilestoneResponse:
     if achieved:
-        ms.achieved = True
-        ms.achieved_at = utcnow()
+        ms = await mark_achieved(db, user_id, milestone_id)
+    else:
+        found = (
+            await db.execute(
+                select(Milestone).where(Milestone.id == milestone_id, Milestone.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if found is None:
+            raise MilestoneNotFoundError(milestone_id)
+        ms = found
     await db.commit()
     await db.refresh(ms)
     return MilestoneResponse.model_validate(ms)
