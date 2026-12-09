@@ -221,7 +221,7 @@ marks need 3:1 and all pass.
 
 ## 2b. Colour: cobalt accent, kind chips, six data hues
 
-The owner rejected the November iris world as flat and violet. This revision brings back the July
+Feedback on the November iris world was that it felt flat and violet. This revision brings back the July
 colour world (cobalt, coloured type tiles, deep navy dark mode) inside the November structure.
 
 **Neutrals** are cool grey on `#eef0f5` (light) and deep navy `#070810` (dark); cards are white glass

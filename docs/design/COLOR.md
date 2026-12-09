@@ -1,8 +1,7 @@
 # Finpilot colour analysis
 
-> **December 2026 revision: cobalt glass replaces graphite and iris.** The owner found the iris world
-> flat and violet ("I liked the old colors so much more than this plain violet") and asked for the
-> July colours back, evolved. What changed, and why:
+> **December 2026 revision: cobalt glass replaces graphite and iris.** The iris world
+> read as flat and violet, so the July colours came back, evolved. What changed, and why:
 >
 > - **Accent:** cobalt `#2f5bff` (light) and `#7a95ff` on deep navy `#070810` (dark), the July
 >   values, now with the November contrast rules (white on cobalt 5.17:1).
@@ -131,7 +130,7 @@ plum, olive at chroma 0.106 with small lightness steps), and in gain and loss.
 
 The calmest and most "private bank" of the three, but: validator worst CVD Delta E 6.9 in both
 themes (the 6 to 8 floor band, so direct labels are mandatory on every chart), ochre and olive
-2.80:1 and 2.93:1 on the light card. And the owner said earlier that charts lacked colour and
+2.80:1 and 2.93:1 on the light card. Earlier feedback was that charts lacked colour and
 everything felt the same; ink-only interaction risks that again.
 
 ### 3. Stone and petrol
@@ -143,11 +142,11 @@ in lightness, with sand as the one warm counterweight.
 Distinctive and calm, passes the validator (light CVD 11.8, normal 16.1; dark CVD 13.0, normal
 18.1), but mint and sand fall to 2.12:1 and 2.41:1 on the light card, mint sits one step from gain
 green (a series that looks like "profit"), and petrol moves the app further from the cool look
-the owner said they like.
+users liked.
 
 ## 4. Recommendation: graphite and iris
 
-- **It keeps what the owner likes.** Glass over a soft cool mesh, Geist, light and dark; only the
+- **It keeps what users like.** Glass over a soft cool mesh, Geist, light and dark; only the
   cobalt goes. The accent drops from chroma 0.247 to 0.151 and turns slightly toward violet, so it
   reads as a tinted ink, not a link blue.
 - **One accent, one family.** Primary button, active nav, selected segment and row, links, the
