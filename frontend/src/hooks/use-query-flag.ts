@@ -9,7 +9,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
  * the sheet links to /transactions?add=1 and the Add dialog opens itself. Must sit under a
  * Suspense boundary (useSearchParams).
  */
-export function useQueryFlag(name: string, onActivate: () => void): void {
+export function useQueryFlag(name: string, onActivate: (params: { get(name: string): string | null }) => void): void {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -19,7 +19,7 @@ export function useQueryFlag(name: string, onActivate: () => void): void {
   // Derived-state pattern: react to the parameter during render, once per activation.
   if (active && !handled) {
     setHandled(true);
-    onActivate();
+    onActivate(params); // the router's parameters: window.location still holds the old address during a client navigation
   } else if (!active && handled) {
     setHandled(false);
   }

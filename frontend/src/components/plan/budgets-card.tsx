@@ -171,8 +171,7 @@ export function BudgetsCard() {
   const [dismissed, setDismissed] = useState(false);
   // /budgets?new=1&category=ID&name=...&amount=N opens the new-budget dialog already filled in.
   const [prefill, setPrefill] = useState<{ key: number; values: BudgetPrefill }>({ key: 0, values: NO_PREFILL });
-  useQueryFlag("new", () => {
-    const sp = new URLSearchParams(window.location.search);
+  useQueryFlag("new", (sp) => {
     const amountText = sp.get("amount") ?? "";
     setPrefill((p) => ({
       key: p.key + 1,

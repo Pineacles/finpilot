@@ -319,6 +319,7 @@ async def update_transaction(
     should_bulk_category = category_changed and body.apply_category_to_all
 
     skipped_split = 0
+    bulk_changed = 0
     if should_bulk_merchant or should_bulk_category:
         conditions = [
             Transaction.user_id == user_id,
@@ -342,6 +343,8 @@ async def update_transaction(
                 if other.id in split_ids:  # a split is its own decision: keep its parts
                     skipped_split += 1
                     continue
+                if other.category_id != body.category_id:
+                    bulk_changed += 1
                 other.category_id = body.category_id
                 other.category_source = source
                 other.category_confidence = None
@@ -362,7 +365,9 @@ async def update_transaction(
 
     await db.commit()
     await db.refresh(txn)
-    return TransactionResponse.model_validate(txn).model_copy(update={"bulk_skipped_split": skipped_split})
+    return TransactionResponse.model_validate(txn).model_copy(
+        update={"bulk_skipped_split": skipped_split, "bulk_changed": bulk_changed}
+    )
 
 
 def _soft_delete(txn: Transaction) -> None:

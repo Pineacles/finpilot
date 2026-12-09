@@ -77,6 +77,8 @@ class TransactionResponse(BaseModel):
     # Only on the answer to a bulk re-categorise: how many other transactions were left alone because
     # they are split (a split is a decision about that one payment).
     bulk_skipped_split: int = 0
+    # ... and how many other transactions of the same merchant got the new category with it.
+    bulk_changed: int = 0
 
     model_config = {"from_attributes": True}
 

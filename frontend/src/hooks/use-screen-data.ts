@@ -78,7 +78,15 @@ export function useSaveTransaction() {
       api.updateTransaction(id, { apply_merchant_to_all: false, apply_category_to_all: false, ...data }),
     ...saveHandlers(qc, notifyError),
     // At hook level, not per call: the sheet that started the save is gone by the time it lands.
-    onSuccess: () => toast.add({ title: "Changes saved", type: "success", timeout: 4000 }),
+    onSuccess: (saved) => {
+      const also = (saved as { bulk_changed?: number } | undefined)?.bulk_changed ?? 0;
+      toast.add({
+        title: "Changes saved",
+        description: also > 0 ? `${also} other ${also === 1 ? "payment" : "payments"} from the same receiver got this category too.` : undefined,
+        type: "success",
+        timeout: also > 0 ? 8000 : 4000,
+      });
+    },
   });
 }
 
