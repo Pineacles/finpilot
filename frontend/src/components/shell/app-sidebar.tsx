@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePrefetchOnIntent } from "@/hooks/prefetch";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { ChevronsUpDown, Settings } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
@@ -27,7 +27,7 @@ import { setNavTarget, useNavTarget } from "@/hooks/use-nav-target";
 /** The active item's background. It slides from the old item to the new one (shared layout). */
 function ActivePill() {
   return (
-    <motion.span
+    <m.span
       layoutId="sidebar-active"
       aria-hidden="true"
       className="absolute inset-0 -z-10 rounded-lg bg-sidebar-accent shadow-[inset_0_1px_0_var(--sheen)]"

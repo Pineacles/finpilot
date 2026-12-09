@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { api, type ColumnMapping, type CsvPreview, type ImportProfile, type ImportResult, type Overview } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/format";
@@ -128,7 +128,7 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
   };
 
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -350,7 +350,7 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
           )}
         </div>
       </div>
-    </motion.div>
+    </m.div>
   );
 }
 

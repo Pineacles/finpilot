@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { Check, MoreHorizontal, Repeat, Split, Tag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,7 +44,7 @@ const ROW_CLASS = "group/row relative overflow-hidden first:rounded-t-[inherit] 
 function RowShell({ animated, children }: { animated?: boolean; children: React.ReactNode }) {
   if (!animated) return <li className={cn("row-in", ROW_CLASS)}>{children}</li>;
   return (
-    <motion.li
+    <m.li
       layout="position"
       className={ROW_CLASS}
       initial={{ opacity: 0, y: 4 }}
@@ -53,7 +53,7 @@ function RowShell({ animated, children }: { animated?: boolean; children: React.
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
     >
       {children}
-    </motion.li>
+    </m.li>
   );
 }
 

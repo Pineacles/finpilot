@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
@@ -63,7 +63,7 @@ export function SegmentedControl<T extends string>({
           )}
         >
           {o.value === value && (
-            <motion.span
+            <m.span
               layoutId={pill}
               aria-hidden="true"
               className="absolute inset-0 -z-10 rounded-[9px] bg-control shadow-[0_1px_2px_rgb(0_0_0/.12),inset_0_1px_0_var(--sheen)]"

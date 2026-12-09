@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, m } from "motion/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { ArrowUpRight, BarChart3, ChevronDown, PieChart, Scale, Store, Table2, TrendingUp, X } from "lucide-react";
@@ -69,7 +69,7 @@ const monthTitle = (month: string) => `${monthLong(month)} ${month.slice(0, 4)}`
 function SelectionChip({ label, onClear, children }: { label: string; onClear: () => void; children?: React.ReactNode }) {
   const reduced = useReducedMotion();
   return (
-    <motion.span
+    <m.span
       layout={!reduced}
       initial={reduced ? false : { opacity: 0, scale: 0.92 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -87,7 +87,7 @@ function SelectionChip({ label, onClear, children }: { label: string; onClear: (
         <X className="size-3.5" aria-hidden="true" />
       </button>
       {children}
-    </motion.span>
+    </m.span>
   );
 }
 
@@ -125,7 +125,7 @@ function BreakdownItem({ row, max, hl, child, selected, onSelect, trend }: { row
         </button>
       </span>
       <span className="relative col-span-2 row-start-2 h-[22px] rounded-[7px] bg-muted md:col-span-1 md:row-auto" aria-hidden="true">
-        <motion.span
+        <m.span
           className="absolute inset-y-0 left-0 rounded-[7px]"
           style={{ background: color }}
           initial={false}
@@ -217,7 +217,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
                     <span className="sr-only">{otherOpen ? "Hide the smaller categories" : "Show the smaller categories"}</span>
                   </button>
                   <span className="relative col-span-2 row-start-2 h-[22px] rounded-[7px] bg-muted md:col-span-1 md:row-auto" aria-hidden="true">
-                    <motion.span className="absolute inset-y-0 left-0 rounded-[7px]" style={{ background: toneVar(-1) }} initial={false} animate={{ width: `${(b.other.total / max) * 100}%` }} transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }} />
+                    <m.span className="absolute inset-y-0 left-0 rounded-[7px]" style={{ background: toneVar(-1) }} initial={false} animate={{ width: `${(b.other.total / max) * 100}%` }} transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }} />
                   </span>
                   <span className="col-start-2 row-start-1 flex min-w-[84px] flex-col items-end md:col-auto md:row-auto">
                     <span className="text-[14px] font-[640] tabular-nums"><Tween value={b.other.total} /></span>
@@ -227,7 +227,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
                 <li id="other-categories" className="list-none">
                   <AnimatePresence initial={false}>
                     {otherOpen && (
-                      <motion.ul
+                      <m.ul
                         key="rest"
                         className="flex flex-col overflow-hidden"
                         initial={{ height: 0, opacity: 0 }}
@@ -237,7 +237,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
                         aria-label="Smaller categories"
                       >
                         {b.rest.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} child selected={sel.category === r.key} onSelect={() => pick(r.key)} trend={trendOf(r.key)} />)}
-                      </motion.ul>
+                      </m.ul>
                     )}
                   </AnimatePresence>
                 </li>

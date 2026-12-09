@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePrefetchOnIntent } from "@/hooks/prefetch";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { TAB_NAV, isActive, type NavItem } from "@/lib/nav";
@@ -25,7 +25,7 @@ function Tab({ item, active, badge }: { item: NavItem; active: boolean; badge?: 
       )}
     >
       {active && (
-        <motion.span
+        <m.span
           layoutId="tab-active"
           aria-hidden="true"
           className="absolute inset-0 -z-10 rounded-[22px] bg-accent"
