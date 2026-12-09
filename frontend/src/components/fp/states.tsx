@@ -1,12 +1,17 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AlertCircle, CloudOff, Clock } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 // Loading, empty, error and offline states (DESIGN.md section 12).
+
+// A route's loading.tsx skeleton and the page's own skeleton are two components with the same shape.
+// When one replaces the other, the second must not fade in again from nothing: it takes over as is.
+let visibleBlocks = 0;
+let lastGone = 0;
 
 /** Skeleton blocks in the final layout. They take their space at once (so nothing jumps when the
  *  data arrives) but fade in only after `delay` ms, so fast loads never flash. Screen readers always
@@ -23,8 +28,17 @@ export function LoadingBlock({
   label?: string;
   className?: string;
 }) {
+  // True when another skeleton is on screen (or left this instant): continue it without a new fade.
+  const [takeover] = useState(() => typeof window !== "undefined" && (visibleBlocks > 0 || Date.now() - lastGone < 250));
+  useEffect(() => {
+    visibleBlocks++;
+    return () => {
+      visibleBlocks--;
+      lastGone = Date.now();
+    };
+  }, []);
   return (
-    <div role="status" aria-busy="true" className={cn("skeleton-reveal", className)} style={{ ["--reveal-delay" as string]: `${Math.max(0, delay)}ms` }}>
+    <div role="status" aria-busy="true" className={cn(!takeover && "skeleton-reveal", className)} style={{ ["--reveal-delay" as string]: `${Math.max(0, delay)}ms` }}>
       <span className="sr-only">{label}</span>
       <div aria-hidden="true" className="contents">{children}</div>
     </div>

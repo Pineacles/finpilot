@@ -113,7 +113,7 @@ function PortfolioScreen() {
   const warnings = data.warnings ?? [];
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="content-in flex flex-col gap-4">
       <PageActions primary>
         <PortfolioToolbar
         updatedAt={updated ? time(updated) : null}

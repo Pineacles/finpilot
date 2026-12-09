@@ -145,7 +145,7 @@ function ActivityInner() {
             />
           )
         ) : (
-          <>
+          <div className="content-in flex flex-col gap-5">
             <CardGapNote month={cardMonth} className="lg:hidden" />
             <ActivityList
               pending={grouped.pending}
@@ -162,7 +162,7 @@ function ActivityInner() {
                 Show more ({filtered.length - limit} left)
               </Button>
             )}
-          </>
+          </div>
         )}
       </div>
 
