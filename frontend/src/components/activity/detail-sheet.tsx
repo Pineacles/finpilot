@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, CircleAlert, Clock, FileText, Link2, Mail, PenLine, Repeat, Split, Tag, Trash2 } from "lucide-react";
+import { CircleAlert, Clock, FileText, Link2, Mail, PenLine, Repeat, Split, Tag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
@@ -10,7 +10,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "@/components/ui/toast";
 import { Money } from "@/components/fp/money";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { ErrorState } from "@/components/fp/states";
@@ -107,7 +106,6 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
   const [categoryId, setCategoryId] = useState<string | null>(d.category_id);
   const [notes, setNotes] = useState(d.notes ?? "");
   const [applyAll, setApplyAll] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   const categoryChanged = categoryId !== d.category_id && categoryId !== null;
   const notesChanged = notes !== (d.notes ?? "");
@@ -116,26 +114,20 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
   const rule = categoryChanged ? null : categoryRuleNote(d.provenance.category_source, d.merchant, d.category_name);
   const steps = provenanceSteps(d);
 
-  const onSave = async () => {
-    setError(null);
-    try {
-      await save.mutateAsync({
-        id: d.id,
-        ...(categoryChanged ? { category_id: categoryId as string, apply_category_to_all: applyAll } : {}),
-        ...(notesChanged ? { notes } : {}),
-      });
-      toast.add({ title: "Changes saved", type: "success", timeout: 4000 });
-      onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The change could not be saved.");
-    }
+  // Optimistic: the row changes and the sheet closes at once. A failed save puts the row back and
+  // says so in a toast (use-screen-data), so there is nothing left to show in the sheet.
+  const onSave = () => {
+    save.mutate({
+      id: d.id,
+      ...(categoryChanged ? { category_id: categoryId as string, apply_category_to_all: applyAll } : {}),
+      ...(notesChanged ? { notes } : {}),
+    });
+    onClose();
   };
 
-  const onDelete = async () => {
-    setError(null);
-    const failed = await remove.run(d.id, d.merchant);
-    if (failed) setError(failed);
-    else onClose();
+  const onDelete = () => {
+    void remove.run(d.id, d.merchant);
+    onClose();
   };
 
   return (
@@ -220,13 +212,6 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
           })}
         </ul>
       </section>
-
-      {error && (
-        <div role="alert" className="flex items-start gap-2 rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
-          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          {error}
-        </div>
-      )}
 
       <footer className="sticky -bottom-6 flex items-center justify-between gap-2 bg-gradient-to-t from-[var(--glass-strong)] from-70% to-transparent pt-3 pb-1 max-md:-bottom-4">
         <Button variant="destructive" onClick={onDelete} disabled={remove.pending}>

@@ -30,6 +30,7 @@ router = APIRouter(prefix="/api/dashboard", tags=["transactions"])
 @router.get("/transactions", response_model=list[ActivityTransactionResponse])
 async def list_transactions(
     category_id: str | None = None,
+    include_children: bool = False,
     from_date: date | None = None,
     to_date: date | None = None,
     search: str | None = None,
@@ -48,6 +49,7 @@ async def list_transactions(
 ):
     flt = TransactionFilter(
         category_id=category_id,
+        include_children=include_children,
         from_date=from_date,
         to_date=to_date,
         search=search,

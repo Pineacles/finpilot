@@ -29,7 +29,7 @@ from app.models.enums import TransactionStatus
 from app.models.ledger import Transaction, TransactionSplit
 from app.models.portfolio import PortfolioSnapshot
 from app.services import paid_in
-from app.services.stats import SPLIT_JOIN, counts_in_flow, is_spending_row, line_category_id, line_spend
+from app.services.stats import SPLIT_JOIN, counts_in_flow, is_spending_line, line_category_id, line_spend
 from app.services.user_time import get_base_currency, user_today
 
 MAX_MONTHS = 60
@@ -87,7 +87,7 @@ async def spending_by_month(
             and_(
                 Transaction.user_id == user_id,
                 counts_in_flow(lines=True),
-                is_spending_row(),
+                is_spending_line(),
                 Transaction.date >= start,
                 Transaction.date <= today.replace(day=1) + relativedelta(months=1, days=-1),
             )

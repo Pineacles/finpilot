@@ -15,6 +15,28 @@ import { HeaderSlotsProvider } from "@/components/shell/page-actions";
 import { PlanTabs } from "@/components/plan/plan-tabs";
 import { TabBar } from "@/components/shell/tab-bar";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useAuth } from "@/lib/auth";
+import { useQueryClient } from "@tanstack/react-query";
+import { prefetchRoute } from "@/hooks/prefetch";
+
+/** Once signed in, warms the queries most screens start from, in parallel with whatever the page
+ *  itself asks for, then (when the browser is idle) the Activity list, the biggest one. Renders nothing. */
+function ShellPrefetch() {
+  const qc = useQueryClient();
+  const { isAuthenticated } = useAuth();
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    prefetchRoute(qc, "/");
+    prefetchRoute(qc, "/review");
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+    const run = () => prefetchRoute(qc, "/transactions");
+    const handle = idle ? idle(run, { timeout: 4000 }) : window.setTimeout(run, 2000);
+    return () => {
+      if (!idle) clearTimeout(handle);
+    };
+  }, [isAuthenticated, qc]);
+  return null;
+}
 
 /**
  * The signed-in shell: floating glass sidebar (desktop, icon rail on tablets), floating tab bar
@@ -44,6 +66,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               Skip to main content
             </a>
+            <ShellPrefetch />
             <AppSidebar />
             <div className="flex min-w-0 flex-1 flex-col">
               <OfflineBar />

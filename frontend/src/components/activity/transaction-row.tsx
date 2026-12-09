@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { motion } from "motion/react";
 import { MoreHorizontal, Repeat, Split, Tag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,6 +25,9 @@ const SWIPE_WIDTH = 160;
 
 export interface TransactionRowProps {
   t: ActivityItem;
+  /** Rows near the top of the list move, enter and leave with layout animations; the long tail
+   *  stays plain (the list passes false past its first rows and under reduced motion). */
+  animated?: boolean;
   accountName?: string;
   tone: ToneSlot | null;
   onOpen: (id: string) => void;
@@ -32,7 +36,27 @@ export interface TransactionRowProps {
   onDelete: (id: string) => void;
 }
 
-export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSplit, onDelete }: TransactionRowProps) {
+const ROW_CLASS = "group/row relative overflow-hidden first:rounded-t-[inherit] last:rounded-b-[inherit]";
+
+/** The row's <li>. Animated: it slides when rows above it come or go, fades up when it appears and
+ *  collapses when it is deleted (the parent list wraps rows in AnimatePresence). Plain: CSS row-in. */
+function RowShell({ animated, children }: { animated?: boolean; children: React.ReactNode }) {
+  if (!animated) return <li className={cn("row-in", ROW_CLASS)}>{children}</li>;
+  return (
+    <motion.li
+      layout="position"
+      className={ROW_CLASS}
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, height: 0 }}
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+    >
+      {children}
+    </motion.li>
+  );
+}
+
+export function TransactionRow({ t, animated, accountName, tone, onOpen, onCategory, onSplit, onDelete }: TransactionRowProps) {
   const state = rowState(t);
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -72,7 +96,7 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
   if (state === "pending") meta.push(listDate(t.date));
 
   return (
-    <li className="row-in group/row relative overflow-hidden first:rounded-t-[inherit] last:rounded-b-[inherit]">
+    <RowShell animated={animated}>
       {/* swipe actions, behind the row; hidden until the row moves */}
       <div
         className={cn("absolute inset-y-0 right-0 flex md:hidden", !open && !dragging && "invisible")}
@@ -177,6 +201,6 @@ export function TransactionRow({ t, accountName, tone, onOpen, onCategory, onSpl
           </DropdownMenu>
         </div>
       </div>
-    </li>
+    </RowShell>
   );
 }

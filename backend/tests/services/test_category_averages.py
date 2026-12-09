@@ -304,3 +304,22 @@ async def test_category_detail_for_an_income_category(db, auth_client):
     ).json()
     assert body["kind"] == "income" and body["last_month"] == 4000
     assert body["suggested_budget"] is None
+
+
+async def test_money_out_under_an_income_category_is_not_spending(db, auth_client):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid)
+    income = await _cat(db, uid, "Pay", type="income")
+    shop = await _cat(db, uid, "Shop")
+    await _txn(db, uid, bank, dt.date(2026, 10, 3), "-40", category_id=shop.id)
+    await _txn(db, uid, bank, dt.date(2026, 10, 4), "-25", category_id=income.id)  # repayment
+    await _txn(db, uid, bank, dt.date(2026, 10, 5), "3000", category_id=income.id)
+    body = (await auth_client.get("/api/dashboard/stats/category-averages", params={"months": 1})).json()
+    assert [r["name"] for r in body["categories"]] == ["Shop"]
+    assert body["total"]["series"] == [40]
+    inc = (
+        await auth_client.get(
+            "/api/dashboard/stats/category-averages", params={"months": 1, "kind": "income"}
+        )
+    ).json()
+    assert [(r["name"], r["total"]["series"]) for r in inc["categories"]] == [("Pay", [3000])]

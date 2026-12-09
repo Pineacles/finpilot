@@ -66,6 +66,17 @@ def is_spending_row() -> ColumnElement[bool]:
     return or_(Transaction.amount < 0, is_refund())
 
 
+def is_spending_line() -> ColumnElement[bool]:
+    """`is_spending_row` for one line, minus lines filed under a category of type `income`.
+
+    Money out under an income category (a repayment booked against "Salary", say) is neither
+    spending nor income, so the spending breakdowns (averages, statistics page) leave it out and
+    their totals and category lists agree. Needs `SPLIT_JOIN`, like every `line_*` column."""
+    income_categories = select(Category.id).where(Category.type == CategoryType.INCOME.value)
+    category = line_category_id()
+    return and_(is_spending_row(), or_(category.is_(None), category.not_in(income_categories)))
+
+
 def spend_amount() -> ColumnElement[Decimal]:
     """The row's contribution to spending: the amount spent, or minus the amount refunded."""
     return case((is_spending_row(), -Transaction.amount), else_=0)

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/fp/empty-state";
+import { Refreshing } from "@/components/fp/refreshing";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState } from "@/components/fp/states";
 import { NameActions, type NameMode } from "@/components/names/name-actions";
@@ -112,11 +113,13 @@ export function NamesScreen() {
       ) : rows.length === 0 ? (
         <EmptyState icon={Check} title={show === "unchecked" ? "Every name is checked" : "No names match"} description={show === "unchecked" ? "New names appear here after the next import." : "Try another filter."} />
       ) : (
-        <ul ref={listRef} className="flex flex-col gap-3">
-          {rows.map((r, i) => (
-            <NameCard key={r.key} row={r} index={i} selected={i === sel} onSelect={() => setSelected(i)} onAction={(mode) => setAction({ key: r.key, mode })} onCheck={() => markChecked(r)} />
-          ))}
-        </ul>
+        <Refreshing active={q.isPlaceholderData}>
+          <ul ref={listRef} className="flex flex-col gap-3">
+            {rows.map((r, i) => (
+              <NameCard key={r.key} row={r} index={i} selected={i === sel} onSelect={() => setSelected(i)} onAction={(mode) => setAction({ key: r.key, mode })} onCheck={() => markChecked(r)} />
+            ))}
+          </ul>
+        </Refreshing>
       )}
       {q.data && q.data.total > rows.length && <p className="type-meta text-muted-foreground">Showing the first {rows.length} of {q.data.total} names. Checking some brings the next ones up.</p>}
 

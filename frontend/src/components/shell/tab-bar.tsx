@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePrefetchOnIntent } from "@/hooks/prefetch";
 import { motion } from "motion/react";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -11,10 +12,12 @@ import { setNavTarget, useNavTarget } from "@/hooks/use-nav-target";
 
 function Tab({ item, active, badge }: { item: NavItem; active: boolean; badge?: number }) {
   const Icon = item.icon;
+  const intent = usePrefetchOnIntent();
   return (
     <Link
       href={item.href}
       onClick={() => setNavTarget(item.href)}
+      {...intent(item.href)}
       aria-current={active ? "page" : undefined}
       className={cn(
         "relative isolate flex h-14 min-w-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-[22px] text-[11px] font-semibold transition-[color,transform] duration-150 active:scale-[.96]",

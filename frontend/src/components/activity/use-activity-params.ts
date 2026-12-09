@@ -13,13 +13,15 @@ export interface ActivityParams {
   month: string | null;
   /** One category (from the overview's spending card). */
   categoryId: string | null;
+  /** With a category: its sub-categories too. */
+  includeChildren: boolean;
   tx: string | null;
   view: "detail" | "split";
   focusCategory: boolean;
   highlight: string | null;
 }
 
-type Patch = Partial<Record<"chip" | "search" | "account" | "month" | "category" | "tx" | "view" | "focus", string | null>>;
+type Patch = Partial<Record<"chip" | "search" | "account" | "month" | "category" | "children" | "tx" | "view" | "focus", string | null>>;
 
 /** Filters, search, month, account and the open transaction live in the URL (DESIGN.md section 6).
  *  Opening a transaction pushes a history entry so Back closes the sheet; filters replace. */
@@ -35,6 +37,7 @@ export function useActivityParams() {
     accountId: sp.get("account"),
     month: sp.get("month"),
     categoryId: sp.get("category"),
+    includeChildren: sp.get("children") === "1",
     tx: sp.get("tx"),
     view: sp.get("view") === "split" ? "split" : "detail",
     focusCategory: sp.get("focus") === "category",

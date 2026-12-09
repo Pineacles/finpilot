@@ -109,7 +109,7 @@ function Editor({ baseline, initial, editingId, onClose }: { baseline: LoanBasel
   });
   const live = (n: number | undefined) => (n === undefined ? undefined : amount(n));
   return (
-    <CardContent className="grid gap-6 md:grid-cols-2">
+    <CardContent className="grid grid-cols-1 gap-6 md:grid-cols-2">
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (inputs) save.mutate(); }}>
         <Field id="l-name" label="Name" value={f.name} onChange={set("name")} placeholder="Kia Stinger" inputMode="text" />
         <div className="grid grid-cols-2 gap-3">

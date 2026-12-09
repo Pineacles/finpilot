@@ -4,8 +4,9 @@ import { useCallback } from "react";
 import { toast } from "@/components/ui/toast";
 import { useDeleteTransaction, useRestoreTransaction } from "@/hooks/use-screen-data";
 
-/** Delete a transaction and offer Undo in a toast for 6 seconds (DESIGN.md section 11). Resolves
- *  to an error message, or null when it worked. */
+/** Delete a transaction and offer Undo in a toast for 6 seconds (DESIGN.md section 11). The row
+ *  leaves the list at once (optimistic); a failure puts it back with its own toast. Resolves to an
+ *  error message, or null when it worked. */
 export function useDeleteWithUndo() {
   const del = useDeleteTransaction();
   const restore = useRestoreTransaction();
@@ -14,6 +15,7 @@ export function useDeleteWithUndo() {
       try {
         await del.mutateAsync(id);
       } catch (e) {
+        // The hook already rolled the row back and toasted; the message is for callers that show it inline.
         return e instanceof Error ? e.message : "The transaction could not be deleted.";
       }
       toast.add({
@@ -23,13 +25,8 @@ export function useDeleteWithUndo() {
         actionProps: {
           children: "Undo",
           onClick: () => {
-            restore.mutate(
-              { id },
-              {
-                onSuccess: () => toast.add({ title: "Transaction restored", type: "success", timeout: 4000 }),
-                onError: () => toast.add({ title: "Could not restore it", description: "Find it in Review under recently deleted.", type: "error" }),
-              },
-            );
+            // Success and failure toasts come from the restore hook itself.
+            restore.mutate({ id });
           },
         },
       });

@@ -3,6 +3,8 @@
 import { setNavTarget, useNavTarget } from "@/hooks/use-nav-target";
 
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { prefetchRoute } from "@/hooks/prefetch";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 
 type Seg = "/budgets" | "/goals" | "/stats" | "/averages";
@@ -12,6 +14,7 @@ const SEGS: readonly string[] = ["/budgets", "/goals", "/stats", "/averages"];
 export function PlanTabs() {
   const pathname = useNavTarget();
   const router = useRouter();
+  const qc = useQueryClient();
   if (!SEGS.includes(pathname)) return null;
   return (
     <div className="mb-4 md:hidden">
@@ -25,6 +28,7 @@ export function PlanTabs() {
           { value: "/stats", label: "Stats" },
           { value: "/averages", label: "Averages" },
         ]}
+        onIntent={(v) => prefetchRoute(qc, v)}
         className="w-full [&>*]:flex-1"
       />
     </div>

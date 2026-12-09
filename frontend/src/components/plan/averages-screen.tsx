@@ -8,13 +8,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading } from "@/components/fp/card-heading";
 import { CategoryLink } from "@/components/fp/category-link";
 import { EmptyState } from "@/components/fp/empty-state";
+import { Refreshing } from "@/components/fp/refreshing";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { SuggestBudgetLink } from "@/components/plan/suggest-budget-link";
 import { PageActions } from "@/components/shell/page-actions";
 import { screensApi } from "@/lib/api";
 import { budgetMarker, sparkHeights } from "@/lib/category-averages";
 import type { CategoryAverage, CategoryAverages } from "@/lib/finance-types";
-import { amount } from "@/lib/format";
+import { amount, amountInt } from "@/lib/format";
 import { monthLong } from "@/lib/plan";
 import { toneVar } from "@/lib/tone";
 import { cn } from "@/lib/utils";
@@ -44,66 +46,83 @@ function Strip({ series, labels, color, className }: { series: ReadonlyArray<num
   );
 }
 
+/** Money without cents when it is a whole number: budgets and suggestions are round figures. */
+const plain = (n: number) => (Number.isInteger(n) ? amountInt(n) : amount(n));
+
+/** Phone: one line, what it is on the left and the verdict on the right. From md up the column header
+ *  says "Budget a month", so the cell stacks the figure over the verdict, right aligned. */
 function BudgetCell({ row }: { row: CategoryAverage }) {
   const b = row.budget;
   if (!b) {
-    return row.suggested_budget != null ? (
-      <span className="type-caption text-muted-foreground">Suggested {amount(row.suggested_budget)}</span>
-    ) : (
-      <span className="type-caption text-muted-foreground">No budget</span>
+    return (
+      <span className="flex w-full items-center justify-between gap-2 md:flex-col md:items-end md:justify-center md:gap-0.5">
+        <span className="type-caption text-muted-foreground">No budget</span>
+        {row.suggested_budget != null && <SuggestBudgetLink categoryId={row.category_id} name={row.name} amount={row.suggested_budget} />}
+      </span>
     );
   }
   const marker = budgetMarker(b.state);
   const diff = Math.abs(b.own_average - b.monthly);
   const Icon = b.state === "over" ? ArrowUp : ArrowDown;
   return (
-    <span className="flex flex-col items-end leading-tight">
-      <span className="text-[13.5px] font-semibold tabular-nums">{amount(b.monthly)}</span>
+    <span className="flex w-full items-center justify-between gap-2 leading-tight md:flex-col md:items-end md:justify-center md:gap-0.5">
+      <span className="text-[13.5px] font-semibold tabular-nums"><span className="font-normal text-muted-foreground md:hidden">Budget </span>{plain(b.monthly)} a month</span>
       <span className={cn("type-caption inline-flex items-center gap-0.5 font-semibold tabular-nums", marker.tone === "loss" ? "text-loss" : marker.tone === "gain" ? "text-gain" : "text-muted-foreground")}>
         {b.state !== "on" && <Icon className="size-3" aria-hidden="true" />}
-        {marker.word}{b.state !== "on" ? ` by ${amount(diff)}` : ""}
+        {marker.word}{b.state !== "on" ? ` by ${plain(diff)}` : ""}
       </span>
     </span>
   );
 }
 
+// One explicit grid for the header and every row, so each cell sits in the column its header names.
+// Columns from md up: category, month bars, average, budget, share (income has no budget column).
+const COLS = {
+  expense: "md:grid-cols-[minmax(0,1.4fr)_minmax(110px,1fr)_96px_170px_56px]",
+  income: "md:grid-cols-[minmax(0,1.4fr)_minmax(110px,1fr)_96px_56px]",
+} as const;
+
 function Row({ row, labels, kind, child, expanded, onToggle }: { row: CategoryAverage; labels: string[]; kind: Kind; child?: boolean; expanded?: boolean; onToggle?: () => void }) {
   const color = toneVar(row.color_index ?? -1);
   const figures = child ? row.own : row.total;
   const hasKids = !child && row.children.length > 0;
+  const own = row.own.monthly_average;
+  const shareCol = kind === "expense" ? "md:col-start-5" : "md:col-start-4";
   return (
     <li className={cn("row-in", child && "bg-muted/40")}>
-      <div className={cn("grid items-center gap-x-3 gap-y-1.5 px-1 py-2.5 md:px-2", kind === "expense" ? "grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1.4fr)_minmax(110px,1fr)_96px_110px_56px]" : "grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1.4fr)_minmax(110px,1fr)_96px_56px]", child && "pl-5 md:pl-7")}>
-        <span className="flex min-w-0 items-center gap-2">
-          {hasKids ? (
-            <button
-              type="button"
-              onClick={onToggle}
-              aria-expanded={expanded}
-              aria-label={`${expanded ? "Hide" : "Show"} the ${row.children.length} sub-categories of ${row.name}`}
-              className="-ml-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <ChevronDown className={cn("size-4 transition-transform duration-150 motion-reduce:transition-none", !expanded && "-rotate-90")} aria-hidden="true" />
-            </button>
-          ) : null}
-          <span className="tone-dot" style={{ ["--tone" as string]: color }} aria-hidden="true" />
-          <CategoryLink categoryId={row.category_id} className={cn("truncate text-[14.5px]", child ? "font-medium" : "font-[620]")}>{row.name}</CategoryLink>
-          {hasKids && <span className="type-caption shrink-0 text-muted-foreground">own {amount(row.own.monthly_average)}</span>}
+      {/* Phone: name and average on row 1, bars on row 2, budget on row 3. md and up: all on row 1. */}
+      <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-1 py-2.5 md:px-2", COLS[kind], child && "pl-5 md:pl-7")}>
+        <span className="col-start-1 row-start-1 flex min-w-0 flex-col md:col-start-1">
+          <span className="flex min-w-0 items-center gap-2">
+            {hasKids ? (
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={expanded}
+                aria-label={`${expanded ? "Hide" : "Show"} the ${row.children.length} sub-categories of ${row.name}`}
+                className="-ml-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <ChevronDown className={cn("size-4 transition-transform duration-150 motion-reduce:transition-none", !expanded && "-rotate-90")} aria-hidden="true" />
+              </button>
+            ) : null}
+            <span className="tone-dot" style={{ ["--tone" as string]: color }} aria-hidden="true" />
+            <CategoryLink categoryId={row.category_id ?? "uncategorized"} className={cn("truncate text-[14.5px]", child ? "font-medium" : "font-[620]")}>{row.name}</CategoryLink>
+          </span>
+          {hasKids && own !== 0 && <span className="type-caption truncate text-muted-foreground">of which directly in {row.name}: {plain(own)}</span>}
         </span>
-        <span className="flex flex-col items-end leading-tight md:order-3">
+        <span className="col-start-2 row-start-1 flex flex-col items-end leading-tight md:col-start-3">
           <span className="text-[15px] font-[680] tabular-nums">{amount(figures.monthly_average)}</span>
           <span className="type-caption text-muted-foreground md:hidden">a month</span>
         </span>
-        <span className="col-span-2 row-start-2 md:order-2 md:col-span-1 md:row-start-1">
+        <span className="col-span-2 col-start-1 row-start-2 md:col-span-1 md:col-start-2 md:row-start-1">
           <Strip series={figures.series} labels={labels} color={color} />
         </span>
         {kind === "expense" && (
-          <span className="col-span-2 row-start-3 flex items-center justify-between gap-2 md:order-4 md:col-span-1 md:row-start-1 md:justify-end">
-            <span className="type-caption text-muted-foreground md:hidden">Budget</span>
+          <span className="col-span-2 col-start-1 row-start-3 flex items-center md:col-span-1 md:col-start-4 md:row-start-1">
             <BudgetCell row={row} />
           </span>
         )}
-        <span className="hidden text-right text-[13px] tabular-nums text-muted-foreground md:order-5 md:block">{child ? "" : `${amount(row.share).replace(/\.00$/, "")} %`}</span>
+        <span className={cn("hidden text-right text-[13px] tabular-nums text-muted-foreground md:row-start-1 md:block", shareCol)}>{child ? "" : `${amount(row.share).replace(/\.00$/, "")} %`}</span>
       </div>
     </li>
   );
@@ -115,14 +134,14 @@ function List({ data, kind }: { data: CategoryAverages; kind: Kind }) {
   return (
     <>
       <div
-        className={cn("hidden items-center gap-x-3 px-2 pb-1 type-caption text-muted-foreground md:grid", kind === "expense" ? "md:grid-cols-[minmax(0,1.4fr)_minmax(110px,1fr)_96px_110px_56px]" : "md:grid-cols-[minmax(0,1.4fr)_minmax(110px,1fr)_96px_56px]")}
+        className={cn("hidden items-center gap-x-3 px-2 pb-1 type-caption text-muted-foreground md:grid", COLS[kind])}
         aria-hidden="true"
       >
-        <span>Category</span>
-        <span>Month by month</span>
-        <span className="text-right">Average a month</span>
-        {kind === "expense" && <span className="text-right">Budget a month</span>}
-        <span className="text-right">Share</span>
+        <span className="col-start-1">Category</span>
+        <span className="col-start-2">Month by month</span>
+        <span className="col-start-3 text-right">Average a month</span>
+        {kind === "expense" && <span className="col-start-4 text-right">Budget</span>}
+        <span className={cn("text-right", kind === "expense" ? "col-start-5" : "col-start-4")}>Share</span>
       </div>
       <ul className="flex flex-col divide-y divide-border/60" aria-label={`${kind === "expense" ? "Spending" : "Income"} per category, average a month`}>
         {data.categories.map((r) => {
@@ -171,7 +190,8 @@ export function AveragesScreen() {
             <SegmentedControl<Kind> size="sm" aria-label="Spending or income" value={kind} onValueChange={setKind} options={[{ value: "expense", label: "Spending" }, { value: "income", label: "Income" }]} />
           }
         />
-        <CardContent className={cn("flex flex-col gap-3 transition-opacity duration-150 motion-reduce:transition-none", q.isPlaceholderData && "opacity-60")}>
+        <CardContent className="flex flex-col gap-3">
+          <Refreshing active={q.isPlaceholderData} className="flex flex-col gap-3">
           {q.isError && !data ? (
             <ErrorState title="Averages could not be loaded" message="Check your connection and try again." onRetry={() => void q.refetch()} />
           ) : !data ? (
@@ -189,6 +209,7 @@ export function AveragesScreen() {
               </p>
             </>
           )}
+          </Refreshing>
         </CardContent>
       </Card>
     </div>

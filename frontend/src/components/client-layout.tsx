@@ -20,7 +20,10 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 30_000,
+            // Screens paint from cache at once and refresh quietly: data counts as fresh for a
+            // minute and stays cached for half an hour (the default would drop it after five).
+            staleTime: 60_000,
+            gcTime: 30 * 60_000,
             refetchOnWindowFocus: false,
           },
         },

@@ -113,7 +113,7 @@ function PortfolioScreen() {
   const warnings = data.warnings ?? [];
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="content-in flex flex-col gap-4">
       <PageActions primary>
         <PortfolioToolbar
         updatedAt={updated ? time(updated) : null}
@@ -139,14 +139,14 @@ function PortfolioScreen() {
           action={<Button onClick={() => setDialog({ open: true })}>Add trade</Button>}
         />
       ) : (
-        <div className="stagger grid gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+        <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="min-w-0 lg:col-span-7">
             <PortfolioValueCard value={totals.value} currency={currency} timeline={timeline.data ?? []} timelineLoading={timeline.isLoading} day={totals.day} total={totals.total} today={zurichDay(new Date())} />
           </div>
-          <div className="lg:col-span-7 lg:row-start-2">
+          <div className="min-w-0 lg:col-span-7 lg:row-start-2">
             <HoldingsList positions={positions} live={livePrices} flashes={flashes} selected={selected} onSelect={select} />
           </div>
-          <div className="lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1">
+          <div className="min-w-0 lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1">
             <HoldingCard
               detail={holding.data}
               loading={holding.isLoading}

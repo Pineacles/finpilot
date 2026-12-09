@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  chipCounts, filterActivity, matchesSearch, groupActivity, initial, isTransfer, monthTotals, monthsIn, parseAmount, rowState, splitIsValid, EMPTY_FILTER,
+  chipCounts, filterActivity, groupByMonth, matchesSearch, groupActivity, initial, isTransfer, monthTotals, monthsIn, parseAmount, rowState, splitIsValid, EMPTY_FILTER,
 } from "./activity.ts";
 
 const base = { account_id: "a1", currency: "CHF", original_amount: null, original_currency: null, category_id: "c1", category_name: "Groceries", parent_category_name: null, notes: null, external_ref: null, created_at: "2026-11-12T10:00:00Z", amount_estimated: false, needs_review: false };
@@ -99,4 +99,18 @@ test("category filter keeps that category's spending and leaves transfers out", 
   assert.deepEqual(got, ["Migros", "Coop", "Lena", "Swisscom", "Old"]);
   assert.equal(filterActivity(items, { ...EMPTY_FILTER, categoryId: "c1", month: "2026-10" }).length, 1);
   assert.equal(filterActivity(items, { ...EMPTY_FILTER, categoryId: "nope" }).length, 0);
+});
+
+test("groupByMonth: newest month first, order kept inside a month", () => {
+  const rows = [tx({ date: "2026-11-12" }), tx({ date: "2026-11-02" }), tx({ date: "2026-10-30" }), tx({ date: "2026-09-01" })];
+  const groups = groupByMonth(rows);
+  assert.deepEqual(groups.map((g) => [g.month, g.items.length]), [["2026-11", 2], ["2026-10", 1], ["2026-09", 1]]);
+  assert.deepEqual(groups[0].items.map((t) => t.date), ["2026-11-12", "2026-11-02"]);
+  assert.deepEqual(groupByMonth([]), []);
+});
+
+test("a category filter with ids keeps the children", () => {
+  const rows = [tx({ category_id: "p" }), tx({ category_id: "k" }), tx({ category_id: "z" })];
+  assert.equal(filterActivity(rows, { ...EMPTY_FILTER, categoryId: "p" }).length, 1);
+  assert.equal(filterActivity(rows, { ...EMPTY_FILTER, categoryId: "p", categoryIds: new Set(["p", "k"]) }).length, 2);
 });

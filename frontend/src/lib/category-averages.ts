@@ -8,9 +8,17 @@ export function categoryHref(id: string | null | undefined): string | null {
   return id && id !== "uncategorized" && id !== "other" ? `/categories/${encodeURIComponent(id)}` : null;
 }
 
-/** Activity filtered to one category. */
-export function categoryTransactionsHref(id: string): string {
-  return `/transactions?category=${encodeURIComponent(id)}`;
+/** Activity filtered to one category and, with `children`, everything below it. */
+export function categoryTransactionsHref(id: string, children = false): string {
+  return `/transactions?category=${encodeURIComponent(id)}${children ? "&children=1" : ""}`;
+}
+
+/** Activity filtered to the payments that have no category. */
+export const UNCATEGORIZED_HREF = "/transactions?chip=uncategorized";
+
+/** Budgets with the new-budget dialog open and the category, its name and an amount filled in. */
+export function suggestBudgetHref(categoryId: string, name: string, amount: number): string {
+  return `/budgets?new=1&category=${encodeURIComponent(categoryId)}&name=${encodeURIComponent(name)}&amount=${encodeURIComponent(String(amount))}`;
 }
 
 export interface BreakdownRow {
@@ -99,4 +107,17 @@ export function foldedCategories(months: ReadonlyArray<MonthLike>, top = 5): Bre
   return ranked.slice(top).map(([key, v]) => ({
     key, categoryId: v.id, name: v.name, tone: v.tone, total: r2(v.total), share: all > 0 ? Math.round((Math.max(0, v.total) / all) * 1000) / 10 : 0,
   }));
+}
+
+/** Ids of a category and every category below it. */
+export function categoryTree(id: string, categories: ReadonlyArray<{ id: string; parent_id: string | null }>): Set<string> {
+  const out = new Set<string>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const c of categories) {
+      if (c.parent_id && out.has(c.parent_id) && !out.has(c.id)) { out.add(c.id); grew = true; }
+    }
+  }
+  return out;
 }

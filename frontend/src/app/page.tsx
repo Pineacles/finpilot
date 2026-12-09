@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { ChevronRight, Inbox } from "lucide-react";
-import { OverviewSkeleton } from "@/components/fp/page-skeletons";
 import { EditLayoutBar } from "@/components/dashboard/edit-layout-bar";
 import { PageMeta } from "@/components/shell/page-actions";
 import { useDashboardLayout } from "@/components/dashboard/use-dashboard-layout";
@@ -31,7 +30,7 @@ function ReviewBanner() {
 }
 
 export default function OverviewPage() {
-  const { layout, loading } = useDashboardLayout();
+  const { layout } = useDashboardLayout();
   const visible = layout.filter((item) => item.visible && WIDGET_BY_ID[item.id]);
 
   return (
@@ -39,23 +38,19 @@ export default function OverviewPage() {
       <PageMeta><span suppressHydrationWarning>{longDay(new Date())}</span></PageMeta>
       <EditLayoutBar />
 
-      {loading ? (
-        <OverviewSkeleton />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
-          {visible.map((item, i) => {
-            const Widget = WIDGET_BY_ID[item.id].component;
-            return (
-              <div key={item.id} className="contents">
-                <div className={`enter min-w-0 ${SPAN_CLASS[item.span ?? WIDGET_BY_ID[item.id].defaultSpan]}`} style={{ ["--i" as string]: i }}>
-                  <Widget />
-                </div>
-                {item.id === "month-summary" && <ReviewBanner />}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
+        {visible.map((item, i) => {
+          const Widget = WIDGET_BY_ID[item.id].component;
+          return (
+            <div key={item.id} className="contents">
+              <div className={`enter min-w-0 ${SPAN_CLASS[item.span ?? WIDGET_BY_ID[item.id].defaultSpan]}`} style={{ ["--i" as string]: i }}>
+                <Widget />
               </div>
-            );
-          })}
-        </div>
-      )}
+              {item.id === "month-summary" && <ReviewBanner />}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

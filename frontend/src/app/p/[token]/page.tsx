@@ -89,7 +89,7 @@ export default function PublicPortfolioPage() {
       </header>
 
       {portfolio.isLoading ? (
-        <LoadingBlock className="grid gap-4 lg:grid-cols-12">
+        <LoadingBlock className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <CardSkeleton className="h-[380px] lg:col-span-7" figure chart />
           <CardSkeleton className="h-[640px] max-lg:hidden lg:col-span-5 lg:row-span-2" figure chart />
           <CardSkeleton className="h-[300px] lg:col-span-7" rows={3} />
@@ -103,7 +103,7 @@ export default function PublicPortfolioPage() {
       ) : (
         <>
           <h1 className="sr-only">Portfolio shared by {p.display_name}</h1>
-          <div className="grid gap-4 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="enter lg:col-span-7" style={{ ["--i" as string]: 0 }}>
               <PortfolioValueCard
                 value={value}
