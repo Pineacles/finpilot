@@ -123,3 +123,29 @@ async def test_overview_recent_uses_the_list_order_date_then_id_descending(auth_
     assert [r["id"] for r in recent] == [r["id"] for r in listed]
     same_day = [r["id"] for r in recent if r["date"] == "2026-12-03"]
     assert same_day == sorted(same_day, reverse=True)
+
+
+async def test_a_save_that_repeats_the_stored_note_does_not_stamp_its_source(auth_client, db):
+    from sqlalchemy import select
+
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    await _spend(db, uid, bank, dt.date(2026, 12, 3), 10)
+    await db.commit()
+    row = (await db.execute(select(Transaction).where(Transaction.user_id == uid))).scalar_one()
+    tid = row.id
+    url = f"/api/dashboard/transactions/{tid}"
+    # empty string against no note: not an edit
+    assert (await auth_client.patch(url, json={"notes": ""})).status_code == 200
+    await db.refresh(row)
+    assert row.notes_source is None and not row.notes
+    # a real note is stamped
+    assert (await auth_client.patch(url, json={"notes": "shared with Lena"})).status_code == 200
+    await db.refresh(row)
+    assert row.notes == "shared with Lena" and row.notes_source == "user"
+    # the same note again leaves the source alone
+    row.notes_source = "agent"
+    await db.commit()
+    assert (await auth_client.patch(url, json={"notes": "shared with Lena"})).status_code == 200
+    await db.refresh(row)
+    assert row.notes_source == "agent"

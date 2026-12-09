@@ -48,7 +48,8 @@ export interface ListFacets {
 
 export const screenApi = {
   facets: (month: string | null) => apiRequest<ListFacets>(`/api/dashboard/transactions/facets${qs({ month: month ?? undefined })}`),
-  activity: (params: ActivityParams = {}) => apiRequest<ActivityItem[]>(`/api/dashboard/transactions${qs(params)}`),
+  /** `signal` cancels the request when a newer one replaces it (typing in the search box). */
+  activity: (params: ActivityParams = {}, signal?: AbortSignal) => apiRequest<ActivityItem[]>(`/api/dashboard/transactions${qs(params)}`, { signal }),
   transaction: (id: string) => apiRequest<TransactionDetail>(`/api/dashboard/transactions/${encodeURIComponent(id)}`),
   similarCount: (id: string) => apiRequest<{ count: number }>(`/api/dashboard/transactions/${encodeURIComponent(id)}/similar-count`),
   toneCategories: () => apiRequest<ToneCategory[]>("/api/dashboard/categories"),

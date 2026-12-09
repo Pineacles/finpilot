@@ -46,21 +46,34 @@ function ActivityInner() {
   const accountMap = useMemo(() => new Map(accountList.map((a) => [a.id, a.name])), [accountList]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
-  // Search is typed locally and written to the URL after a pause.
+  // Search is typed locally; after a 250 ms pause it drives the request straight away (not through the
+  // URL round trip) and is then written to the URL. Typing stays instant and the list shows it is catching up.
   const [searchText, setSearchText] = useState(params.search);
+  const [searchApplied, setSearchApplied] = useState(params.search);
+  const written = useRef(new Set<string>()); // values this page put in the URL itself
   useEffect(() => {
-    if (searchText === params.search) return;
-    const t = setTimeout(() => set({ search: searchText }), 300);
+    if (searchText === searchApplied) return;
+    const t = setTimeout(() => {
+      written.current.add(searchText);
+      setSearchApplied(searchText);
+      set({ search: searchText });
+    }, 250);
     return () => clearTimeout(t);
-  }, [searchText, params.search, set]);
+  }, [searchText, searchApplied, set]);
+  // The URL changed from outside (Clear filters, a link): follow it.
+  useEffect(() => {
+    if (written.current.delete(params.search)) return; // our own write coming back
+    setSearchText(params.search);
+    setSearchApplied(params.search);
+  }, [params.search]);
 
   // Every control is a request parameter: the server filters, searches and pages.
   const filter = useMemo(
     () => ({
-      chip: params.chip, search: params.search, accountId: params.accountId, month: params.month, categoryId: params.categoryId,
+      chip: params.chip, search: searchApplied, accountId: params.accountId, month: params.month, categoryId: params.categoryId,
       includeChildren: params.includeChildren, merchant: params.merchant, fromMonth: params.fromMonth, toMonth: params.toMonth, spendingOnly: params.spendingOnly,
     }),
-    [params.chip, params.search, params.accountId, params.month, params.categoryId, params.includeChildren, params.merchant, params.fromMonth, params.toMonth, params.spendingOnly],
+    [params.chip, searchApplied, params.accountId, params.month, params.categoryId, params.includeChildren, params.merchant, params.fromMonth, params.toMonth, params.spendingOnly],
   );
   const query = useMemo(() => listQuery(filter), [filter]);
   const { main, pending: pendingList, rows: items } = useActivityList(query);
@@ -162,7 +175,7 @@ function ActivityInner() {
 
   const loading = main.isLoading || categoriesQuery.isLoading;
   const filtersOn = isFiltered(filter);
-  const switching = main.isPlaceholderData || (pendingList.isPlaceholderData && !query.status);
+  const switching = searchText !== searchApplied || main.isPlaceholderData || (pendingList.isPlaceholderData && !query.status);
 
   return (
     <SelectionProvider order={order}>

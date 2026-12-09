@@ -26,7 +26,7 @@ export const screenKeys = {
 
 /** The newest `limit` rows for the Overview's Recent widget (the optimistic handlers patch every size).
  *  Every other list is requested with its own server-side filters and paging. */
-const activityQueryOptions = (limit: number) => queryOptions({ queryKey: screenKeys.activity(limit), queryFn: () => screenApi.activity({ limit }) });
+const activityQueryOptions = (limit: number) => queryOptions({ queryKey: screenKeys.activity(limit), queryFn: ({ signal }) => screenApi.activity({ limit }, signal) });
 
 export function useActivityQuery(limit: number) {
   return useQuery(activityQueryOptions(limit));
@@ -41,7 +41,7 @@ export function useActivityList(query: ListQuery) {
   const page = (q: ListQuery) => ({
     initialPageParam: 0,
     placeholderData: keepPreviousData,
-    queryFn: ({ pageParam }: { pageParam: number }) => screenApi.activity({ ...q, limit: LIST_PAGE, offset: pageParam }),
+    queryFn: ({ pageParam, signal }: { pageParam: number; signal: AbortSignal }) => screenApi.activity({ ...q, limit: LIST_PAGE, offset: pageParam }, signal),
     getNextPageParam: (last: ActivityItem[], all: ActivityItem[][]) => (last.length === LIST_PAGE ? all.length * LIST_PAGE : undefined),
   });
   const main = useInfiniteQuery({ queryKey: ["transactions", "list", "rows", query], ...page(query) });

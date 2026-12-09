@@ -511,3 +511,9 @@ body::before {
   .refreshing-bar::before { animation: none; width: 100%; opacity: .5; }
   .refreshing-content { transition: none; }
 }
+
+/* The Recent card requests 8 rows; compact layouts show the first 5. */
+.recent-extra { display: none; }
+@media (min-width: 1024px) and (min-height: 900px) {
+  .recent-extra { display: list-item; }
+}

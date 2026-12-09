@@ -421,11 +421,14 @@ async def update_transaction(
     old_category_id = txn.category_id
 
     # Only apply actual data fields to the transaction (not control flags)
+    # A notes value equal to the stored one (empty string and null count as equal) is not an edit: it
+    # neither rewrites the note nor stamps who wrote it.
+    notes_changed = body.notes is not None and (body.notes or None) != (txn.notes or None)
     for field in ("category_id", "notes", "merchant"):
         value = getattr(body, field, None)
-        if value is not None:
+        if value is not None and (field != "notes" or notes_changed):
             setattr(txn, field, value)
-    if body.notes is not None:
+    if notes_changed:
         txn.notes_source = source  # provenance: a person's notes make the row "edited" (see `expire`)
     if body.category_id is not None:
         txn.category_source = source
