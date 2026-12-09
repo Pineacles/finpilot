@@ -68,7 +68,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     development = (environment or settings.ENVIRONMENT) == "development"
     app = FastAPI(
         title="FinPilot",
-        description="Finance & Stock Dashboard API",
+        description="Self-hosted personal finance API",
         version="0.1.0",
         lifespan=lifespan,
         docs_url="/docs" if development else None,

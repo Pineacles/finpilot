@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "FinPilot",
-  description: "Finance & Stock Dashboard",
+  description: "Self-hosted personal finance",
   applicationName: "FinPilot",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, title: "FinPilot", statusBarStyle: "black-translucent" },
