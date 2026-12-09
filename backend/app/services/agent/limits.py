@@ -10,8 +10,8 @@ MAX_UPLOAD_MB = 20
 IDEMPOTENCY_HOURS = 24
 IDEMPOTENCY_KEY_MAX = 128
 
-READ_PER_MINUTE = 120  # per key
-WRITE_PER_MINUTE = 30  # per key
+READ_PER_MINUTE = 300  # per key
+WRITE_PER_MINUTE = 120  # per key: a card of twenty rules is about sixty writes
 
 
 def published() -> dict[str, object]:

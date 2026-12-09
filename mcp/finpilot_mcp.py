@@ -276,7 +276,7 @@ def api_error(status: int, body: Any, retry_after: str | None, write: bool) -> s
     if status == 429:
         wait = retry_after if retry_after and retry_after.isdigit() else "60"
         return (
-            f"Rate limited (reads 120 and writes 30 per minute per key). Wait {wait} seconds, then retry the same "
+            f"Rate limited (too many calls with this key in the last minute). Wait {wait} seconds, then retry the same "
             "call with the same request_id. Do not loop."
         )
     if status in (400, 405):
