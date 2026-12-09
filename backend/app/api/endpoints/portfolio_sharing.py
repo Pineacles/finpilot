@@ -16,7 +16,7 @@ from app.models.user import User
 from app.services.market.prices import get_history, get_quotes_batch
 from app.services.portfolio import sharing as sharing_svc
 from app.services.portfolio.timeline import build_value_timeline
-from app.services.portfolio.trade_log import get_fx_rates_for_trades
+from app.services.portfolio.trade_log import get_fx_rates_for_trades, trade_totals
 
 # ── Public portfolio view (no auth) ────────────────────────────
 
@@ -126,8 +126,8 @@ async def get_public_trades(
             "fees": t.fees,
             "currency": t.currency,
             "date": t.executed_at.isoformat(),
-            "total": t.quantity * t.price,
-            "total_chf": quantize_to((t.quantity * t.price) * fx.get(t.currency, one), "0.01"),
+            "total": trade_totals(t, fx)[0],
+            "total_chf": trade_totals(t, fx)[1],
             "fees_chf": quantize_to(t.fees * fx.get(t.currency, one), "0.01"),
         }
         for t in trades

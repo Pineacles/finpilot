@@ -52,10 +52,25 @@ async def get_fx_rates_for_trades(trades: list[StockTransaction], base: str) -> 
     return fx
 
 
+_CASH_ONLY = {"dividend", "fee", "interest"}
+
+
+def trade_totals(t: StockTransaction, fx: dict[str, Decimal]) -> tuple[Decimal, Decimal]:
+    """`(total, total in the base currency)` of a row. A buy or sell is units x price. A dividend,
+    fee or interest row has no units: its total is the cash it moved, which is booked in the base
+    currency (`cash_amount`), so both figures are that amount."""
+    if t.type in _CASH_ONLY and t.quantity == 0 and t.cash_amount is not None:
+        cash = quantize_to(t.cash_amount, "0.01")
+        return cash, cash
+    gross = t.quantity * t.price
+    return gross, quantize_to(gross * fx.get(t.currency, Decimal(1)), "0.01")
+
+
 def trade_view(t: StockTransaction, fx: dict[str, Decimal]) -> dict[str, Any]:
     """A trade as the API lists it, with its totals converted at `fx` (currency -> base rate; a
     currency missing from it shows 1x)."""
     one = Decimal(1)
+    total, total_base = trade_totals(t, fx)
     return {
         "id": t.id,
         "symbol": t.symbol,
@@ -65,8 +80,8 @@ def trade_view(t: StockTransaction, fx: dict[str, Decimal]) -> dict[str, Any]:
         "fees": t.fees,
         "currency": t.currency,
         "date": t.executed_at.isoformat(),
-        "total": t.quantity * t.price,
-        "total_chf": quantize_to((t.quantity * t.price) * fx.get(t.currency, one), "0.01"),
+        "total": total,
+        "total_chf": total_base,
         "fees_chf": quantize_to(t.fees * fx.get(t.currency, one), "0.01"),
     }
 
