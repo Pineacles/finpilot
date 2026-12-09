@@ -16,6 +16,14 @@ RUN npm run build
 FROM ${NODE_IMAGE} AS runner
 WORKDIR /app
 
+# Alpine fixes published after the pinned base image was built (build-time package index, see the
+# digest pin and Dependabot). The app only runs `node server.js`, so the package managers bundled
+# in the Node image (npm, npx, corepack, yarn) are removed: less attack surface and image size.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
+       /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
+       /root/.npm /root/.cache
+
 # Runtime configuration (API_URL, TRUST_PROXY_HEADERS, HSTS_ENABLED) is read per request,
 # not baked in at build time, so the same image works behind any proxy setup.
 ENV NODE_ENV=production \

@@ -21,6 +21,13 @@ RUN uv sync --frozen --no-dev --extra ai --no-install-project
 
 FROM ${PYTHON_IMAGE} AS runtime
 
+# Pull in Debian security fixes published after the pinned base image was built. Tradeoff: the
+# result depends on the package archive at build time, so two builds of one commit can differ
+# slightly; the digest pin plus weekly Dependabot bumps keep that window small.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
