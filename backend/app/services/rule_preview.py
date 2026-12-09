@@ -237,13 +237,16 @@ class Gate:
 def counterparties_of(matched: Sequence[Row], field_name: str) -> list[Counterparty]:
     counts: Counter[str] = Counter()
     names: dict[str, Counter[str]] = defaultdict(Counter)
-    seen: list[str] = []
-    for row in matched:
-        key = row.key(field_name) or f"?{row.label}"  # a line with no usable name counts as its own receiver
-        # One merchant text cut off at two lengths is one receiver.
-        key = next((k for k in seen if k == key or rule_gate.same_cut(k, key)), key)
-        if key not in counts:
-            seen.append(key)
+    # a line with no usable name counts as its own receiver
+    keys = [row.key(field_name) or f"?{row.label}" for row in matched]
+    # One merchant text cut off at two lengths is one receiver; an IBAN is never a cut-off text.
+    fold = (
+        {k: k for k in keys}
+        if field_name == MatchField.COUNTERPARTY_IBAN.value
+        else rule_gate.merge_cuts(list(dict.fromkeys(keys)))
+    )
+    for row, raw in zip(matched, keys, strict=True):
+        key = fold[raw]
         counts[key] += 1
         names[key][row.label] += 1
     return [

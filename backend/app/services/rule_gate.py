@@ -95,6 +95,7 @@ def counterparty_key(*candidates: str | None) -> str:
 
 
 CUT_MIN = 8
+CUT_LAST_MIN = 1
 
 
 def same_cut(a: str, b: str) -> bool:
@@ -105,7 +106,26 @@ def same_cut(a: str, b: str) -> bool:
     short, long = sorted((a.split(), b.split()), key=lambda w: sum(map(len, w)))
     if not short or len(short) != len(long) or short[:-1] != long[:-1]:
         return False
-    return long[-1].startswith(short[-1]) and sum(map(len, short)) >= CUT_MIN
+    return (
+        len(short[-1]) >= CUT_LAST_MIN and long[-1].startswith(short[-1]) and sum(map(len, short)) >= CUT_MIN
+    )
+
+
+def merge_cuts(keys: list[str]) -> dict[str, str]:
+    """Each key -> the key it counts under, with cut-off spellings of one merchant text folded
+    into the longest one. The answer does not depend on the order of `keys`. A short key that two
+    different longer texts both start with ("photo va" before "photo vault" and "photo valley") is
+    ambiguous and stays on its own, as does a key without a name ("?...")."""
+    out = {k: k for k in keys}
+    named = sorted({k for k in keys if k and not k.startswith("?")}, key=lambda k: (-len(k), k))
+    for key in named:
+        longer = [k for k in named if k != key and len(k) >= len(key) and same_cut(key, k)]
+        if not longer:
+            continue
+        top = longer[0]
+        if all(k == top or same_cut(k, top) for k in longer):
+            out[key] = out.get(top, top)
+    return out
 
 
 @dataclass(frozen=True, slots=True)

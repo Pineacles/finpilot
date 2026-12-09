@@ -91,3 +91,16 @@ def test_a_merchant_text_cut_at_two_lengths_is_one_receiver():
     assert not rule_gate.same_cut("migros", "migros bank")
     assert not rule_gate.same_cut("coop", "coopers")
     assert not rule_gate.same_cut("", "shop")
+
+
+def test_cut_off_spellings_fold_the_same_way_in_any_order_and_never_when_ambiguous():
+    keys = ["photo vault inc m", "photo vault inc me", "photo vault inc"]
+    a = rule_gate.merge_cuts(keys)
+    b = rule_gate.merge_cuts(list(reversed(keys)))
+    assert a == b
+    assert a["photo vault inc m"] == "photo vault inc me"
+    # "metro stat" could be the start of either longer text: it stays its own receiver.
+    amb = rule_gate.merge_cuts(["metro station", "metro stat", "metro statue"])
+    assert amb["metro stat"] == "metro stat"
+    assert rule_gate.merge_cuts(["metro stat", "metro station"])["metro stat"] == "metro station"
+    assert rule_gate.merge_cuts(["?no name", "?no name longer"])["?no name"] == "?no name"
