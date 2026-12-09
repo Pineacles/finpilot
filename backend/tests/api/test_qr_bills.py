@@ -277,3 +277,48 @@ async def test_export_archive_holds_my_bills_and_nobody_elses(auth_client, user,
     assert [r["creditor_name"] for r in rows] == ["Muster Garten AG"]
     assert "Secret Landlord" not in "".join(zf.read(n).decode() for n in zf.namelist())
     assert zf.read("subscription_states.json") is not None
+
+
+async def test_concurrent_scans_run_one_at_a_time(auth_client, monkeypatch):
+    import asyncio
+    import threading
+    import time
+
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def slow_scan(data: bytes) -> list[str]:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.15)
+        with lock:
+            active -= 1
+        return [payload()]
+
+    monkeypatch.setattr(service, "scan_file", slow_scan)
+    files = {"file": ("b.png", b"x", "image/png")}
+    results = await asyncio.gather(*(auth_client.post(f"{URL}/scan", files=files) for _ in range(3)))
+    assert [r.status_code for r in results] == [200, 200, 200]
+    assert peak == 1
+
+
+async def test_a_scan_does_not_block_the_event_loop(auth_client, monkeypatch):
+    import asyncio
+    import time
+
+    monkeypatch.setattr(service, "scan_file", lambda data: (time.sleep(0.4), [payload()])[1])
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.02)
+            ticks += 1
+
+    task = asyncio.create_task(ticker())
+    r = await auth_client.post(f"{URL}/scan", files={"file": ("b.png", b"x", "image/png")})
+    task.cancel()
+    assert r.status_code == 200 and ticks >= 5

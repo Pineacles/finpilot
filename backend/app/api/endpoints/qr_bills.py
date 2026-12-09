@@ -5,6 +5,8 @@ Everything is local: the payload is parsed in this process and an uploaded file 
 child process; nothing is sent to any outside service. Session only, per user, rate limited, and saving,
 changing, deleting and scanning write audit rows (never the file or the payload)."""
 
+import asyncio
+
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +30,9 @@ from app.services import audit, qr_bills
 router = APIRouter(prefix="/api/dashboard/qr-bills", tags=["qr-bills"])
 
 MAX_SCAN_BYTES = 8 * 1024 * 1024
+# One decoder child at a time for the whole API: each may use PDF_PARSE_MEMORY_MB, and the blocking
+# subprocess call runs in a thread so it never stalls the event loop.
+_SCAN_SLOTS = asyncio.Semaphore(1)
 
 
 async def _audit(
@@ -68,7 +73,8 @@ async def scan(
     """Find the QR-bill in an uploaded image (PNG, JPEG, ...) or PDF and check it. Never saves."""
     data = await read_upload(file, MAX_SCAN_BYTES)
     try:
-        texts = qr_bills.scan_file(data)
+        async with _SCAN_SLOTS:
+            texts = await asyncio.to_thread(qr_bills.scan_file, data)
     except QrScanError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     parsed = [await qr_bills.parse_text(db, user.id, t) for t in texts]
