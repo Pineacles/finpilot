@@ -1999,7 +1999,7 @@ class Registry(unittest.TestCase):
             "budget_preview",
             "budget_apply",
         }
-        self.assertEqual(names, expected)
+        self.assertEqual(names, expected | ADVISOR_TOOLS)
         for t in m.TOOLS:
             self.assertEqual(t.schema["type"], "object")
             self.assertGreater(len(t.description), 60)
@@ -2367,6 +2367,444 @@ class Protocol(Base):
             }
         )
         self.assertTrue(r["result"]["isError"])
+
+
+# ---------------------------------------------------------------- adviser tools
+
+ADVISOR_TOOLS = {
+    "detect_recurring",
+    "track_recurring",
+    "update_recurring",
+    "stop_recurring",
+    "create_goal",
+    "update_goal",
+    "create_milestone",
+    "achieve_milestone",
+    "loan_scenarios",
+    "loan_calculate",
+    "loan_save",
+    "portfolio_allocation",
+    "portfolio_performance",
+    "net_worth_history",
+    "signals",
+}
+REC = "e0000000-0000-4000-8000-000000000001"
+GOAL = "g0000000-0000-4000-8000-000000000001"
+MILE = "b0000000-0000-4000-8000-000000000001"
+LOAN = "l0000000-0000-4000-8000-000000000001"
+UNDO_SERVER = "undo_" + "e" * 32
+
+
+def recurring_row(**kw):
+    row = {
+        "id": REC,
+        "name": "Streamy",
+        "amount": 12.9,
+        "currency": "CHF",
+        "frequency": "monthly",
+        "next_due_date": "2026-12-20",
+        "category_id": None,
+        "category_name": None,
+        "active": True,
+        "undo_token": UNDO_SERVER,
+    }
+    row.update(kw)
+    return row
+
+
+def loan_result(**kw):
+    row = {
+        "financed": 24000.0, "instalment": 548.1, "total_interest": 2308.8, "running_monthly": 100.0,
+        "total_monthly": 648.1, "free_before": 2000.0, "free_after": 1351.9, "savings_rate_before": 40.0,
+        "savings_rate_after": 27.0, "needed_capacity": 666.67, "capacity_gap": 0.0, "credit_check_passes": True,
+        "cash_after_down_payment": -2000.0, "net_salary": 5000.0, "spending": 3000.0, "cash": 4000.0,
+        "currency": "CHF", "price": 30000.0, "total_paid_to_lender": 32308.8, "total_cost_with_running": 37108.8,
+        "instalment_share_of_income_pct": 11.0, "total_monthly_share_of_income_pct": 13.0,
+        "instalment_share_of_free_cash_flow_pct": 27.4, "total_monthly_share_of_free_cash_flow_pct": 32.4,
+    }  # fmt: skip
+    row.update(kw)
+    return row
+
+
+def loan_row(**kw):
+    row = {
+        "id": LOAN, "name": "Car", "price": 30000.0, "down_payment": 6000.0, "interest_pct": 4.5,
+        "term_months": 48, "insurance_monthly": 0, "fuel_monthly": 0, "tax_yearly": 0, "maintenance_monthly": 0,
+        "current_car_monthly": None, "net_salary_monthly": None, "spending_monthly": None,
+        "created_at": "2026-12-01T10:00:00Z", "result": loan_result(),
+    }  # fmt: skip
+    row.update(kw)
+    return row
+
+
+class AdvisorBase(Base):
+    def setUp(self):
+        super().setUp()
+        self.undone = self.stub.routes[("POST", "/api/agent/undo")] = {
+            "action": "x",
+            "restored": 1,
+            "refused": 0,
+            "rows": [],
+        }
+
+    def last(self, method, path):
+        return self.stub.calls(method, path)[-1]
+
+    # Tool names go first and positional only: several adviser tools take an argument called `name`.
+    def run_tool(self, tool_name, /, **args):
+        r = m.run_tool(tool_name, args)
+        return r["content"][0]["text"], bool(r.get("isError"))
+
+    def ok(self, tool_name, /, **args):
+        out, err = self.run_tool(tool_name, **args)
+        self.assertFalse(err, out)
+        return out
+
+    def fails(self, tool_name, /, **args):
+        out, err = self.run_tool(tool_name, **args)
+        self.assertTrue(err, out)
+        return out
+
+
+class AdvisorReads(AdvisorBase):
+    def test_detect_recurring_lists_candidates_with_the_read_key(self):
+        self.stub.routes[("GET", "/api/agent/recurring/detected")] = page(
+            [
+                {
+                    "merchant": "Streamy",
+                    "amount": 12.9,
+                    "currency": "CHF",
+                    "frequency": "monthly",
+                    "last_date": "2026-11-20",
+                    "next_due_date": "2026-12-20",
+                    "occurrences": 4,
+                    "confidence": "medium",
+                }
+            ]
+        )
+        out = self.ok("detect_recurring")
+        self.assertIn("Streamy", out)
+        self.assertIn("4 payments, confidence medium", out)
+        self.assertIn("12.90 CHF monthly", out)
+        self.assertEqual(self.last("GET", "/api/agent/recurring/detected")["headers"]["x-api-key"], READ_KEY)
+
+    def test_loan_calculate_posts_the_inputs_and_prints_the_shares_without_a_gate(self):
+        self.stub.routes[("POST", "/api/agent/loans/calculate")] = loan_result()
+        out = self.ok("loan_calculate", price=30000, down_payment="6000", interest_pct=4.5, term_months=48)
+        call = self.last("POST", "/api/agent/loans/calculate")
+        self.assertEqual(
+            call["json"], {"price": "30000", "down_payment": "6000", "interest_pct": "4.5", "term_months": 48}
+        )
+        self.assertEqual(call["headers"]["x-api-key"], READ_KEY)
+        self.assertNotIn("idempotency-key", call["headers"])
+        self.assertIn("Instalment is 11.0 % of income and 27.4 % of free cash flow", out)
+        self.assertIn("Total paid to the lender 32308.80 CHF", out)
+        self.assertIn("passes", out)
+
+    def test_loan_calculate_validates_and_shows_a_failed_check(self):
+        self.assertIn("price is required", self.fails("loan_calculate", term_months=12))
+        self.assertIn("term_months", self.fails("loan_calculate", price=1000))
+        self.assertIn("term_months", self.fails("loan_calculate", price=1000, term_months=0))
+        self.assertIn("zero or more", self.fails("loan_calculate", price=-5, term_months=12))
+        self.assertEqual(self.stub.calls("POST", "/api/agent/loans/calculate"), [])
+        self.stub.routes[("POST", "/api/agent/loans/calculate")] = loan_result(
+            credit_check_passes=False, capacity_gap=120.5, instalment_share_of_income_pct=None
+        )
+        out = self.ok("loan_calculate", price=30000, term_months=48)
+        self.assertIn("FAILS", out)
+        self.assertIn("120.50 CHF", out)
+        self.assertIn("n/a of income", out)
+
+    def test_loan_scenarios_lists_saved_ones(self):
+        self.stub.routes[("GET", "/api/agent/loans")] = page([loan_row()])
+        out = self.ok("loan_scenarios")
+        self.assertIn(f"[{LOAN}] Car: price 30000.00 CHF", out)
+        self.assertIn("48 months", out)
+
+    def test_portfolio_allocation_and_performance_print_what_the_server_computed(self):
+        def sl(key, value, w, n):
+            return {"key": key, "label": key, "value": value, "weight_pct": w, "holdings": n}
+
+        self.stub.routes[("GET", "/api/agent/portfolio/allocation")] = {
+            "base_currency": "CHF",
+            "invested_value": 1000.0,
+            "cash_balance": 500.0,
+            "by_asset_type": [sl("equity", 600.0, 60.0, 1), sl("etf", 400.0, 40.0, 2)],
+            "by_currency": [sl("CHF", 600.0, 60.0, 1), sl("USD", 400.0, 40.0, 2)],
+            "by_holding": [sl("AAA", 600.0, 60.0, 1)],
+            "warnings": ["Price for XYZ is stale"],
+        }
+        out = self.ok("portfolio_allocation")
+        self.assertIn("equity: 600.00 CHF, 60.0 % (1 holding)", out)
+        self.assertIn("etf: 400.00 CHF, 40.0 % (2 holdings)", out)
+        self.assertIn("Warning: Price for XYZ is stale", out)
+        self.stub.routes[("GET", "/api/agent/portfolio/performance")] = {
+            "base_currency": "CHF",
+            "first_date": "2025-01-01",
+            "last_date": "2026-12-09",
+            "periods": [
+                {"period": "1m", "from_date": "2026-11-09", "to_date": "2026-12-09", "value_start": 1000.0,
+                 "value_end": 1560.0, "value_change": 560.0, "net_contributions": 500.0, "pnl_change": 60.0,
+                 "pnl_change_pct": 4.0}
+            ],
+            "timeline": [{"date": "2026-12-09", "value": 1560.0, "cost": 1500.0, "pnl": 60.0}],
+            "timeline_points_total": 340,
+        }  # fmt: skip
+        out = self.ok("portfolio_performance", timeline=True)
+        self.assertEqual(self.last("GET", "/api/agent/portfolio/performance")["query"], {"timeline": "true"})
+        self.assertIn("gain without deposits 60.00 CHF (4.0 %)", out)
+        self.assertIn("1 of 340 days", out)
+        self.stub.routes[("GET", "/api/agent/portfolio/performance")] = {
+            "base_currency": "CHF", "first_date": None, "last_date": None, "periods": [], "timeline": [],
+            "timeline_points_total": 0,
+        }  # fmt: skip
+        self.assertIn("No portfolio history", self.ok("portfolio_performance"))
+
+    def test_net_worth_history_prints_months_and_validates(self):
+        self.stub.routes[("GET", "/api/agent/net-worth/history")] = {
+            "currency": "CHF",
+            "first_snapshot": "2026-02-01",
+            "months": [
+                {"month": "2026-10", "date": "2026-10-31", "net_worth": 1000.0, "portfolio": 0, "bank": 1000.0,
+                 "cash": 0, "card": 0, "held": 0, "change": None, "running": False},
+                {"month": "2026-11", "date": "2026-11-30", "net_worth": 1200.0, "portfolio": 0, "bank": 1200.0,
+                 "cash": 0, "card": 0, "held": 0, "change": 200.0, "running": True},
+            ],
+        }  # fmt: skip
+        out = self.ok("net_worth_history", months=2)
+        self.assertEqual(self.last("GET", "/api/agent/net-worth/history")["query"], {"months": "2"})
+        self.assertIn("2026-11 (running): 1200.00 CHF, change 200.00 CHF money in", out)
+        self.assertIn("0 before 2026-02-01", out)
+        self.assertIn("months must be", self.fails("net_worth_history", months=0))
+        self.assertIn("months must be", self.fails("net_worth_history", months=121))
+
+    def test_signals_prints_each_with_its_key_and_ids_or_says_nothing(self):
+        self.stub.routes[("GET", "/api/agent/signals")] = {"as_of": "2026-12-09", "signals": []}
+        self.assertIn("nothing to raise", self.ok("signals"))
+        self.stub.routes[("GET", "/api/agent/signals")] = {
+            "as_of": "2026-12-09",
+            "signals": [
+                {"key": "low_balance:2026-12-11:zero", "kind": "low_balance", "severity": "alert",
+                 "message": "Bank balance 150.00 CHF leaves -310.00 CHF.", "ids": {"recurring_id": [REC, "x2"]}},
+                {"key": "income_missing:2026-12", "kind": "income_missing", "severity": "warning",
+                 "message": "No salary yet.", "ids": {}},
+            ],
+        }  # fmt: skip
+        out = self.ok("signals")
+        self.assertIn("[alert] low_balance (key low_balance:2026-12-11:zero)", out)
+        self.assertIn(f"recurring_id {REC}, x2", out)
+        self.assertIn("[warning] income_missing (key income_missing:2026-12): No salary yet.", out)
+        self.assertEqual(self.last("GET", "/api/agent/signals")["headers"]["x-api-key"], READ_KEY)
+
+
+class AdvisorWrites(AdvisorBase):
+    def undo_with(self, out):
+        token = out.split("Undo token ")[1].split(":")[0]
+        self.ok("undo", token=token)
+        self.assertEqual(self.last("POST", "/api/agent/undo")["json"], {"token": UNDO_SERVER})
+
+    def test_track_recurring_from_a_detected_candidate_and_undo(self):
+        self.stub.routes[("POST", "/api/agent/recurring")] = (201, recurring_row(), {})
+        out = self.ok("track_recurring", request_id="tr1", from_detected="Streamy", category_id=CAT_FOOD)
+        call = self.last("POST", "/api/agent/recurring")
+        self.assertEqual(call["json"], {"from_detected": "Streamy", "category_id": CAT_FOOD})
+        self.assertEqual(call["headers"]["x-api-key"], WRITE_KEY)
+        self.assertRegex(call["headers"]["idempotency-key"], r"^fpmcp-[0-9a-f]{48}$")
+        self.assertIn(f"[{REC}] Streamy: 12.90 CHF monthly, next due 2026-12-20", out)
+        self.undo_with(out)
+
+    def test_track_recurring_explicit_validates_first(self):
+        self.assertIn(
+            "request_id is required",
+            self.fails("track_recurring", name="A", amount=5, next_due_date="2027-01-01"),
+        )
+        self.assertIn("Give from_detected, or", self.fails("track_recurring", request_id="t2", name="A"))
+        self.assertIn(
+            "above zero",
+            self.fails("track_recurring", request_id="t2", name="A", amount=-5, next_due_date="2027-01-01"),
+        )
+        self.assertIn(
+            "frequency",
+            self.fails(
+                "track_recurring",
+                request_id="t2",
+                name="A",
+                amount=5,
+                next_due_date="2027-01-01",
+                frequency="daily",
+            ),
+        )
+        self.assertIn(
+            "YYYY-MM-DD",
+            self.fails("track_recurring", request_id="t2", name="A", amount=5, next_due_date="soon"),
+        )
+        self.assertEqual(self.stub.calls("POST", "/api/agent/recurring"), [])
+        self.stub.routes[("POST", "/api/agent/recurring")] = (201, recurring_row(name="Gym", amount=30.0), {})
+        self.ok(
+            "track_recurring",
+            request_id="t3",
+            name="Gym",
+            amount="30",
+            next_due_date="2027-01-05",
+            frequency="weekly",
+            currency="chf",
+        )
+        self.assertEqual(
+            self.last("POST", "/api/agent/recurring")["json"],
+            {
+                "name": "Gym",
+                "amount": "30",
+                "next_due_date": "2027-01-05",
+                "frequency": "weekly",
+                "currency": "CHF",
+            },
+        )
+
+    def test_track_recurring_reports_a_duplicate_without_changing_anything(self):
+        self.stub.routes[("POST", "/api/agent/recurring")] = (
+            409,
+            {"detail": f"'Streamy' is already tracked (id {REC})."},
+            {},
+        )
+        out = self.fails("track_recurring", request_id="t4", from_detected="Streamy")
+        self.assertIn(REC, out)
+        self.assertIn("Nothing was changed", out)
+
+    def test_update_and_stop_recurring(self):
+        self.stub.routes[("PATCH", f"/api/agent/recurring/{REC}")] = recurring_row(amount=15.9, active=False)
+        out = self.ok(
+            "update_recurring",
+            request_id="u1",
+            recurring_id=REC,
+            amount="15.90",
+            active=False,
+            clear_category=True,
+        )
+        self.assertEqual(
+            self.last("PATCH", f"/api/agent/recurring/{REC}")["json"],
+            {"amount": "15.90", "active": False, "category_id": None},
+        )
+        self.assertIn("(inactive)", out)
+        self.undo_with(out)
+        self.assertIn("at least one field", self.fails("update_recurring", request_id="u2", recurring_id=REC))
+        self.assertIn(
+            "cannot be combined",
+            self.fails(
+                "update_recurring",
+                request_id="u2",
+                recurring_id=REC,
+                category_id=CAT_FOOD,
+                clear_category=True,
+            ),
+        )
+        self.assertIn(
+            "recurring_id", self.fails("update_recurring", request_id="u2", recurring_id="!", amount=1)
+        )
+        self.stub.routes[("DELETE", f"/api/agent/recurring/{REC}")] = recurring_row()
+        out = self.ok("stop_recurring", request_id="s1", recurring_id=REC)
+        self.assertEqual(
+            self.last("DELETE", f"/api/agent/recurring/{REC}")["headers"]["x-api-key"], WRITE_KEY
+        )
+        self.assertIn("No longer tracked", out)
+        self.undo_with(out)
+
+    def test_goals_and_milestones(self):
+        goal = {"id": GOAL, "name": "Holiday", "target_amount": 3000.0, "current_amount": 0, "target_date": "2027-06-01",
+                "currency": "CHF", "progress_pct": 12.5, "created_at": "2026-12-01T10:00:00Z", "undo_token": UNDO_SERVER}  # fmt: skip
+        self.stub.routes[("POST", "/api/agent/goals")] = (201, goal, {})
+        out = self.ok(
+            "create_goal", request_id="g1", name=" Holiday ", target_amount=3000, target_date="2027-06-01"
+        )
+        self.assertEqual(
+            self.last("POST", "/api/agent/goals")["json"],
+            {"name": "Holiday", "target_amount": "3000", "target_date": "2027-06-01"},
+        )
+        self.assertIn("progress 12.5 %", out)
+        self.undo_with(out)
+        self.assertIn("above zero", self.fails("create_goal", request_id="g2", name="A", target_amount=0))
+        self.assertIn(
+            "name is required", self.fails("create_goal", request_id="g2", name=" ", target_amount=5)
+        )
+        self.stub.routes[("PATCH", f"/api/agent/goals/{GOAL}")] = {**goal, "target_date": None}
+        self.ok("update_goal", request_id="g3", goal_id=GOAL, clear_target_date=True)
+        self.assertEqual(self.last("PATCH", f"/api/agent/goals/{GOAL}")["json"], {"target_date": None})
+        self.assertIn("at least one", self.fails("update_goal", request_id="g4", goal_id=GOAL))
+        self.assertIn(
+            "cannot be combined",
+            self.fails(
+                "update_goal", request_id="g4", goal_id=GOAL, target_date="2027-01-01", clear_target_date=True
+            ),
+        )
+        ms = {"id": MILE, "name": "First 50k", "description": None, "target_date": None, "target_net_worth": 50000.0,
+              "target_savings": None, "achieved": False, "achieved_at": None, "currency": "CHF", "undo_token": UNDO_SERVER}  # fmt: skip
+        self.stub.routes[("POST", "/api/agent/milestones")] = (201, ms, {})
+        out = self.ok("create_milestone", request_id="m1", name="First 50k", target_net_worth=50000)
+        self.assertEqual(
+            self.last("POST", "/api/agent/milestones")["json"],
+            {"name": "First 50k", "target_net_worth": "50000"},
+        )
+        self.assertIn("net worth 50000.00 CHF, open", out)
+        self.stub.routes[("POST", f"/api/agent/milestones/{MILE}/achieve")] = {**ms, "achieved": True}
+        out = self.ok("achieve_milestone", request_id="m2", milestone_id=MILE)
+        self.assertIn("ACHIEVED", out)
+        self.undo_with(out)
+
+    def test_loan_save_sends_the_inputs_with_the_write_key(self):
+        self.stub.routes[("POST", "/api/agent/loans")] = (201, {**loan_row(), "undo_token": UNDO_SERVER}, {})
+        out = self.ok(
+            "loan_save",
+            request_id="l1",
+            name="Car",
+            price=30000,
+            down_payment=6000,
+            interest_pct="4.5",
+            term_months=48,
+        )
+        call = self.last("POST", "/api/agent/loans")
+        self.assertEqual(
+            call["json"],
+            {
+                "name": "Car",
+                "price": "30000",
+                "down_payment": "6000",
+                "interest_pct": "4.5",
+                "term_months": 48,
+            },
+        )
+        self.assertEqual(call["headers"]["x-api-key"], WRITE_KEY)
+        self.assertIn(f"Scenario saved: [{LOAN}] Car", out)
+        self.assertIn("Instalment is 11.0 %", out)
+        self.undo_with(out)
+        self.assertIn("name is required", self.fails("loan_save", request_id="l2", price=1, term_months=12))
+
+
+class AdvisorGate(AdvisorBase):
+    gate = "closed"
+
+    def test_every_adviser_write_is_refused_while_the_gate_is_closed(self):
+        calls = {
+            "track_recurring": {"from_detected": "Streamy"},
+            "update_recurring": {"recurring_id": REC, "active": False},
+            "stop_recurring": {"recurring_id": REC},
+            "create_goal": {"name": "A", "target_amount": 5},
+            "update_goal": {"goal_id": GOAL, "name": "B"},
+            "create_milestone": {"name": "A"},
+            "achieve_milestone": {"milestone_id": MILE},
+            "loan_save": {"name": "Car", "price": 1000, "term_months": 12},
+        }
+        for name, args in calls.items():
+            out = self.fails(name, request_id="gate-" + name, **args)
+            self.assertIn("Changes are closed", out, name)
+        self.assertEqual([r for r in self.stub.requests if r["method"] != "GET"], [])
+        for name in (
+            "detect_recurring",
+            "loan_scenarios",
+            "signals",
+            "portfolio_allocation",
+            "net_worth_history",
+        ):
+            self.assertIn(name, {t.name for t in m.TOOLS})
+        self.assertFalse(any(m.BY_NAME[n].write for n in ("detect_recurring", "loan_calculate", "signals")))
 
 
 if __name__ == "__main__":
