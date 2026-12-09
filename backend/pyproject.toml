@@ -13,7 +13,7 @@ dependencies = [
     "pydantic[email]==2.11.2",
     "pydantic-settings==2.9.1",
     "python-multipart==0.0.33",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "python-dateutil==2.9.0",
     "thefuzz==0.22.1",
     "scikit-learn==1.6.1",
