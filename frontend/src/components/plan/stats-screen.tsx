@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, Cell, AreaChart, Area } from "recharts";
-import { BarChart3, ChevronDown, PieChart, Scale, Store, Table2, TrendingUp } from "lucide-react";
+import { Bar, BarChart, Cell, AreaChart, Area, ReferenceLine } from "recharts";
+import { ArrowUpRight, BarChart3, ChevronDown, PieChart, Scale, Store, Table2, TrendingUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,6 +29,7 @@ import { useCountUpText } from "@/hooks/use-count-up";
 import { niceScale, rangeTrend } from "@/lib/portfolio";
 import { balanceDomain, balanceLineType, monthTicks } from "@/lib/dashboard";
 import { toneVar } from "@/lib/tone";
+import { categoryInfo, categoryTrend, monthsFor, parseSelection, trendAverage, type Period, type StatsSelection } from "@/lib/stats-select";
 import { cn } from "@/lib/utils";
 
 
@@ -43,12 +45,41 @@ function Tween({ value }: { value: number }) {
   return <span ref={ref}>{amount(value)}</span>;
 }
 
-type Months = "3" | "6" | "12";
+type Months = Period;
 const DAYS: Record<Months, number> = { "3": 92, "6": 183, "12": 365 };
 type SpendingData = NonNullable<ReturnType<typeof useSpending>["data"]>;
 interface Highlight { active: string | null; setActive: (key: string | null) => void }
+interface Select { sel: StatsSelection; setSel: (patch: Partial<StatsSelection>) => void }
 
-function BreakdownItem({ row, max, hl, child }: { row: BreakdownRow; max: number; hl: Highlight; child?: boolean }) {
+const monthTitle = (month: string) => `${monthLong(month)} ${month.slice(0, 4)}`;
+
+/** "June 2026 ×": what the card is narrowed to, and the way back. Grows in and out with the motion tokens. */
+function SelectionChip({ label, onClear, children }: { label: string; onClear: () => void; children?: React.ReactNode }) {
+  const reduced = useReducedMotion();
+  return (
+    <motion.span
+      layout={!reduced}
+      initial={reduced ? false : { opacity: 0, scale: 0.92 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
+      transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }}
+      className="inline-flex items-center gap-1"
+    >
+      <button
+        type="button"
+        onClick={onClear}
+        aria-label={`${label}: show everything again`}
+        className="press inline-flex h-11 items-center gap-1.5 rounded-full bg-primary/12 px-3 text-[13px] font-semibold text-primary outline-none hover:bg-primary/18 focus-visible:outline-2 focus-visible:outline-ring md:h-8"
+      >
+        {label}
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+      {children}
+    </motion.span>
+  );
+}
+
+function BreakdownItem({ row, max, hl, child, selected, onSelect }: { row: BreakdownRow; max: number; hl: Highlight; child?: boolean; selected: boolean; onSelect: () => void }) {
   const reduced = useReducedMotion();
   const dim = hl.active != null && hl.active !== row.key;
   const on = hl.active === row.key;
@@ -62,15 +93,24 @@ function BreakdownItem({ row, max, hl, child }: { row: BreakdownRow; max: number
       style={{ opacity: dim ? SOFT : 1 }}
       className={cn(
         "relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 transition-[opacity,background-color] duration-150 motion-reduce:transition-none md:grid-cols-[minmax(0,130px)_1fr_auto]",
-        on && "bg-muted/80",
+        (on || selected) && "bg-muted/80",
+        selected && "ring-1 ring-primary/40",
         "hover:bg-muted/60 focus-within:bg-muted/80",
         child && "ml-4",
       )}
     >
       <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 text-[13.5px] md:col-auto md:row-auto">
         <span className="tone-dot" style={{ ["--tone" as string]: color }} aria-hidden="true" />
-        {/* The link stretches over the whole row, so a tap anywhere opens the category. */}
-        <CategoryLink categoryId={row.key === "uncategorized" ? "uncategorized" : row.categoryId} className="truncate after:absolute after:inset-0 after:content-['']" title={`${row.name}: open the category`}>{row.name}</CategoryLink>
+        {/* The button stretches over the whole row, so a tap anywhere shows this category's months. */}
+        <button
+          type="button"
+          aria-pressed={selected}
+          onClick={onSelect}
+          title={selected ? `${row.name}: show every category` : `${row.name}: show its months`}
+          className="truncate text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-ring"
+        >
+          {row.name}
+        </button>
       </span>
       <span className="relative col-span-2 row-start-2 h-[22px] rounded-[7px] bg-muted md:col-span-1 md:row-auto" aria-hidden="true">
         <motion.span
@@ -89,15 +129,19 @@ function BreakdownItem({ row, max, hl, child }: { row: BreakdownRow; max: number
   );
 }
 
-function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: SpendingData; months: Months; hl: Highlight; otherOpen: boolean; setOtherOpen: (v: boolean) => void }) {
+function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }: { data: SpendingData; months: Months; hl: Highlight; otherOpen: boolean; setOtherOpen: (v: boolean) => void } & Select) {
   const [asTable, setAsTable] = useState(false);
   const reduced = useReducedMotion();
-  const cur = data.months[data.months.length - 1];
-  const first = data.months[0];
-  const b = useMemo(() => breakdown(data.months, TOP_ROWS), [data]);
+  // A selected month narrows the list to that month; the rest of the page keeps the whole period.
+  const view = useMemo(() => monthsFor(data.months, sel.month), [data, sel.month]);
+  const single = view.length === 1 && data.months.length > 1;
+  const cur = view[view.length - 1];
+  const first = view[0];
+  const b = useMemo(() => breakdown(view, TOP_ROWS), [view]);
+  const pick = (key: string) => setSel({ category: sel.category === key ? null : key });
   const max = Math.max(1, ...[...b.head, ...(b.other ? [b.other] : [])].map((r) => r.total));
   const rowsAll = [...b.head, ...b.rest];
-  const period = `${monthLong(first.month)} to ${monthLong(cur.month)}${cur.running ? " (running)" : ""}`;
+  const period = single ? `${monthTitle(cur.month)}${cur.running ? " (running)" : ""}` : `${monthLong(first.month)} to ${monthLong(cur.month)}${cur.running ? " (running)" : ""}`;
   const shown = new Set([...b.head.map((r) => r.key), ...(b.other ? ["other"] : []), ...(otherOpen ? b.rest.map((r) => r.key) : [])]);
   const effective: Highlight = { active: resolveActive(hl.active, shown), setActive: hl.setActive };
   return (
@@ -106,9 +150,12 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
         icon={PieChart}
         kind="bank"
         title="Spending by category"
-        description={`Last ${months} months, ${period}`}
+        description={single ? period : `Last ${months} months, ${period}`}
         action={
           <div className="flex items-center gap-1">
+            <AnimatePresence initial={false}>
+              {single && <SelectionChip key="month" label={monthTitle(cur.month)} onClear={() => setSel({ month: null })} />}
+            </AnimatePresence>
             <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/stats/merchants" />}><Store data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Merchants</span></Button>
             <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/averages" />}><Scale data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Averages</span></Button>
           </div>
@@ -127,7 +174,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
           </div>
         ) : (
           <ul className="-mx-2 flex flex-col" aria-label={`Spending by category, last ${months} months`}>
-            {b.head.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} />)}
+            {b.head.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} selected={sel.category === r.key} onSelect={() => pick(r.key)} />)}
             {b.other && (
               <>
                 <li
@@ -171,7 +218,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
                         transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }}
                         aria-label="Smaller categories"
                       >
-                        {b.rest.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} child />)}
+                        {b.rest.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} child selected={sel.category === r.key} onSelect={() => pick(r.key)} />)}
                       </motion.ul>
                     )}
                   </AnimatePresence>
@@ -184,7 +231,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
           <div className="flex justify-between border-t border-border/60 pt-3 text-[13.5px]"><span className="text-muted-foreground">Total{cur.running ? " so far" : ""}</span><span className="font-[640] tabular-nums"><Tween value={b.total} /></span></div>
         )}
         <div className="flex items-center justify-between gap-3">
-          <p className="type-caption text-muted-foreground">Each category opens its page.</p>
+          <p className="type-caption text-muted-foreground">Pick a category to see its months.</p>
           <Button variant="ghost" size="sm" aria-pressed={asTable} onClick={() => setAsTable((v) => !v)}><Table2 data-icon="inline-start" aria-hidden="true" />{asTable ? "Show as chart" : "Show as table"}</Button>
         </div>
       </CardContent>
@@ -196,24 +243,54 @@ function useSpending(n: number) {
   return useQuery({ queryKey: ["spending-by-month", n], queryFn: () => screensApi.spendingByMonth(n, "category"), placeholderData: keepPreviousData });
 }
 
-function PerMonth({ data, hl, otherOpen, setOtherOpen }: { data: SpendingData; hl: Highlight; otherOpen: boolean; setOtherOpen: (v: boolean) => void }) {
+function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: SpendingData; hl: Highlight; otherOpen: boolean; setOtherOpen: (v: boolean) => void } & Select) {
   const b = useMemo(() => breakdown(data.months, TOP_ROWS), [data]);
-  const { series, rows } = useMemo(() => stackMonths(data.months, TOP_ROWS, b.head.map((r) => r.key)), [data, b]);
+  const stacked = useMemo(() => stackMonths(data.months, TOP_ROWS, b.head.map((r) => r.key)), [data, b]);
+  // One category picked: its own trend replaces the stack, with its average as a line.
+  const info = useMemo(() => (sel.category ? categoryInfo(data.months, sel.category) : null), [data, sel.category]);
+  const trend = useMemo(() => (info && sel.category ? categoryTrend(data.months, sel.category) : null), [data, info, sel.category]);
+  const average = trend ? trendAverage(trend) : null;
+  const series = useMemo(() => (info && trend ? [{ key: "picked", label: info.name, tone: info.tone }] : stacked.series), [info, trend, stacked.series]);
+  const rows = useMemo(
+    () => (trend ? trend.map((t) => ({ month: t.month, running: t.running, total: t.value, picked: t.value })) : stacked.rows),
+    [trend, stacked.rows],
+  );
   const config = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: toneVar(s.tone ?? -1) }]));
   const chartRows: Record<string, string | number | boolean>[] = rows.map((r) => ({ ...r, label: monthShort(r.month), longLabel: `${monthLong(r.month)} ${r.month.slice(0, 4)}` }));
   const running = data.months.find((m) => m.running);
-  const hasData = data.months.some((m) => m.total > 0);
+  const hasData = trend ? trend.some((t) => t.value > 0) : data.months.some((m) => m.total > 0);
+  const monthDim = (month: unknown) => (sel.month && month !== sel.month ? SOFT : 1);
+  const pickMonth = (month: string) => setSel({ month: sel.month === month ? null : month });
+  const reduced = useReducedMotion();
   const folded = b.rest;
   const seriesKeys = useMemo(() => new Set(series.map((x) => x.key)), [series]);
   const active = resolveActive(hl.active, seriesKeys);
   return (
     <Card>
-      <CardHeading icon={BarChart3} kind="bank" title="Spending per month" />
+      <CardHeading
+        icon={BarChart3}
+        kind="bank"
+        title="Spending per month"
+        description={info && average != null ? `${info.name}, average ${amount(average)} a month` : undefined}
+        action={
+          <AnimatePresence initial={false}>
+            {info && (
+              <SelectionChip key="cat" label={info.name} onClear={() => setSel({ category: null })}>
+                {info.categoryId && (
+                  <Button variant="ghost" size="icon-sm" nativeButton={false} render={<Link href={`/categories/${info.categoryId}`} />} aria-label={`Open ${info.name}`}>
+                    <ArrowUpRight aria-hidden="true" />
+                  </Button>
+                )}
+              </SelectionChip>
+            )}
+          </AnimatePresence>
+        }
+      />
       <CardContent className="flex flex-col gap-3 lg:flex-1">
         {!hasData ? <EmptyState icon={BarChart3} title="No spending in this period" /> : (
           <ChartFrame
             config={config}
-            label={`Spending per month for the last ${data.months.length} months, stacked by category.`}
+            label={info ? `${info.name} per month for the last ${data.months.length} months.` : `Spending per month for the last ${data.months.length} months, stacked by category.`}
             rows={chartRows}
             columns={[{ key: "label", label: "Month" }, ...series.map((s) => ({ key: s.key, label: s.label, numeric: true, format: (v: unknown) => amount(Number(v)) })), { key: "total", label: "Total", numeric: true, format: (v: unknown) => amount(Number(v)) }]}
             className="lg:flex-1"
@@ -223,6 +300,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen }: { data: SpendingData; h
               <CartesianGrid {...chartTheme.grid} />
               <XAxis dataKey="label" {...chartTheme.xAxis} />
               <YAxis {...chartTheme.yAxis} />
+              {average != null && average > 0 && <ReferenceLine y={average} stroke="var(--foreground)" strokeOpacity={0.45} strokeDasharray="4 4" />}
               <Tooltip
                 cursor={chartTheme.barCursor}
                 {...steadyTooltip}
@@ -241,16 +319,39 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen }: { data: SpendingData; h
                   animationDuration={240}
                   onMouseEnter={() => hl.setActive(s.key)}
                   onMouseLeave={() => hl.setActive(null)}
-                  onClick={() => hl.setActive(hl.active === s.key ? null : s.key)}
+                  onClick={(_d: unknown, index: number) => { const r = chartRows[index]; if (r) pickMonth(String(r.month)); }}
                   style={{ cursor: "pointer", transition: "opacity 150ms ease-out" }}
                 >
-                  {chartRows.map((r) => <Cell key={String(r.month)} fillOpacity={(r.running ? 0.55 : 1) * (active != null && active !== s.key ? SOFT : 1)} />)}
+                  {chartRows.map((r) => <Cell key={String(r.month)} fillOpacity={(r.running ? 0.55 : 1) * (active != null && active !== s.key ? SOFT : 1) * monthDim(r.month)} />)}
                 </Bar>
               ))}
             </BarChart>
           </ChartFrame>
         )}
-        <ul className="type-caption flex flex-wrap gap-x-1 gap-y-0.5 text-muted-foreground" aria-label="Legend">
+        {hasData && (
+          <div role="group" aria-label="Pick a month" className="flex flex-wrap gap-1">
+            {chartRows.map((r) => {
+              const on = sel.month === r.month;
+              return (
+                <button
+                  key={String(r.month)}
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={String(r.longLabel)}
+                  onClick={() => pickMonth(String(r.month))}
+                  className={cn(
+                    "press h-11 min-w-11 rounded-full px-3 text-[13px] font-semibold outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none md:h-8",
+                    on ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                  style={{ transitionDuration: reduced ? "0ms" : undefined }}
+                >
+                  {String(r.label)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <ul className={cn("type-caption flex flex-wrap gap-x-1 gap-y-0.5 text-muted-foreground", info && "hidden")} aria-label="Legend">
           {series.map((s) => (
             <li
               key={s.key}
@@ -267,9 +368,9 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen }: { data: SpendingData; h
                   <ChevronDown className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                 </button>
               ) : (
-                <CategoryLink categoryId={s.key} className="flex min-h-7 items-center gap-1.5 px-1.5 hover:text-foreground">
+                <button type="button" onClick={() => setSel({ category: s.key })} className="flex min-h-7 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${s.label}: show its months`}>
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(s.tone ?? -1) }} aria-hidden="true" />{s.label}
-                </CategoryLink>
+                </button>
               )}
             </li>
           ))}
@@ -278,14 +379,14 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen }: { data: SpendingData; h
           <ul className="type-caption flex flex-wrap gap-x-1 gap-y-0.5 rounded-lg bg-muted/50 p-1.5 text-muted-foreground" aria-label="Categories in Other">
             {folded.map((f) => (
               <li key={f.key} onPointerEnter={() => hl.setActive(f.key)} onPointerLeave={() => hl.setActive(null)}>
-                <CategoryLink categoryId={f.categoryId} className="flex min-h-7 items-center gap-1.5 px-1.5 hover:text-foreground">
+                <button type="button" onClick={() => setSel({ category: f.key })} className="flex min-h-7 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${f.name}: show its months`}>
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(f.tone ?? -1) }} aria-hidden="true" />{f.name}<span className="tabular-nums">{amount(f.total)}</span>
-                </CategoryLink>
+                </button>
               </li>
             ))}
           </ul>
         )}
-        {running && <p className="type-caption text-muted-foreground">{monthLong(running.month)} is still running, shown lighter.</p>}
+        {running && !trend && <p className="type-caption text-muted-foreground">{monthLong(running.month)} is still running, shown lighter.</p>}
       </CardContent>
     </Card>
   );
@@ -331,7 +432,22 @@ function NetWorth({ months }: { months: Months }) {
 }
 
 export function StatsScreen() {
-  const [months, setMonths] = useState<Months>("6");
+  // The period, the picked month and the picked category live in the URL: a link or a reload keeps them.
+  const sp = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const sel = useMemo(() => parseSelection((k) => sp.get(k)), [sp]);
+  const setSel = useCallback((patch: Partial<StatsSelection>) => {
+    const next = new URLSearchParams(window.location.search);
+    const names = { period: "period", month: "month", category: "cat" } as const;
+    for (const [key, value] of Object.entries(patch) as [keyof StatsSelection, string | null][]) {
+      if (value == null || value === "" || (key === "period" && value === "6")) next.delete(names[key]);
+      else next.set(names[key], value);
+    }
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [pathname, router]);
+  const months = sel.period;
   const spending = useSpending(Number(months));
   const [active, setActive] = useState<string | null>(null);
   const [otherOpen, setOtherOpen] = useState(false);
@@ -339,7 +455,7 @@ export function StatsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <PageActions>
-        <SegmentedControl<Months> aria-label="Period" value={months} onValueChange={setMonths} options={[{ value: "3", label: "3M" }, { value: "6", label: "6M" }, { value: "12", label: "12M" }]} />
+        <SegmentedControl<Months> aria-label="Period" value={months} onValueChange={(p) => setSel({ period: p })} options={[{ value: "3", label: "3M" }, { value: "6", label: "6M" }, { value: "12", label: "12M" }]} />
       </PageActions>
       {spending.isLoading ? (
         <StatsSkeleton />
@@ -347,8 +463,8 @@ export function StatsScreen() {
         <ErrorState title="Spending could not be loaded" onRetry={() => spending.refetch()} />
       ) : (
         <Refreshing active={spending.isPlaceholderData}><div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <CategoryBars data={spending.data} months={months} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} />
-          <PerMonth data={spending.data} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} />
+          <CategoryBars data={spending.data} months={months} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} sel={sel} setSel={setSel} />
+          <PerMonth data={spending.data} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} sel={sel} setSel={setSel} />
           <NetWorth months={months} />
         </div></Refreshing>
       )}
