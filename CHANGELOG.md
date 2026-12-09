@@ -11,6 +11,8 @@ everything below is "unreleased" and sits on the `revival` branch.
   subscriptions and budgets, with the assumptions listed.
 - Swiss QR-bill: read from an image, PDF or pasted text, validated (SPC header, IBAN and QR-IBAN checksums,
   QR and creditor references), saved as a bill to pay with a due date (migration 0009).
+- Weekly recap card on the Overview: last week against the week before and the budget, top categories,
+  unusual payments and what is due in the next seven days.
 - Average spending per category, a page per category, and the matching agent route and MCP tool.
 - Agent API and MCP adviser tools: recurring payments, goals, loan scenarios, portfolio depth, net worth
   history, money signals, budget preview and apply with a diff hash, category creation.

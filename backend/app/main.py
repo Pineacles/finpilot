@@ -35,6 +35,7 @@ from app.api.endpoints import (
     trips,
     user_settings,
     watchlist,
+    weekly_recap,
 )
 from app.api.endpoints.agent import router as agent_router
 from app.core.body_limit import BodyLimitMiddleware
@@ -115,6 +116,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(subscriptions.router)
     app.include_router(cashflow_forecast.router)
     app.include_router(qr_bills.router)
+    app.include_router(weekly_recap.router)
     app.include_router(docs.router)
     app.include_router(portfolio_sharing.public_router)
     app.include_router(watchlist.router)

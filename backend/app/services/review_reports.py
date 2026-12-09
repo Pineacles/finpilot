@@ -202,6 +202,13 @@ async def _spend_by_category(
     return {cat: _Spend(Decimal(total), Decimal(est), int(n)) for cat, total, est, n in rows.all()}
 
 
+async def spending_by_category(
+    db: AsyncSession, user_id: str, start: dt.date, end: dt.date
+) -> dict[str | None, _Spend]:
+    """Spending per line category between two dates (the monthly review's figure, any span)."""
+    return await _spend_by_category(db, user_id, start, end)
+
+
 def _compare(current: Decimal, baseline: Decimal, filters: list[Filter]) -> Comparison:
     pct = quantize_to((current - baseline) / baseline * 100, "0.01") if baseline else None
     return Comparison(baseline=baseline, change=current - baseline, change_pct=pct, filters=filters)

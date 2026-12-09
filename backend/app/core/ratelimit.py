@@ -26,6 +26,8 @@ SUBSCRIPTIONS_WRITE_LIMIT = "30/minute"
 # The projection reads the whole recent ledger of the signed-in user.
 FORECAST_LIMIT = "30/minute"
 # QR-bills: parsing is cheap, decoding an uploaded file starts a sandboxed child process.
+# The weekly recap reads a week of the signed-in user's ledger.
+RECAP_LIMIT = "30/minute"
 QR_PARSE_LIMIT = "30/minute"
 QR_SCAN_LIMIT = "10/minute"
 QR_WRITE_LIMIT = "30/minute"
