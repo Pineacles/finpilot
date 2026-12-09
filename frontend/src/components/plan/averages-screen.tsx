@@ -92,6 +92,7 @@ function Row({ row, labels, kind, child, expanded, onToggle }: { row: CategoryAv
     <li className={cn("row-in", child && "bg-muted/40")}>
       {/* Phone: name and average on row 1, bars on row 2, budget on row 3. md and up: all on row 1. */}
       <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-1 py-2.5 md:px-2", COLS[kind], child && "pl-5 md:pl-7")}>
+        {/* The chevron is a real 44x44 box (size-11) pulled back into the row with negative margins, so the row keeps its height. */}
         <span className="col-start-1 row-start-1 flex min-w-0 flex-col md:col-start-1">
           <span className="flex min-w-0 items-center gap-2">
             {hasKids ? (
@@ -100,7 +101,7 @@ function Row({ row, labels, kind, child, expanded, onToggle }: { row: CategoryAv
                 onClick={onToggle}
                 aria-expanded={expanded}
                 aria-label={`${expanded ? "Hide" : "Show"} the ${row.children.length} sub-categories of ${row.name}`}
-                className="relative -ml-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground before:absolute before:-inset-2 before:content-[''] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                className="-my-2 -ml-3 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <ChevronDown className={cn("size-4 transition-transform duration-150 motion-reduce:transition-none", !expanded && "-rotate-90")} aria-hidden="true" />
               </button>

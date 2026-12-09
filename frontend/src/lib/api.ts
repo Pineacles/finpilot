@@ -262,6 +262,11 @@ export const api = {
     request<{ status: string; updated: number }>("/api/dashboard/categorize/bulk-manual", {
       method: "POST", body: JSON.stringify({ transaction_ids: transactionIds, category_id: categoryId }),
     }),
+  /** Undo of a bulk category change: each row back to its previous category, source and confidence. */
+  restoreCategories: (rows: { transaction_id: string; category_id: string | null; category_source: string | null; category_confidence: number | null }[]) =>
+    request<{ status: string; updated: number }>("/api/dashboard/categorize/restore", {
+      method: "POST", body: JSON.stringify({ rows }),
+    }),
   aiCategorize: (transactionIds: string[], customPrompt?: string) =>
     request<{ status: string; sent: number; categorized: number; results: { id: string; category_id: string | null; category_name: string; confidence: number }[] }>("/api/dashboard/categorize/ai", {
       method: "POST", body: JSON.stringify({ transaction_ids: transactionIds, custom_prompt: customPrompt }),

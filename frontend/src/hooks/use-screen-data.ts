@@ -156,8 +156,8 @@ export function useBulkCategorize() {
         if (!items) return items;
         return items.map((t) => {
           if (!set.has(t.id)) return t;
-          before.set(t.id, { category_id: t.category_id, category_name: t.category_name, parent_category_name: t.parent_category_name });
-          return { ...t, ...patch, needs_review: false };
+          before.set(t.id, { category_id: t.category_id, category_name: t.category_name, parent_category_name: t.parent_category_name, category_source: t.category_source, category_confidence: t.category_confidence });
+          return { ...t, ...patch, category_source: "user", category_confidence: null, needs_review: false };
         });
       });
       return { before };
@@ -165,6 +165,35 @@ export function useBulkCategorize() {
     onError(error, _v, ctx) {
       qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => items?.map((t) => (ctx?.before.has(t.id) ? { ...t, ...ctx.before.get(t.id) } : t)));
       notifyError("The category was not changed", errorMessage(error, "The payments are back as they were. Try again."));
+    },
+    onSettled: () => invalidateAggregates(qc),
+  });
+}
+
+export interface CategoryRestoreRow { transaction_id: string; category_id: string | null; category_source: string | null; category_confidence: number | null }
+
+/** Undo of a bulk category change: every row goes back to its previous category, who set it and the
+ *  classifier's confidence. The rows change at once; a failure says so and the list is reloaded. */
+export function useRestoreCategories() {
+  const qc = useQueryClient();
+  return useMutation<{ status: string; updated: number }, Error, CategoryRestoreRow[]>({
+    mutationFn: (rows) => api.restoreCategories(rows),
+    async onMutate(rows) {
+      await qc.cancelQueries({ queryKey: ACTIVITY_KEY });
+      const byId = new Map(rows.map((r) => [r.transaction_id, r]));
+      const cats = qc.getQueryData<ToneCategory[]>(TONE_KEY);
+      qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) =>
+        items?.map((t) => {
+          const r = byId.get(t.id);
+          if (!r) return t;
+          const patch = r.category_id ? (categoryPatch(cats, r.category_id) ?? { category_id: r.category_id }) : { category_id: null, category_name: null, parent_category_name: null };
+          return { ...t, ...patch, category_source: r.category_source, category_confidence: r.category_confidence };
+        }),
+      );
+    },
+    onError(error) {
+      notifyError("The categories were not put back", errorMessage(error, "Reload the list to see where they stand."));
+      qc.invalidateQueries({ queryKey: ACTIVITY_KEY });
     },
     onSettled: () => invalidateAggregates(qc),
   });

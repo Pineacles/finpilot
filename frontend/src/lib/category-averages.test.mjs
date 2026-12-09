@@ -90,6 +90,9 @@ test("a kept list makes the chart and the breakdown fold the same categories", (
   assert.deepEqual(one.series.map((s) => s.key), ["a", "b", "c", "e"]);
 });
 
-test("a merchant opens the payments searched for its name", () => {
-  assert.equal(merchantHref("Corner Shop & Co"), "/transactions?search=Corner%20Shop%20%26%20Co");
+test("a merchant opens its exact payments for the period, spending only", () => {
+  assert.equal(
+    merchantHref("Corner Shop & Co", "2026-06", "2026-11"),
+    "/transactions?merchant=Corner%20Shop%20%26%20Co&from=2026-06&to=2026-11&spending=1",
+  );
 });

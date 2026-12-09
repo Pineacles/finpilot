@@ -68,3 +68,17 @@ export function PageTitle({ text, back }: { text: string; back?: { href: string;
   }, [text, href, label, setTitle]);
   return null;
 }
+
+/** The browser tab title: "<page>, FinPilot", with the page's own name when it has one (a category). */
+export function DocumentTitle({ fallback }: { fallback: string | null }) {
+  const { title } = useHeaderSlots();
+  const name = title?.text ?? fallback;
+  useEffect(() => {
+    const text = name ? `${name}, FinPilot` : "FinPilot";
+    document.title = text;
+    // The framework sets its own title as a route settles; say ours again after it.
+    const t = window.setTimeout(() => { document.title = text; }, 0);
+    return () => window.clearTimeout(t);
+  }, [name]);
+  return null;
+}

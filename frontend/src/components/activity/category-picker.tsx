@@ -31,6 +31,24 @@ export function CategoryChoices({ categories, value, onChoose, focusSearch = fal
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const options = () => [...(listRef.current?.querySelectorAll<HTMLElement>("button[data-choice]") ?? [])];
+  // Keyboard: the search field is the first stop. Arrow Down/Up move through the options (Home and End
+  // jump), Up from the first returns to the field, Enter in the field picks the first match, and typing
+  // on an option goes back to the field so type-ahead keeps working. Enter or Space on an option picks it.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const list = options();
+    const at = list.findIndex((el) => el === document.activeElement);
+    const focusAt = (i: number) => { e.preventDefault(); list[i]?.focus(); list[i]?.scrollIntoView({ block: "nearest" }); };
+    if (e.key === "ArrowDown") focusAt(at < 0 ? 0 : Math.min(list.length - 1, at + 1));
+    else if (e.key === "ArrowUp") {
+      if (at > 0) focusAt(at - 1);
+      else { e.preventDefault(); searchRef.current?.focus(); }
+    } else if (e.key === "Home" && at >= 0) focusAt(0);
+    else if (e.key === "End" && at >= 0) focusAt(list.length - 1);
+    else if (e.key === "Enter" && at < 0 && list[0]) { e.preventDefault(); list[0].click(); }
+    else if (at >= 0 && e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) searchRef.current?.focus();
+  };
   useEffect(() => {
     if (!focusSearch) return;
     const timers = [60, 250, 500].map((ms) => window.setTimeout(() => {
@@ -52,12 +70,12 @@ export function CategoryChoices({ categories, value, onChoose, focusSearch = fal
       .filter((g) => g.choices.length > 0);
   }, [categories, query]);
   return (
-    <>
+    <div onKeyDown={onKeyDown} className="contents">
       <div className="relative p-1">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <Input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search categories…" aria-label="Search categories" className="h-10 pl-8" autoFocus />
       </div>
-      <div className="max-h-[min(320px,50dvh)] overflow-y-auto overscroll-contain">
+      <div ref={listRef} role="listbox" aria-label="Categories" className="max-h-[min(320px,50dvh)] overflow-y-auto overscroll-contain">
         {groups.length === 0 && <p className="px-3 py-4 text-center type-meta text-muted-foreground">No category found.</p>}
         {groups.map(({ parent, choices }) => (
           <div key={parent.id} role="group" aria-label={parent.name}>
@@ -68,6 +86,9 @@ export function CategoryChoices({ categories, value, onChoose, focusSearch = fal
                 <button
                   key={c.id}
                   type="button"
+                  role="option"
+                  aria-selected={c.id === value}
+                  data-choice=""
                   onClick={() => onChoose(c.id)}
                   className="flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13.5px] font-medium outline-none hover:bg-muted focus-visible:bg-muted"
                 >
@@ -80,7 +101,7 @@ export function CategoryChoices({ categories, value, onChoose, focusSearch = fal
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }
 

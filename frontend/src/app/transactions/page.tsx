@@ -61,9 +61,13 @@ function ActivityInner() {
     () => (params.categoryId && params.includeChildren ? categoryTree(params.categoryId, categories) : null),
     [params.categoryId, params.includeChildren, categories],
   );
+  const incomeIds = useMemo(() => (params.spendingOnly ? new Set(categories.filter((c) => c.type === "income").map((c) => c.id)) : null), [params.spendingOnly, categories]);
   const filter = useMemo(
-    () => ({ chip: params.chip, search: params.search, accountId: params.accountId, month: params.month, categoryId: params.categoryId, categoryIds }),
-    [params.chip, params.search, params.accountId, params.month, params.categoryId, categoryIds],
+    () => ({
+      chip: params.chip, search: params.search, accountId: params.accountId, month: params.month, categoryId: params.categoryId, categoryIds,
+      merchant: params.merchant, fromMonth: params.fromMonth, toMonth: params.toMonth, spendingOnly: params.spendingOnly, incomeIds,
+    }),
+    [params.chip, params.search, params.accountId, params.month, params.categoryId, categoryIds, params.merchant, params.fromMonth, params.toMonth, params.spendingOnly, incomeIds],
   );
   const filtered = useMemo(() => filterActivity(items, filter), [items, filter]);
   // A highlighted row (?highlight=ID) is always inside the shown part.
@@ -130,7 +134,7 @@ function ActivityInner() {
   };
 
   const loading = activity.isLoading || categoriesQuery.isLoading;
-  const filtersOn = params.chip !== "all" || params.search !== "" || params.accountId !== null || params.month !== null || params.categoryId !== null;
+  const filtersOn = params.chip !== "all" || params.search !== "" || params.accountId !== null || params.month !== null || params.categoryId !== null || params.merchant !== null;
 
   return (
     <SelectionProvider order={order}>
@@ -158,6 +162,8 @@ function ActivityInner() {
           onMonth={(m) => set({ month: m })}
           category={params.categoryId ? `${categoryMap.get(params.categoryId)?.name ?? "One category"}${params.includeChildren ? " and below" : ""}` : null}
           onClearCategory={() => set({ category: null, children: null })}
+          scope={params.merchant ? `${params.merchant}${params.fromMonth && params.toMonth ? `, ${params.fromMonth} to ${params.toMonth}` : ""}${params.spendingOnly ? ", spending" : ""}` : null}
+          onClearScope={() => set({ merchant: null, from: null, to: null, spending: null })}
         />
 
         {activity.isError && (
@@ -185,7 +191,7 @@ function ActivityInner() {
             <EmptyState
               icon={SearchX}
               title="Nothing matches these filters."
-              action={filtersOn ? <Button variant="outline" onClick={() => { setSearchText(""); set({ chip: null, search: null, account: null, month: null, category: null, children: null }); }}>Clear filters</Button> : undefined}
+              action={filtersOn ? <Button variant="outline" onClick={() => { setSearchText(""); set({ chip: null, search: null, account: null, month: null, category: null, children: null, merchant: null, from: null, to: null, spending: null }); }}>Clear filters</Button> : undefined}
             />
           )
         ) : (

@@ -16,6 +16,15 @@ export interface ActivityFilter {
   categoryId?: string | null;
   /** With `categoryId`: every id that counts (the category and the ones below it). */
   categoryIds?: ReadonlySet<string> | null;
+  /** One merchant by its exact name (the merchants view), not a text search. */
+  merchant?: string | null;
+  /** YYYY-MM bounds of the period, both included. */
+  fromMonth?: string | null;
+  toMonth?: string | null;
+  /** Only what the spending figures count: money out, no transfers, nothing filed under an income category. */
+  spendingOnly?: boolean;
+  /** Ids of the income categories, for `spendingOnly`. */
+  incomeIds?: ReadonlySet<string> | null;
 }
 
 export const EMPTY_FILTER: ActivityFilter = { chip: "all", search: "", accountId: null, month: null, categoryId: null };
@@ -63,6 +72,10 @@ export function filterActivity(items: readonly ActivityItem[], f: ActivityFilter
     if (t.status === "void") return false;
     if (f.accountId && t.account_id !== f.accountId) return false;
     if (f.month && monthOf(t.date) !== f.month) return false;
+    if (f.merchant && t.merchant !== f.merchant) return false;
+    if (f.fromMonth && monthOf(t.date) < f.fromMonth) return false;
+    if (f.toMonth && monthOf(t.date) > f.toMonth) return false;
+    if (f.spendingOnly && (t.amount >= 0 || isTransfer(t) || (t.category_id && f.incomeIds?.has(t.category_id)))) return false;
     if (f.categoryId) {
       const inCategory = f.categoryIds ? f.categoryIds.has(t.category_id ?? "") : t.category_id === f.categoryId;
       if (!inCategory || isTransfer(t)) return false;

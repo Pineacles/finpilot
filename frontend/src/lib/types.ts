@@ -247,6 +247,9 @@ export type TransactionKind = "regular" | "transfer" | "settlement" | "adjustmen
 
 /** A row of GET /api/dashboard/transactions with the state fields the Activity list needs. */
 export interface ActivityItem extends TransactionItem {
+  /** Who set the category and how sure the classifier was (what Undo of a bulk change puts back). */
+  category_source?: string | null;
+  category_confidence?: number | null;
   amount_estimated: boolean;
   status: TransactionStatus;
   kind: TransactionKind;

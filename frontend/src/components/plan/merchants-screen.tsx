@@ -30,11 +30,13 @@ const MAX = 200;
 const COLS = "md:grid-cols-[minmax(0,1.4fr)_minmax(110px,1fr)_130px_100px_120px]";
 
 function Row({ m, labels, months }: { m: MerchantSpending; labels: string[]; months: number }) {
+  const from = labels[0];
+  const to = labels[labels.length - 1];
   return (
     <li className="row-in">
       <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-1 py-2.5 md:px-2", COLS)}>
         <Link
-          href={merchantHref(m.merchant)}
+          href={merchantHref(m.merchant, from, to)}
           title={`Open the payments to ${m.merchant}`}
           className="col-start-1 row-start-1 min-w-0 truncate rounded-sm text-[14.5px] font-[620] outline-none hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           translate="no"
@@ -63,7 +65,7 @@ function List({ data, limit, onMore }: { data: MerchantSpendingResponse; limit: 
   const last = data.month_labels[data.month_labels.length - 1];
   return (
     <>
-      <p className="type-meta text-muted-foreground">
+      <p className="type-meta mb-3 text-muted-foreground">
         {amount(data.total)} {data.currency} at {data.merchant_count} {data.merchant_count === 1 ? "merchant" : "merchants"}, {monthLong(first)} to {monthLong(last)} (the running month included).
       </p>
       <div className={cn("hidden items-center gap-x-3 px-2 pb-1 type-caption text-muted-foreground md:grid", COLS)} aria-hidden="true">

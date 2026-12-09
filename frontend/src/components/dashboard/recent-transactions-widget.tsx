@@ -46,7 +46,7 @@ export function RecentTransactionsWidget() {
         {activity.isError ? (
           <ErrorState title="Recent activity could not be loaded" onRetry={() => activity.refetch()} />
         ) : activity.isLoading ? (
-          <LoadingBlock><SkeletonRows count={4} /></LoadingBlock>
+          <LoadingBlock><SkeletonRows count={5} /></LoadingBlock>
         ) : rows.length === 0 ? (
           <EmptyState icon={ArrowLeftRight} title="No activity yet. Import a statement to get started." action={<Button variant="outline" nativeButton={false} render={<Link href="/import" />}>Import a statement</Button>} className="border-0 p-2" />
         ) : (

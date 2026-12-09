@@ -9,12 +9,10 @@ import { ToneDot } from "@/components/fp/card-heading";
 import { CategoryChoices } from "@/components/activity/category-picker";
 import { useSaveTransaction, useToneCategoriesQuery } from "@/hooks/use-screen-data";
 import { screenApi } from "@/lib/screen-api";
+import { applyAllRule, futureLine } from "@/lib/apply-all";
 import type { ToneSlot } from "@/lib/tone";
 import type { ActivityItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-/** More other payments than this ask "Change N payments?" before they change. */
-export const CONFIRM_ABOVE = 20;
 
 interface Pending { id: string; name: string; others: number }
 
@@ -32,10 +30,14 @@ function Body({ t, onDone }: { t: ActivityItem; onDone: () => void }) {
       .fetchQuery({ queryKey: ["transactions", "similar", t.id], queryFn: () => screenApi.similarCount(t.id), staleTime: 60_000 })
       .then((r) => r.count)
       .catch(() => 0);
-    if (others === 0) {
-      save.mutate({ id: t.id, category_id: id, apply_category_to_all: false });
+    // Same rule as the sheet: up to 20 others change with it (the box is ticked by default, the toast
+    // reports how many moved); more than that asks once.
+    const rule = applyAllRule(others);
+    if (rule === "confirm") setPending({ id, name, others });
+    else {
+      save.mutate({ id: t.id, category_id: id, apply_category_to_all: rule === "default-on" });
       onDone();
-    } else setPending({ id, name, others });
+    }
   };
   const commit = (all: boolean) => {
     if (!pending) return;
@@ -44,19 +46,15 @@ function Body({ t, onDone }: { t: ActivityItem; onDone: () => void }) {
   };
 
   if (pending) {
-    const many = pending.others > CONFIRM_ABOVE;
     return (
       <div role="group" aria-labelledby={`inline-ask-${t.id}`} className="flex flex-col gap-3 p-2.5">
-        <p id={`inline-ask-${t.id}`} className="text-[13.5px] font-semibold">
-          {many ? `Change ${pending.others + 1} payments?` : `Also use ${pending.name}?`}
-        </p>
+        <p id={`inline-ask-${t.id}`} className="text-[13.5px] font-semibold">Change {pending.others + 1} payments?</p>
         <p className="type-meta text-muted-foreground">
-          {many ? `This sets ${pending.name} on this payment and on ${pending.others} other ` : `Use ${pending.name} for my ${pending.others} other `}
-          <span translate="no">{t.merchant}</span> {pending.others === 1 ? "payment" : "payments"}.
+          This sets {pending.name} on this payment and on {pending.others} other <span translate="no">{t.merchant}</span> payments. {futureLine(t.merchant)}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => commit(true)} autoFocus={!many}>Change all</Button>
-          <Button size="sm" variant="outline" onClick={() => commit(false)} autoFocus={many}>Only this one</Button>
+          <Button size="sm" onClick={() => commit(true)}>Change all</Button>
+          <Button size="sm" variant="outline" onClick={() => commit(false)} autoFocus>Only this one</Button>
         </div>
       </div>
     );

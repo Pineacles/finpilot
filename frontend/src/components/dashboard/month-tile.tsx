@@ -55,9 +55,13 @@ export function MonthTile() {
         ) : !s ? (
           <div role="status" aria-busy="true" className="flex flex-col gap-4">
             <span className="sr-only">Loading…</span>
-            <Skeleton className="h-11 w-full" />
-            <Skeleton className="h-11 w-full" />
-            <Skeleton className="h-11 w-full" />
+            {/* The shapes of what replaces them (the spent block, three figures, the pace bar), so the card
+                is about as tall before the data as after. */}
+            <Skeleton className="h-[76px] w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-[34px] w-full" />
           </div>
         ) : (
           <>

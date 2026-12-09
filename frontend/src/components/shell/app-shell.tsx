@@ -11,7 +11,8 @@ import { AddSheetProvider } from "@/components/shell/add-sheet";
 import { AppSidebar } from "@/components/shell/app-sidebar";
 import { PageHeader } from "@/components/shell/page-header";
 import { SettingsTabs } from "@/components/shell/settings-tabs";
-import { HeaderSlotsProvider } from "@/components/shell/page-actions";
+import { DocumentTitle, HeaderSlotsProvider } from "@/components/shell/page-actions";
+import { titleFor } from "@/lib/nav";
 import { PlanTabs } from "@/components/plan/plan-tabs";
 import { TabBar } from "@/components/shell/tab-bar";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -79,6 +80,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {/* Keyed by route: on navigation the old page fades out and the new one settles in
                     (view transition classes page-out and page-in in globals.css). */}
                 <HeaderSlotsProvider>
+                  <DocumentTitle fallback={titleFor(pathname)} />
                   {/* The header row stays; its text crossfades in place. */}
                   <ViewTransition update="header-swap" default="none">
                     <div>

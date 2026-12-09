@@ -122,3 +122,17 @@ test("rangeBetween: both ends included, either direction, unknown end gives the 
   assert.deepEqual(rangeBetween(order, "c", "c"), ["c"]);
   assert.deepEqual(rangeBetween(order, "zz", "c"), ["c"]);
 });
+
+test("the merchants view filter: exact name, months, spending only", () => {
+  const rows = [
+    tx({ merchant: "Corner Shop", date: "2026-10-03", amount: -10 }),
+    tx({ merchant: "Corner Shop", date: "2026-10-04", amount: 50 }), // money in
+    tx({ merchant: "Corner Shop", date: "2026-10-05", amount: -30, kind: "transfer" }),
+    tx({ merchant: "Corner Shop", date: "2026-10-06", amount: -40, category_id: "pay" }), // income category
+    tx({ merchant: "Corner Shop", date: "2026-07-01", amount: -7 }), // before the period
+    tx({ merchant: "Corner Shop Annex", date: "2026-10-03", amount: -5 }), // another merchant
+  ];
+  const f = { ...EMPTY_FILTER, merchant: "Corner Shop", fromMonth: "2026-09", toMonth: "2026-11", spendingOnly: true, incomeIds: new Set(["pay"]) };
+  assert.deepEqual(filterActivity(rows, f).map((t) => t.amount), [-10]);
+  assert.equal(filterActivity(rows, { ...EMPTY_FILTER, merchant: "Corner Shop" }).length, 5);
+});

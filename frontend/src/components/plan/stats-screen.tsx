@@ -136,6 +136,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
                   style={{ opacity: effective.active != null && effective.active !== "other" ? SOFT : 1 }}
                   className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 transition-opacity duration-150 hover:bg-muted/60 motion-reduce:transition-none md:grid-cols-[minmax(0,130px)_1fr_auto]"
                 >
+                  {/* min-h-11 = a real 44px box; -my-2 pulls it back so the row stays 34px tall. */}
                   <button
                     type="button"
                     aria-expanded={otherOpen}
@@ -143,7 +144,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
                     onClick={() => setOtherOpen(!otherOpen)}
                     onFocus={() => hl.setActive("other")}
                     onBlur={() => hl.setActive(null)}
-                    className="relative col-start-1 row-start-1 -ml-1 flex min-w-0 before:absolute before:-inset-y-3 before:inset-x-0 before:content-[''] items-center gap-1.5 rounded-md px-1 py-0.5 text-left md:col-auto md:row-auto text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                    className="col-start-1 row-start-1 -my-2 -ml-1 flex min-h-11 min-w-0 items-center gap-1.5 rounded-md px-1 text-left md:col-auto md:row-auto text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                     <span className="truncate">Other</span>

@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { ChevronLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { phoneTitleFor, titleFor } from "@/lib/nav";
 import { useAddSheet } from "@/components/shell/add-sheet";
 import { UserMenuButton } from "@/components/shell/user-menu";
@@ -31,7 +32,9 @@ export function PageHeader() {
         <h1 className="type-large-title break-words md:type-title" translate={title ? "no" : undefined}>
           {title ? title.text : (<><span className="md:hidden">{phone}</span><span className="hidden md:inline">{desktop}</span></>)}
         </h1>
-        <div ref={setMeta} className="empty:hidden text-[15px] font-medium text-muted-foreground" />
+        {/* On the overview the date line is always there, so the header does not grow by a line when the
+            date is put into it after the first paint. */}
+        <div ref={setMeta} className={cn("text-[15px] font-medium text-muted-foreground", pathname === "/" ? "min-h-[23px]" : "empty:hidden")} />
       </div>
       </div>
       <div className="flex items-center gap-2">

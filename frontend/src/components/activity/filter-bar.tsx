@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, CalendarDays, Check, ChevronDown, Search, Tag, X } from "lucide-react";
+import { Building2, CalendarDays, Check, ChevronDown, Search, Store, Tag, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { ActivityChip, ChipCounts } from "@/lib/activity";
@@ -13,10 +13,15 @@ export function monthLabel(month: string): string {
   return monthFmt.format(new Date(`${month}-15T12:00:00Z`));
 }
 
+// Tap size, worked out: on the phone the button itself is h-11 = 44px tall (its box, not a pseudo-element:
+// an `overflow-x-auto` strip clips anything drawn outside the box, and measuring tools read the box).
+// The visible pill is the ::before, inset 2px top and bottom = 40px, exactly as before. From md up the
+// button is h-8 = 32px and the pill fills it. The strip has py-0.5, so the 44px boxes do not clip.
 const chipClass = (on: boolean) =>
   cn(
-    "relative inline-flex h-10 shrink-0 items-center before:absolute before:inset-x-0 before:-inset-y-0.5 before:content-[''] md:before:hidden gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold whitespace-nowrap outline-none transition-colors duration-120 md:h-8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-    on ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted",
+    "relative isolate inline-flex h-11 shrink-0 items-center gap-1.5 px-3.5 text-[13px] font-semibold whitespace-nowrap outline-none transition-colors duration-120 md:h-8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+    "before:absolute before:inset-x-0 before:inset-y-[2px] before:-z-10 before:rounded-full before:border before:transition-colors before:content-[''] md:before:inset-y-0",
+    on ? "text-primary-foreground before:border-transparent before:bg-primary" : "text-foreground before:border-border before:bg-card hover:before:bg-muted",
   );
 
 function Count({ n, on }: { n: number; on: boolean }) {
@@ -72,6 +77,9 @@ export interface FilterBarProps {
   /** Name of the category the list is narrowed to, or null. */
   category?: string | null;
   onClearCategory?: () => void;
+  /** The merchant (and period) the list is narrowed to, as text, or null. */
+  scope?: string | null;
+  onClearScope?: () => void;
 }
 
 export function FilterBar(p: FilterBarProps) {
@@ -106,7 +114,7 @@ export function FilterBar(p: FilterBarProps) {
           </button>
         )}
       </div>
-      <div className="-mx-[18px] flex gap-2 overflow-x-auto px-[18px] pt-0.5 pb-1 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0" role="group" aria-label="Filters">
+      <div className="-mx-[18px] flex gap-2 overflow-x-auto px-[18px] py-0.5 md:mx-0 md:py-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0" role="group" aria-label="Filters">
         {chips.map((c) => {
           const on = p.chip === c.id;
           return (
@@ -130,6 +138,13 @@ export function FilterBar(p: FilterBarProps) {
           <button type="button" onClick={p.onClearCategory} className={chipClass(true)} aria-label={`Category ${p.category}, remove this filter`}>
             <Tag className="size-3.5" aria-hidden="true" />
             {p.category}
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+        {p.scope && (
+          <button type="button" onClick={p.onClearScope} className={chipClass(true)} aria-label={`${p.scope}, remove this filter`}>
+            <Store className="size-3.5" aria-hidden="true" />
+            {p.scope}
             <X className="size-3.5" aria-hidden="true" />
           </button>
         )}

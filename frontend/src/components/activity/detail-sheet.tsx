@@ -22,11 +22,9 @@ import { categoryRuleNote, provenanceSteps, type StepIcon } from "@/lib/provenan
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
 import { useSaveTransaction, useSimilarCount, useTransactionDetail } from "@/hooks/use-screen-data";
+import { applyAllRule, futureLine } from "@/lib/apply-all";
 import { cn } from "@/lib/utils";
 import type { ToneCategory, TransactionDetail } from "@/lib/types";
-
-/** More other payments than this ask for a confirm step before they change. */
-const CONFIRM_ABOVE = 20;
 
 const STEP_ICON: Record<StepIcon, React.ComponentType<{ className?: string }>> = {
   mail: Mail, clock: Clock, file: FileText, pen: PenLine, tag: Tag, repeat: Repeat, link: Link2, alert: CircleAlert,
@@ -133,7 +131,7 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
   };
   // Changing a lot of other payments at once asks one more question before it happens.
   const onSave = () => {
-    if (willChangeOthers && others > CONFIRM_ABOVE) setConfirming(true);
+    if (willChangeOthers && applyAllRule(others) === "confirm") setConfirming(true);
     else commit(applyAll);
   };
 
@@ -229,7 +227,7 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
         <div role="alertdialog" aria-labelledby="confirm-bulk-h" className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
           <h3 id="confirm-bulk-h" className="text-[14px] font-[650]">Change {others + 1} payments?</h3>
           <p className="type-meta text-muted-foreground">
-            This sets {currentName} on this payment and on {others} other <span translate="no">{d.merchant}</span> payments, and files future ones there too.
+            This sets {currentName} on this payment and on {others} other <span translate="no">{d.merchant}</span> payments. {futureLine(d.merchant)}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => commit(true)} autoFocus>Change all</Button>
