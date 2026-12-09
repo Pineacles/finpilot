@@ -29,7 +29,17 @@ function PortfolioScreen() {
   const pathname = usePathname();
   const params = useSearchParams();
 
-  const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: screensApi.portfolioView });
+  // The first holding's card is requested as soon as the positions arrive (inside this query), not after
+  // the page has rendered and chosen a holding: the chart is already on its way when the list appears.
+  const portfolio = useQuery({
+    queryKey: ["portfolio"],
+    queryFn: async () => {
+      const view = await screensApi.portfolioView();
+      const first = selectHolding(view.positions ?? [], new URLSearchParams(window.location.search).get("h"));
+      if (first) void qc.prefetchQuery({ queryKey: ["holding", first, "1Y"], queryFn: () => screensApi.holding(first, "1Y"), staleTime: 30_000 });
+      return view;
+    },
+  });
   const trades = useQuery({ queryKey: ["trades"], queryFn: () => api.trades() });
   const timeline = useQuery({ queryKey: ["value-timeline"], queryFn: api.portfolioValueTimeline });
 

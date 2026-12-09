@@ -91,7 +91,20 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
   const groups = groupHoldings(positions);
   const rows = groups.flatMap((g) => g.positions);
   return (
-    <Card>
+    <Card
+      // Up and Down move between holdings: focus follows and the card on the right changes with it.
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        const here = (e.target as HTMLElement).closest<HTMLElement>("button[data-holding]");
+        if (!here) return;
+        const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button[data-holding]")].filter((b) => b.offsetParent !== null);
+        const next = all[all.indexOf(here) + (e.key === "ArrowDown" ? 1 : -1)];
+        if (!next) return;
+        e.preventDefault();
+        next.focus();
+        onSelect(next.dataset.holding as string);
+      }}
+    >
       <CardHeading
         icon={BarChart3}
         kind="invest"
@@ -137,6 +150,7 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                       <TableCell className={cn(cell, "rounded-l-2xl", isSel && "before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-primary")}>
                         <button
                           type="button"
+                          data-holding={p.symbol}
                           aria-current={isSel ? "true" : undefined}
                           onClick={() => onSelect(p.symbol)}
                           className="flex items-center gap-3 text-left outline-none after:absolute after:inset-0 focus-visible:after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-ring"
@@ -213,6 +227,7 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                 <li key={p.id}>
                   <button
                     type="button"
+                    data-holding={p.symbol}
                     aria-current={isSel ? "true" : undefined}
                     onClick={() => onSelect(p.symbol)}
                     className={cn(

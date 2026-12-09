@@ -290,8 +290,12 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
     () => (trend ? trend.map((t) => ({ month: t.month, running: t.running, total: t.value, picked: t.value })) : stacked.rows),
     [trend, stacked.rows],
   );
-  const config = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: toneVar(s.tone ?? -1) }]));
-  const chartRows: Record<string, string | number | boolean>[] = rows.map((r) => ({ ...r, label: monthShort(r.month), longLabel: `${monthLong(r.month)} ${r.month.slice(0, 4)}` }));
+  // Memoised so the chart keeps stable props (and does not restart its animation) when only hover or selection state changes.
+  const config = useMemo(() => Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: toneVar(s.tone ?? -1) }])), [series]);
+  const chartRows: Record<string, string | number | boolean>[] = useMemo(
+    () => rows.map((r) => ({ ...r, label: monthShort(r.month), longLabel: `${monthLong(r.month)} ${r.month.slice(0, 4)}` })),
+    [rows],
+  );
   const running = data.months.find((m) => m.running);
   const hasData = trend ? trend.some((t) => t.value > 0) : data.months.some((m) => m.total > 0);
   const monthDim = (month: unknown) => (sel.month && month !== sel.month ? SOFT : 1);
