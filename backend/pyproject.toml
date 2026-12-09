@@ -36,7 +36,7 @@ ai = ["anthropic==0.52.0"]
 dev = [
     "anthropic==0.52.0",
     "pytest==9.2.0",
-    "pytest-asyncio==1.4.1.post1",
+    "pytest-asyncio==1.5.0",
     "ruff",
     "mypy",
     "pip-audit",
