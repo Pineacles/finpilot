@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { CardHeading } from "@/components/fp/card-heading";
+import { CategoryLink } from "@/components/fp/category-link";
 import { EmptyState } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { ColorPicker } from "@/components/settings/color-picker";
@@ -88,7 +89,7 @@ function Row({ cat, child }: { cat: ToneCategory; child?: boolean }) {
           )
         }
       />
-      <span className={child ? "min-w-0 flex-1 truncate text-[14px]" : "min-w-0 flex-1 truncate text-[14.5px] font-[600]"}>{cat.name}</span>
+      <span className={child ? "min-w-0 flex-1 truncate text-[14px]" : "min-w-0 flex-1 truncate text-[14.5px] font-[600]"}><CategoryLink categoryId={cat.id} title={`Open ${cat.name}`}>{cat.name}</CategoryLink></span>
       {!child && <Badge variant="secondary" className="capitalize">{cat.type}</Badge>}
     </div>
   );

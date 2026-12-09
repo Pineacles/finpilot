@@ -90,6 +90,15 @@ dashboard routes and the agent routes call, so the two cannot drift. The job run
     cash are rebuilt from the trade log, an edit that would oversell is refused with 409.
   - `GET /api/dashboard/stats/spending-by-month?months=N&level=category|parent` and
     `GET /api/dashboard/stats/net-worth?days=N` (`services/stats_trend.py`).
+  - `GET /api/dashboard/stats/category-averages?months=3|6|12&kind=expense|income` (also `GET
+    /api/agent/category-averages`, MCP tool `category_averages`) and `GET
+    /api/dashboard/stats/categories/{id}?months=N` (`services/category_averages.py`). Average per
+    category over the last N full calendar months, built on the `stats` helpers, so spending means the
+    same as everywhere else. The running month is reported beside the window (`current_month`) and
+    never averaged; months before the user's first counted row are left out (`months_counted`, `null`
+    in the series). A parent has `own` figures and a rolled-up `total`; a budget counts a category's
+    own lines, so its over or under marker compares with `own`. `suggested_budget` is the median
+    month rounded up to 5 (under 100), 10 (under 500) or 50. Pages: `/averages` and `/categories/[id]`.
   - `PATCH /api/dashboard/categories/{id}`; `color_index` (0 to 5, the six data hues) on categories
     and on portfolio positions (`PATCH /api/dashboard/portfolio/{position_id}`), assigned to the
     least used index on create (`services/colors.py`).

@@ -11,8 +11,8 @@ function reducedMotion(): boolean {
 
 /** The number to show while `value` changes: it counts from the old value to the new one in about
  *  half a second (ease-out), and jumps straight there under reduced motion or when `enabled` is
- *  false. A new target mid-count starts from the number on screen, so it never snaps back. */
-export function useCountUp(value: number, enabled = true): number {
+ *  false. `duration` is in ms. A new target mid-count starts from the number on screen, so it never snaps back. */
+export function useCountUp(value: number, enabled = true, duration = DURATION): number {
   const [shown, setShown] = useState(value);
   const shownRef = useRef(value);
   const frame = useRef(0);
@@ -27,7 +27,7 @@ export function useCountUp(value: number, enabled = true): number {
     }
     const start = performance.now();
     const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / DURATION);
+      const t = Math.min(1, (now - start) / duration);
       const next = t >= 1 ? value : from + (value - from) * easeOut(t);
       shownRef.current = next;
       setShown(next);
@@ -35,7 +35,7 @@ export function useCountUp(value: number, enabled = true): number {
     };
     frame.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame.current);
-  }, [value, enabled]);
+  }, [value, enabled, duration]);
 
   return enabled ? shown : value;
 }

@@ -8,6 +8,7 @@ import {
   ListTree,
   PiggyBank,
   Plane,
+  Scale,
   Tags,
   Settings,
   TrendingUp,
@@ -25,6 +26,8 @@ export interface NavItem {
   match: readonly string[];
   /** Shows the review count badge. */
   badge?: "review";
+  /** Match the listed paths themselves only, not the pages below them. */
+  exact?: boolean;
 }
 
 export const DESKTOP_NAV: readonly NavItem[] = [
@@ -34,7 +37,8 @@ export const DESKTOP_NAV: readonly NavItem[] = [
   { href: "/accounts", label: "Accounts", icon: Landmark, match: ["/accounts"] },
   { href: "/portfolio", label: "Portfolio", icon: TrendingUp, match: ["/portfolio"] },
   { href: "/budgets", label: "Budgets and goals", icon: PiggyBank, match: ["/budgets", "/goals"] },
-  { href: "/stats", label: "Statistics", icon: BarChart3, match: ["/stats"] },
+  { href: "/stats", label: "Statistics", icon: BarChart3, match: ["/stats", "/categories/"] },
+  { href: "/averages", label: "Averages", icon: Scale, match: ["/averages"] },
 ];
 
 /** The phone tab bar: Home, Activity, (centre Add), Invest, Plan. Plan holds Budgets, Goals and Statistics. */
@@ -42,7 +46,7 @@ export const TAB_NAV: readonly NavItem[] = [
   { href: "/", label: "Home", icon: Home, match: ["/"] },
   { href: "/transactions", label: "Activity", icon: ArrowLeftRight, match: ["/transactions", "/review"], badge: "review" },
   { href: "/portfolio", label: "Invest", icon: TrendingUp, match: ["/portfolio"] },
-  { href: "/budgets", label: "Plan", icon: PiggyBank, match: ["/budgets", "/goals", "/stats"] },
+  { href: "/budgets", label: "Plan", icon: PiggyBank, match: ["/budgets", "/goals", "/stats", "/averages", "/categories/"] },
 ];
 
 export const SETTINGS_ITEM: NavItem = { href: "/settings", label: "Settings", icon: Settings, match: ["/settings"] };
@@ -50,14 +54,21 @@ export const SETTINGS_ITEM: NavItem = { href: "/settings", label: "Settings", ic
 /** Categories and Rules live under Settings. Their routes are unchanged. */
 export const SETTINGS_NAV: readonly NavItem[] = [
   SETTINGS_ITEM,
-  { href: "/categories", label: "Categories", icon: ListTree, match: ["/categories"] },
+  { href: "/categories", label: "Categories", icon: ListTree, match: ["/categories"], exact: true },
   { href: "/merchants", label: "Rules", icon: CircleUser, match: ["/merchants"] },
   { href: "/names", label: "Names", icon: Tags, match: ["/names"] },
   { href: "/trips", label: "Trips", icon: Plane, match: ["/trips"] },
 ];
 
-export function isActive(pathname: string, item: Pick<NavItem, "match">): boolean {
-  return item.match.some((m) => (m === "/" ? pathname === "/" : pathname === m || pathname.startsWith(`${m}/`)));
+/** `match` entries are path prefixes ("/stats" also matches "/stats/2026"). An entry ending in a slash
+ *  matches only the pages below it ("/categories/" is a category page, not the categories list), and
+ *  `exact` limits the item to the listed paths themselves. */
+export function isActive(pathname: string, item: Pick<NavItem, "match" | "exact">): boolean {
+  return item.match.some((m) => {
+    if (m === "/") return pathname === "/";
+    if (m.endsWith("/")) return pathname.startsWith(m) && pathname.length > m.length;
+    return pathname === m || (!item.exact && pathname.startsWith(`${m}/`));
+  });
 }
 
 /** Page titles by route. Unknown routes get no header. */
@@ -70,6 +81,8 @@ export const PAGE_TITLES: Record<string, string> = {
   "/budgets": "Budgets and goals",
   "/goals": "Budgets and goals",
   "/stats": "Statistics",
+  "/averages": "Averages",
+  "/categories/": "Category",
   "/settings": "Settings",
   "/categories": "Settings",
   "/merchants": "Settings",
@@ -83,7 +96,9 @@ export const PAGE_TITLES: Record<string, string> = {
 export function titleFor(pathname: string): string | null {
   const exact = PAGE_TITLES[pathname];
   if (exact) return exact;
-  const key = Object.keys(PAGE_TITLES).find((k) => k !== "/" && pathname.startsWith(`${k}/`));
+  // A category page ("/categories/<id>") is not Settings, whatever "/categories" is.
+  if (pathname.startsWith("/categories/") && pathname.length > "/categories/".length) return PAGE_TITLES["/categories/"];
+  const key = Object.keys(PAGE_TITLES).find((k) => k !== "/" && !k.endsWith("/") && pathname.startsWith(`${k}/`));
   return key ? PAGE_TITLES[key] : null;
 }
 
@@ -93,6 +108,7 @@ export const PHONE_TITLES: Record<string, string> = {
   "/budgets": "Plan",
   "/goals": "Plan",
   "/stats": "Plan",
+  "/averages": "Plan",
   "/portfolio": "Invest",
 };
 
