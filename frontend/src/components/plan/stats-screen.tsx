@@ -109,8 +109,8 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
         description={`Last ${months} months, ${period}`}
         action={
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/stats/merchants" />}><Store data-icon="inline-start" aria-hidden="true" />Merchants</Button>
-            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/averages" />}><Scale data-icon="inline-start" aria-hidden="true" />Averages</Button>
+            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/stats/merchants" />}><Store data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Merchants</span></Button>
+            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/averages" />}><Scale data-icon="inline-start" aria-hidden="true" /><span className="max-sm:sr-only">Averages</span></Button>
           </div>
         }
       />

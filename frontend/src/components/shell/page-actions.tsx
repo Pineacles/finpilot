@@ -75,10 +75,15 @@ export function DocumentTitle({ fallback }: { fallback: string | null }) {
   const name = title?.text ?? fallback;
   useEffect(() => {
     const text = name ? `${name}, FinPilot` : "FinPilot";
-    document.title = text;
-    // The framework sets its own title as a route settles; say ours again after it.
-    const t = window.setTimeout(() => { document.title = text; }, 0);
-    return () => window.clearTimeout(t);
+    const apply = () => {
+      if (document.title !== text) document.title = text;
+    };
+    apply();
+    // The framework writes its own title again after hydration and as a route settles, at a moment
+    // no timer can know; watch the head and say ours again whenever it differs.
+    const watch = new MutationObserver(apply);
+    watch.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => watch.disconnect();
   }, [name]);
   return null;
 }
