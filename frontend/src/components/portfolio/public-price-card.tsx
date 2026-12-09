@@ -2,17 +2,23 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AreaChart, Area } from "recharts";
+import dynamic from "next/dynamic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChangePill } from "@/components/fp/change-pill";
 import { SegmentedControl } from "@/components/fp/segmented-control";
-import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, chartMotion, trendStroke } from "@/components/fp/chart";
+import { trendStroke } from "@/components/fp/chart-utils";
+import { ChartSkeleton } from "@/components/fp/lazy-chart";
 import { HoldingChip } from "@/components/portfolio/holdings-list";
-import { amount, dayMonth } from "@/lib/format";
+import { amount } from "@/lib/format";
 import { niceScale, rangeTrend } from "@/lib/portfolio";
-import { monthShort } from "@/lib/plan";
 import type { ColoredPosition } from "@/lib/finance-types";
+
+const PRICE_CHART_CLASS = "h-[220px] aspect-auto";
+const PublicPriceChart = dynamic(() => import("./public-price-chart"), {
+  ssr: false,
+  loading: () => <ChartSkeleton chartClassName={PRICE_CHART_CLASS} />,
+});
 
 const RANGES = [
   { value: "1mo", label: "1M" },
@@ -64,31 +70,13 @@ export function PublicPriceCard({
         </div>
         <SegmentedControl aria-label="Price range" value={range} onValueChange={setRange} options={RANGES} size="sm" className="w-full [&>*]:flex-1" />
         {q.isLoading ? (
-          <Skeleton className="h-[264px] w-full rounded-lg" />
+          <ChartSkeleton chartClassName={PRICE_CHART_CLASS} />
         ) : q.isError || points.length < 2 ? (
           <div className="flex h-[264px] items-center justify-center rounded-xl bg-muted/40 px-4 text-center">
             <p className="type-meta text-muted-foreground">No price history for this range.</p>
           </div>
         ) : (
-          <ChartFrame
-            config={{ close: { label: position.name || position.symbol, color: stroke } }}
-            label={`${position.name || position.symbol} price from ${dayMonth(points[0].date)} to ${dayMonth(points[points.length - 1].date)}.`}
-            rows={points}
-            columns={[
-              { key: "date", label: "Date", format: (v) => dayMonth(String(v)) },
-              { key: "close", label: `Price (${position.currency})`, numeric: true, format: (v) => amount(Number(v)) },
-            ]}
-            chartClassName="h-[220px] aspect-auto"
-          >
-            <AreaChart data={points} margin={chartTheme.margin} accessibilityLayer>
-              <AreaGradient id="pub-price" color={stroke} />
-              <CartesianGrid {...chartTheme.grid} />
-              <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={36} tickFormatter={(d: string) => (long ? monthShort(d.slice(0, 7)) : dayMonth(d))} />
-              <YAxis {...chartTheme.yAxis} domain={scale.domain} ticks={scale.ticks} />
-              <MoneyTooltip data={points} dataKey="close" xKey="date" currency={position.currency} formatLabel={(d) => dayMonth(String(d))} />
-              <Area dataKey="close" type={chartTheme.line.type} stroke={stroke} strokeWidth={chartTheme.line.strokeWidth} fill="url(#pub-price)" dot={false} activeDot={{ ...chartTheme.activeDot, fill: stroke }} {...chartMotion()} />
-            </AreaChart>
-          </ChartFrame>
+          <PublicPriceChart points={points} scale={scale} stroke={stroke} name={position.name || position.symbol} currency={position.currency} long={long} />
         )}
       </CardContent>
     </Card>

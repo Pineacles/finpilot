@@ -1,23 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { AreaChart, Area } from "recharts";
+import dynamic from "next/dynamic";
 import { TrendingUp } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading } from "@/components/fp/card-heading";
 import { ChangePill } from "@/components/fp/change-pill";
 import { Money } from "@/components/fp/money";
 import { SegmentedControl } from "@/components/fp/segmented-control";
-import {
-  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, ZoomControls, useZoom, chartTheme, lastPointDot, trendStroke, chartMotion,
-} from "@/components/fp/chart";
-import { amount, amountInt, dayMonth, pct, signed } from "@/lib/format";
+import { ZoomControls, useZoom, trendStroke } from "@/components/fp/chart-utils";
+import { VALUE_CHART_CLASS } from "./value-chart-class";
+import { ChartSkeleton } from "@/components/fp/lazy-chart";
+import { amountInt, dayMonth, pct, signed } from "@/lib/format";
 import { closeLine, inRange, niceScale, rangeTrend, type ValueRange } from "@/lib/portfolio";
 import { monthShort } from "@/lib/plan";
-import { monthTicks } from "@/lib/dashboard";
 import type { ValueTimelinePoint } from "@/lib/types";
 
+
+const ValueChart = dynamic(() => import("./value-chart"), {
+  ssr: false,
+  loading: () => <ChartSkeleton chartClassName={VALUE_CHART_CLASS} />,
+});
 
 const RANGES = [
   { value: "1M", label: "1M" },
@@ -87,41 +90,13 @@ export function PortfolioValueCard({ value, currency, timeline, timelineLoading 
           <span className="sr-only">Today {signed(day.amount)} {currency}</span>
         </div>
         {timelineLoading ? (
-          <Skeleton className="h-[244px] w-full rounded-lg md:h-[274px]" />
+          <ChartSkeleton chartClassName={VALUE_CHART_CLASS} />
         ) : rows.length < 2 ? (
           <p className="type-meta flex h-[200px] items-center justify-center text-center text-muted-foreground">
             The line appears once the portfolio has two days of history.
           </p>
         ) : (
-          <ChartFrame
-            config={{ value: { label: "Portfolio value", color: stroke } }}
-            label={summary}
-            rows={rows}
-            columns={[
-              { key: "date", label: "Date", format: (v) => dayMonth(String(v)) },
-              { key: "value", label: `Value (${currency})`, numeric: true, format: (v) => amount(Number(v)) },
-            ]}
-            chartClassName="h-[200px] aspect-auto md:h-[230px]"
-            onDoubleClick={zoom.reset}
-          >
-            <AreaChart data={rows} margin={chartTheme.margin} accessibilityLayer>
-              <AreaGradient id="pf-value" color={stroke} />
-              <CartesianGrid {...chartTheme.grid} />
-              <XAxis dataKey="date" {...chartTheme.xAxis} tickFormatter={tickDate} minTickGap={36} ticks={longRange ? monthTicks(rows.map((r) => r.date)) : undefined} />
-              <YAxis {...chartTheme.yAxis} domain={scale.domain} ticks={scale.ticks} />
-              <MoneyTooltip data={rows} dataKey="value" xKey="date" formatLabel={(d) => dayMonth(String(d))} currency={currency} />
-              <Area
-                dataKey="value"
-                type={chartTheme.line.type}
-                stroke={stroke}
-                strokeWidth={chartTheme.line.strokeWidth}
-                fill="url(#pf-value)"
-                dot={lastPointDot(rows.length - 1, stroke)}
-                activeDot={{ ...chartTheme.activeDot, fill: stroke }}
-                {...chartMotion()}
-              />
-            </AreaChart>
-          </ChartFrame>
+          <ValueChart rows={rows} stroke={stroke} summary={summary} currency={currency} longRange={longRange} scale={scale} onReset={zoom.reset} />
         )}
         {longRange && rows.length >= 2 && <ZoomControls zoom={zoom} count={all.length} label={(i) => dayMonth(all[i]?.date ?? "")} />}
       </CardContent>

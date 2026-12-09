@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, Cell, AreaChart, Area, Line, LineChart, ReferenceLine } from "recharts";
+import dynamic from "next/dynamic";
 import { ArrowUpRight, BarChart3, ChevronDown, PieChart, Scale, Store, Table2, TrendingUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,7 +19,9 @@ import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatsSkeleton } from "@/components/fp/page-skeletons";
 import { PageActions } from "@/components/shell/page-actions";
-import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, ZoomControls, useZoom, chartTheme, steadyTooltip, trendStroke, chartMotion, useReducedMotion } from "@/components/fp/chart";
+import { ZoomControls, useZoom, trendStroke, useReducedMotion } from "@/components/fp/chart-utils";
+import { ChartSkeleton, WhenNear } from "@/components/fp/lazy-chart";
+import { SOFT } from "./stats-const";
 import { screensApi } from "@/lib/api";
 import { amount, amountInt, fullDate } from "@/lib/format";
 import { CardGapNote } from "@/components/fp/card-gap-note";
@@ -38,7 +40,15 @@ import { cn } from "@/lib/utils";
 /** Categories kept on their own in the breakdown and in the monthly chart: one list, so both fold the
  *  same ones into Other and the counts and colours agree. */
 const TOP_ROWS = 6;
-const SOFT = 0.38; // opacity of what is not highlighted
+
+// The charts load in their own chunk. The first one is above the fold and loads right after first
+// paint; the two lower ones wait until they are near the viewport (WhenNear below).
+const PER_MONTH_CLASS = "h-[240px] aspect-auto lg:h-auto lg:min-h-[240px] lg:flex-1";
+const DAILY_CLASS = "h-[220px] aspect-auto md:h-[260px]";
+const NET_WORTH_CLASS = "h-[240px] aspect-auto md:h-[280px]";
+const PerMonthChart = dynamic(() => import("./stats-charts").then((m) => m.PerMonthChart), { ssr: false, loading: () => <ChartSkeleton chartClassName={PER_MONTH_CLASS} className="lg:flex-1" /> });
+const DailyChart = dynamic(() => import("./stats-charts").then((m) => m.DailyChart), { ssr: false, loading: () => <ChartSkeleton chartClassName={DAILY_CLASS} /> });
+const NetWorthChart = dynamic(() => import("./stats-charts").then((m) => m.NetWorthChart), { ssr: false, loading: () => <ChartSkeleton chartClassName={NET_WORTH_CLASS} /> });
 const FAST = 0.18; // seconds: bars and the Other list
 
 /** An amount that tweens to its new value in 200 ms (instantly under reduced motion). */
@@ -305,7 +315,6 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
   );
   const running = data.months.find((m) => m.running);
   const hasData = trend ? trend.some((t) => t.value > 0) : data.months.some((m) => m.total > 0);
-  const monthDim = (month: unknown) => (sel.month && month !== sel.month ? SOFT : 1);
   const pickMonth = (month: string) => setSel({ month: sel.month === month ? null : month });
   // A segment tap drills in place: that category's months, with the tapped month kept. Other opens its list instead.
   const drillSegment = (key: string, month: string) => {
@@ -340,53 +349,17 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
       />
       <CardContent className="flex flex-col gap-3 lg:flex-1">
         {!hasData ? <EmptyState icon={BarChart3} title="No spending in this period" /> : (
-          <ChartFrame
+          <PerMonthChart
             config={config}
             label={info ? `${info.name} per month for the last ${data.months.length} months.` : `Spending per month for the last ${data.months.length} months, stacked by category.`}
-            rows={chartRows}
-            columns={[{ key: "label", label: "Month" }, ...series.map((s) => ({ key: s.key, label: s.label, numeric: true, format: (v: unknown) => amount(Number(v)) })), { key: "total", label: "Total", numeric: true, format: (v: unknown) => amount(Number(v)) }]}
-            className="lg:flex-1"
-            chartClassName="h-[240px] aspect-auto lg:h-auto lg:min-h-[240px] lg:flex-1"
-          >
-            <BarChart data={chartRows} margin={chartTheme.margin} accessibilityLayer>
-              <CartesianGrid {...chartTheme.grid} />
-              <XAxis dataKey="label" {...chartTheme.xAxis} />
-              <YAxis {...chartTheme.yAxis} />
-              {average != null && average > 0 && <ReferenceLine y={average} stroke="var(--foreground)" strokeOpacity={0.45} strokeDasharray="4 4" />}
-              <Tooltip
-                cursor={chartTheme.barCursor}
-                {...steadyTooltip}
-                content={<StackTooltipContent series={series.map((s) => ({ key: s.key, label: s.label, color: toneVar(s.tone ?? -1) }))} labelKey="longLabel" note={(r) => (r.running ? "so far" : undefined)} />}
-              />
-              {series.map((s, i) => (
-                <Bar
-                  key={s.key}
-                  dataKey={s.key}
-                  stackId="m"
-                  fill={toneVar(s.tone ?? -1)}
-                  stroke="var(--card)"
-                  strokeWidth={1}
-                  radius={i === series.length - 1 ? chartTheme.bar.radius : 0}
-                  {...chartMotion()}
-                  animationDuration={240}
-                  onMouseEnter={() => hl.setActive(s.key)}
-                  onMouseLeave={() => hl.setActive(null)}
-                  onClick={(_d: unknown, index: number) => { const r = chartRows[index]; if (r) drillSegment(s.key, String(r.month)); }}
-                  style={{ cursor: "pointer", transition: "opacity 150ms ease-out" }}
-                >
-                  {chartRows.map((r) => (
-                    <Cell
-                      key={String(r.month)}
-                      role="button"
-                      aria-pressed={sel.month === r.month}
-                      aria-label={`${String(r.longLabel)}, ${s.label}`}
-                      fillOpacity={(r.running ? 0.55 : 1) * (active != null && active !== s.key ? SOFT : 1) * monthDim(r.month)}
-                    />
-                  ))}
-                </Bar>
-              ))}
-            </BarChart>
-          </ChartFrame>
+            chartRows={chartRows}
+            series={series}
+            average={average}
+            active={active}
+            selectedMonth={sel.month}
+            onHighlight={hl.setActive}
+            onDrill={drillSegment}
+          />
         )}
         {hasData && (
           <div role="group" aria-label="Pick a month" className="flex flex-wrap gap-1">
@@ -473,48 +446,13 @@ function MonthVersusLast() {
         <p className="type-meta text-muted-foreground">
           {then > 0 ? `By day ${today} you have spent ${amount(now)}, ${amount(Math.abs(gap))} ${gap > 0 ? "more" : gap < 0 ? "less" : "the same"} than by the same day last month.` : `By day ${today} you have spent ${amount(now)}.`}
         </p>
-        <ChartFrame
-          config={{ current: { label: monthLong(cur.month), color: "var(--primary)" }, previous: { label: monthLong(prev.month), color: "var(--muted-foreground)" } }}
-          label={`Running spending by day of the month: ${monthLong(cur.month)} is ${amount(now)} by day ${today}, ${monthLong(prev.month)} was ${amount(then)} by the same day.`}
-          rows={rows}
-          columns={[
-            { key: "day", label: "Day" },
-            { key: "current", label: `${monthLong(cur.month)} (CHF)`, numeric: true, format: (v) => (v == null ? "" : amount(Number(v))) },
-            { key: "previous", label: `${monthLong(prev.month)} (CHF)`, numeric: true, format: (v) => (v == null ? "" : amount(Number(v))) },
-          ]}
-          chartClassName="h-[220px] aspect-auto md:h-[260px]"
-        >
-          <LineChart data={rows} margin={chartTheme.margin} accessibilityLayer>
-            <CartesianGrid {...chartTheme.grid} />
-            <XAxis dataKey="day" {...chartTheme.xAxis} interval="preserveStartEnd" minTickGap={24} />
-            <YAxis {...chartTheme.yAxis} width={52} />
-            <Tooltip cursor={chartTheme.cursor} {...steadyTooltip} content={<DailyTooltip cur={monthLong(cur.month)} prev={monthLong(prev.month)} />} />
-            <Line dataKey="previous" stroke="var(--muted-foreground)" strokeWidth={2} strokeDasharray="5 4" dot={false} activeDot={{ ...chartTheme.activeDot, fill: "var(--muted-foreground)" }} type="stepAfter" {...chartMotion()} />
-            <Line dataKey="current" stroke="var(--primary)" strokeWidth={2.5} dot={false} activeDot={{ ...chartTheme.activeDot, fill: "var(--primary)" }} type="stepAfter" {...chartMotion()} />
-          </LineChart>
-        </ChartFrame>
+        <WhenNear fallback={<ChartSkeleton chartClassName={DAILY_CLASS} />}><DailyChart cur={cur} prev={prev} rows={rows} now={now} then={then} today={today} /></WhenNear>
         <p className="type-caption flex flex-wrap gap-x-4 text-muted-foreground">
           <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-5 rounded-full bg-primary" aria-hidden="true" />{monthLong(cur.month)}</span>
           <span className="inline-flex items-center gap-1.5"><span className="w-5 border-t-2 border-dashed border-muted-foreground" aria-hidden="true" />{monthLong(prev.month)}</span>
         </p>
       </CardContent>
     </Card>
-  );
-}
-
-function DailyTooltip({ cur, prev, active, payload }: { cur: string; prev: string; active?: boolean; payload?: { payload?: { day: number; current: number | null; previous: number | null } }[] }) {
-  const row = payload?.[0]?.payload;
-  if (!active || !row) return null;
-  return (
-    <div className="glass glass-strong grid min-w-[180px] gap-1.5 rounded-xl px-3 py-2.5">
-      <span className="type-caption text-muted-foreground">Day {row.day}</span>
-      {([[cur, row.current], [prev, row.previous]] as const).map(([name, v]) => v != null && (
-        <div key={name} className="flex items-baseline justify-between gap-4 type-caption">
-          <span className="text-muted-foreground">{name}</span>
-          <span className="font-semibold tabular-nums text-foreground">{amount(v)}</span>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -543,23 +481,7 @@ function NetWorth({ months }: { months: Months }) {
           q.isError ? <ErrorState title="Net worth could not be loaded" onRetry={() => q.refetch()} /> : <EmptyState icon={TrendingUp} title="Net worth appears once there are two days of data" />
         ) : (
           <>
-            <ChartFrame
-              config={{ net_worth: { label: "Net worth", color: stroke } }}
-              label={`Net worth from ${rows[0].date} to ${rows[rows.length - 1].date}, from ${amountInt(rows[0].net_worth)} to ${amountInt(rows[rows.length - 1].net_worth)} CHF.`}
-              rows={rows}
-              columns={[{ key: "date", label: "Date" }, { key: "net_worth", label: "Net worth (CHF)", numeric: true, format: (v) => amount(Number(v)) }]}
-              chartClassName="h-[240px] aspect-auto md:h-[280px]"
-              onDoubleClick={zoom.reset}
-            >
-              <AreaChart data={rows} margin={chartTheme.margin} accessibilityLayer>
-                <AreaGradient id="nw" color={stroke} />
-                <CartesianGrid {...chartTheme.grid} />
-                <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={40} ticks={long ? monthTicks(rows.map((r) => r.date)) : undefined} tickFormatter={(d: string) => long ? monthShort(d.slice(0, 7)) : `${d.slice(8, 10)}.${d.slice(5, 7)}.`} />
-                <YAxis {...chartTheme.yAxis} domain={[balanceDomain(rows.map((r) => r.net_worth))[0], scale.domain[1]]} ticks={scale.ticks.filter((t) => t >= balanceDomain(rows.map((r) => r.net_worth))[0])} width={52} />
-                <MoneyTooltip data={rows} dataKey="net_worth" xKey="date" formatLabel={(d) => fullDate(String(d))} />
-                <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke={stroke} strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={{ ...chartTheme.activeDot, fill: stroke }} {...chartMotion()} />
-              </AreaChart>
-            </ChartFrame>
+            <WhenNear fallback={<ChartSkeleton chartClassName={NET_WORTH_CLASS} />}><NetWorthChart rows={rows} scale={scale} stroke={stroke} long={long} resolution={q.data?.resolution} onReset={zoom.reset} /></WhenNear>
             {long && <ZoomControls zoom={zoom} count={all.length} label={(i) => fullDate(all[i]?.date ?? "")} />}
             {first && rows[0].date < first && <p className="type-caption text-muted-foreground">The portfolio counts as 0 before {first}, the day of its first snapshot, so the line before that date shows bank and card only.</p>}
           </>
