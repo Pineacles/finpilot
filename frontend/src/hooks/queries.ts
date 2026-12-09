@@ -11,6 +11,8 @@
  * refetch plumbing.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "@/components/ui/toast";
+import { deleteHandlers } from "@/lib/optimistic";
 import {
   api,
   Category,
@@ -86,10 +88,7 @@ export function useBulkDeleteTransactions() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (ids: string[]) => api.bulkDeleteTransactions(ids),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["transactions"] });
-      qc.invalidateQueries({ queryKey: queryKeys.overview() });
-    },
+    ...deleteHandlers(qc, (title, description) => toast.add({ title, description, type: "error", timeout: 6000 })),
   });
 }
 

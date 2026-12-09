@@ -30,31 +30,20 @@ export function SplitBody({ d, categories, onBack }: { d: TransactionDetail; cat
   );
   const [nextKey, setNextKey] = useState(Math.max(existing.length, 2) + 1);
   const save = useSaveSplit();
-  const [error, setError] = useState<string | null>(null);
   const values = parts.map((p) => parseAmount(p.amount));
   const sum = values.reduce((s, v) => (Number.isNaN(v) ? s : s + v), 0);
   const left = Math.round((total - sum) * 100) / 100;
   const valid = splitIsValid(d.amount, values) && parts.every((p) => p.categoryId);
 
-  async function onSave() {
-    setError(null);
-    try {
-      await save.mutateAsync({ id: d.id, parts: parts.map((p, i) => ({ category_id: p.categoryId as string, amount: values[i] })) });
-      toast.add({ title: "Split saved", type: "success", timeout: 4000 });
-      onBack();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The split could not be saved.");
-    }
+  // Optimistic: the split shows at once and the view goes back; a failure undoes it with a toast
+  // (use-screen-data).
+  function onSave() {
+    save.mutate({ id: d.id, parts: parts.map((p, i) => ({ category_id: p.categoryId as string, amount: values[i] })) });
+    onBack();
   }
-  async function onRemove() {
-    setError(null);
-    try {
-      await save.mutateAsync({ id: d.id, parts: null });
-      toast.add({ title: "Split removed", type: "success", timeout: 4000 });
-      onBack();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The split could not be removed.");
-    }
+  function onRemove() {
+    save.mutate({ id: d.id, parts: null });
+    onBack();
   }
 
   const update = (key: number, patch: Partial<Part>) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, ...patch } : p)));
@@ -103,12 +92,11 @@ export function SplitBody({ d, categories, onBack }: { d: TransactionDetail; cat
       </p>
 
       <div className="flex flex-col gap-2">
-        {error && <p role="alert" className="type-meta text-center text-destructive">{error}</p>}
-        <Button disabled={!valid || save.isPending} onClick={() => void onSave()} className="w-full">
+        <Button disabled={!valid || save.isPending} onClick={onSave} className="w-full">
           {save.isPending ? "Saving…" : "Save split"}
         </Button>
         {existing.length > 0 && (
-          <Button variant="ghost" disabled={save.isPending} onClick={() => void onRemove()} className="w-full">Remove split</Button>
+          <Button variant="ghost" disabled={save.isPending} onClick={onRemove} className="w-full">Remove split</Button>
         )}
       </div>
     </div>
