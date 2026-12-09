@@ -171,3 +171,19 @@ async def test_needs_a_session_and_is_rate_limited(client, auth_client):
     limiter.reset()
     codes = [(await auth_client.get(URL)).status_code for _ in range(32)]
     assert codes[:30] == [200] * 30 and codes[30:] == [429, 429]
+
+
+async def test_the_event_list_and_the_projected_balance_agree(auth_client, db):
+    """Every subscription and income occurrence that moves the balance is also in the event list, and
+    the list adds up to the balance change (no budgets, so no everyday spending is taken off)."""
+    uid = auth_client.user.id
+    await _world(db, uid)
+    body = (await auth_client.get(f"{URL}?days=60")).json()
+    events = body["events"]
+    assert {e["kind"] for e in events} == {"subscription", "income"}
+    assert [e["date"] for e in events if e["kind"] == "income"] == ["2026-12-25", "2027-01-25"]
+    assert len([e for e in events if e["kind"] == "subscription"]) == 2  # 3 Jan and 3 Feb
+    series = body["total"]["series"]
+    listed = sum(Decimal(str(e["amount"])) for e in events if e["date"] <= body["dates"][60])
+    # no budgets: the series also falls by the trailing everyday average, which is zero here
+    assert Decimal(str(series[60])) - Decimal(str(series[0])) == listed
