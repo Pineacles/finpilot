@@ -1900,6 +1900,7 @@ class IngestNotification(Base):
         os.environ["FINPILOT_INGEST_KEY_FILE"] = str(self.t / "ingest.key")
         self.route = ("POST", "/api/ingest/notifications")
         self.stub.routes[self.route] = (201, {"status": "pending_created", "retry": False}, {})
+        os.environ["FINPILOT_MODE"] = "ingest"
         self.args = {
             "event_id": "evt-1",
             "app": "com.example.cards",
@@ -2005,6 +2006,34 @@ class IngestNotification(Base):
                 out = self.fails("ingest_notification", **{**self.args, **patch})
                 self.assertTrue(out.startswith("invalid_notification:"), out)
         self.assertEqual(self.stub.calls("POST"), [])
+
+    def list_names(self):
+        r = m.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        return [t["name"] for t in r["result"]["tools"]]
+
+    def test_a_normal_instance_can_neither_list_nor_call_it(self):
+        del os.environ["FINPILOT_MODE"]
+        self.assertNotIn("ingest_notification", self.list_names())
+        self.assertGreater(len(self.list_names()), 10)
+        out = self.fails("ingest_notification", **self.args)
+        self.assertIn("not available on this server instance", out)
+        self.assertEqual(self.stub.calls("POST"), [])
+        os.environ["FINPILOT_MODE"] = "something-else"
+        self.assertNotIn("ingest_notification", self.list_names())
+        self.assertIn("not available", self.fails("ingest_notification", **self.args))
+
+    def test_a_forwarder_instance_serves_exactly_that_tool(self):
+        self.assertEqual(self.list_names(), ["ingest_notification"])
+        for name in ("overview", "transactions", "categorize", "undo", "check_mail"):
+            out = self.fails(name, request_id="x")
+            self.assertIn("serves only ingest_notification", out)
+        self.assertEqual([r for r in self.stub.requests if r["method"] != "POST"], [])
+        self.assertEqual(self.stub.calls("POST"), [])
+
+    def test_it_needs_only_the_ingest_key(self):
+        for var in ("FINPILOT_KEY_FILE", "FINPILOT_WRITE_KEY_FILE", "FINPILOT_WRITE_GATE"):
+            del os.environ[var]
+        self.assertEqual(self.ok("ingest_notification", **self.args).splitlines()[0], "pending_created")
 
     def test_the_description_tells_a_model_not_to_call_it(self):
         d = m.BY_NAME["ingest_notification"].description
@@ -2445,7 +2474,7 @@ class Protocol(Base):
         self.assertIn("tools", out[0]["result"]["capabilities"])
         self.assertIn("data from outside", out[0]["result"]["instructions"])
         tools = out[1]["result"]["tools"]
-        self.assertEqual(len(tools), len(m.TOOLS))
+        self.assertEqual(len(tools), len(m.TOOLS) - 1)  # ingest_notification is the forwarder instance's
         self.assertTrue(all({"name", "description", "inputSchema", "annotations"} <= set(t) for t in tools))
         self.assertIn("Food", out[2]["result"]["content"][0]["text"])
         self.assertNotIn("isError", out[2]["result"])

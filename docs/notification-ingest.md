@@ -54,7 +54,12 @@ can be applied later) and is deleted after the retention period; it is never wri
 
 A forwarder program that runs next to FinPilot's MCP server (stdio) can hand over a notification
 with the tool `ingest_notification` instead of calling the HTTP endpoint itself, so the two
-programs share no address or key handling. The arguments mirror the payload: `event_id`, `app`,
+programs share no address or key handling.
+
+The forwarder runs its **own server instance**, started with `FINPILOT_MODE=ingest`: that instance
+lists and runs only `ingest_notification` and needs only `FINPILOT_URL` and `FINPILOT_INGEST_KEY_FILE`
+(give it no read or write key). Every other instance (the one an assistant uses) neither lists nor
+runs the tool, whatever keys it has. The arguments mirror the payload: `event_id`, `app`,
 `text`, `posted_at`, optional `title` and `source`. The tool posts to the same endpoint with an
 ingest key read from the file named by `FINPILOT_INGEST_KEY_FILE` (mode 600); it never uses the
 read or write key, is not behind the write gate, and refuses with `no_ingest_key` when no ingest
@@ -65,8 +70,8 @@ The first line of the answer is for a program. On success it is one of `pending_
 again). A failure is an error whose first word is `key_refused` (401/403), `invalid_notification`
 (413/415/422, or a field that would be refused), `rate_limited` ("Rate limited ... Wait N
 seconds"), `unreachable` (no answer, timeout, 5xx) or `no_ingest_key`. The text and amounts are
-never echoed in an answer or a log. The tool is for the forwarder only: its description tells a
-language model not to call it, and a host should leave it out of the model's allowed tools.
+never echoed in an answer or a log. The tool is for the forwarder only: it is absent from an assistant's instance, and its
+description also tells a language model not to call it.
 
 ## What happens to a notification
 

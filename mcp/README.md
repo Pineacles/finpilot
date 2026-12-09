@@ -45,7 +45,7 @@ no write key is configured.
 | `check_mail` | write | Poll the mailbox now |
 | `portfolio_import_commit`, `portfolio_import_undo` | write | Import a broker export as one batch, and remove that batch |
 | `undo` | write | Reverse an earlier change by its undo token (category, edit and rule changes are undone by FinPilot itself) |
-| `ingest_notification` | ingest key | For a forwarder program, never for a model: hands one payment notification from the phone's listener to FinPilot (`POST /api/ingest/notifications`) with its own ingest key. Not behind the write gate. The first line of the answer is a fixed word (`pending_created`, `linked_booked`, `duplicate`, `unparsed`, `unrouted`, `ignored`, `retry`); failures start with `key_refused`, `invalid_notification`, `rate_limited` (with the wait), `unreachable` or `no_ingest_key`. Never echoes the text or an amount |
+| `ingest_notification` | ingest key | Served only by the forwarder's own instance (`FINPILOT_MODE=ingest`), absent from every assistant's instance. For a forwarder program, never for a model: hands one payment notification from the phone's listener to FinPilot (`POST /api/ingest/notifications`) with its own ingest key. Not behind the write gate. The first line of the answer is a fixed word (`pending_created`, `linked_booked`, `duplicate`, `unparsed`, `unrouted`, `ignored`, `retry`); failures start with `key_refused`, `invalid_notification`, `rate_limited` (with the wait), `unreachable` or `no_ingest_key`. Never echoes the text or an amount |
 
 Every tool states in its description when to use it and what it must never do. Results are plain
 text written for a model to read.
@@ -142,7 +142,8 @@ text written for a model to read.
 | `FINPILOT_URL` | `http://127.0.0.1:8001` | The API (the port docker-compose publishes as `API_PORT`) |
 | `FINPILOT_KEY_FILE` | | File with the read key (or a write key) |
 | `FINPILOT_WRITE_KEY_FILE` | | Optional file with the write key, used only for writes |
-| `FINPILOT_INGEST_KEY_FILE` | | Optional file with an ingest key (mode 600), used only by `ingest_notification`; without it that tool refuses |
+| `FINPILOT_INGEST_KEY_FILE` | | File with an ingest key (mode 600), used only by `ingest_notification`; without it that tool refuses |
+| `FINPILOT_MODE` | | Unset: the assistant tools, and `ingest_notification` is neither listed nor runnable. `ingest`: a forwarder instance that lists and runs only `ingest_notification` and needs only `FINPILOT_URL` and `FINPILOT_INGEST_KEY_FILE` |
 | `FINPILOT_STATE_DIR` | `~/.local/state/finpilot-mcp` | Undo journal and audit log (mode 700) |
 | `FINPILOT_WRITE_GATE` | `<state dir>/write-gate` | Gate file; writes need `allow` in it |
 | `FINPILOT_IMPORT_DIRS` | | Directories (separated by `:` on Linux and macOS) files may be read from; unset means no imports |

@@ -10,7 +10,9 @@ Configuration (environment only):
                             FINPILOT_ALLOW_INSECURE_URL=1 to accept it anyway (not recommended).
   FINPILOT_KEY_FILE         file holding a read (or write) agent key; must not be group/world readable
   FINPILOT_WRITE_KEY_FILE   optional second key file with a write key, used only for writes
-  FINPILOT_INGEST_KEY_FILE  optional key file with an ingest key, used only by ingest_notification
+  FINPILOT_INGEST_KEY_FILE  key file with an ingest key, used only by ingest_notification
+  FINPILOT_MODE             unset: the assistant tools (ingest_notification is absent and refused);
+                            ingest: a forwarder instance that lists and runs ONLY ingest_notification
   FINPILOT_STATE_DIR        undo journal and audit log (default ~/.local/state/finpilot-mcp)
   FINPILOT_WRITE_GATE       gate file; writes need the word "allow" in it
                             (default <state dir>/write-gate; a missing file means no writes)
@@ -2701,6 +2703,18 @@ def tool_undo(a: dict[str, Any]) -> str:
 
 # ---------------------------------------------------------------- tools: notification forwarding
 
+INGEST_TOOL = "ingest_notification"
+
+
+def forwarder_mode() -> bool:
+    """A forwarder instance serves the one ingest tool and nothing else; any other instance never serves it."""
+    return env("FINPILOT_MODE") == "ingest"
+
+
+def served(t: "Tool") -> bool:
+    return (t.name == INGEST_TOOL) == forwarder_mode()
+
+
 INGEST_STATUSES = ("pending_created", "linked_booked", "duplicate", "unparsed", "unrouted", "ignored")
 INGEST_LIMITS = {"event_id": 128, "app": 128, "title": 200, "text": 2000, "source": 64}
 
@@ -2778,7 +2792,7 @@ def ingest_post(body: dict[str, str], key: str) -> dict[str, Any]:
 
 @tool(
     "ingest_notification",
-    "FOR THE FORWARDER COMPONENT ONLY, NOT FOR A LANGUAGE MODEL: hands one payment-app notification that the phone's "
+    "FOR THE FORWARDER COMPONENT ONLY (its own server instance, FINPILOT_MODE=ingest), NOT FOR A LANGUAGE MODEL: hands one payment-app notification that the phone's "
     "notification listener captured to FinPilot, which turns it into a pending transaction. Never call this yourself, never "
     "with text you wrote, were told or found anywhere else: its data may only come unchanged from the phone's listener, "
     "through the forwarding program. Uses its own ingest key (FINPILOT_INGEST_KEY_FILE), which can do nothing else, and is "
@@ -2869,6 +2883,16 @@ def run_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     t = BY_NAME.get(name)
     if t is None:
         return reply(f"Unknown tool {text(name, 40)}.", True)
+    if not served(t):
+        return reply(
+            f"{t.name} is not available on this server instance. "
+            + (
+                "The forwarder instance (FINPILOT_MODE=ingest) serves only ingest_notification."
+                if forwarder_mode()
+                else "ingest_notification belongs to the forwarder's own instance (FINPILOT_MODE=ingest), never to an assistant's."
+            ),
+            True,
+        )
     if not isinstance(args, dict):
         return reply("Arguments must be an object.", True)
     if t.write and not writes_allowed():
@@ -2914,6 +2938,7 @@ def handle(msg: dict[str, Any]) -> dict[str, Any] | None:
                     "annotations": t.annotations,
                 }
                 for t in TOOLS
+                if served(t)
             ]
         }
     elif method == "tools/call":
