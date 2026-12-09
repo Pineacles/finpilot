@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Landmark } from "lucide-react";
 import { ErrorState } from "@/components/fp/states";
 import { AccountsSkeleton } from "@/components/fp/page-skeletons";
@@ -21,7 +21,16 @@ function AccountsScreen() {
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: screensApi.accounts });
   const month = useQuery({ queryKey: ["month-summary"], queryFn: screensApi.monthSummary });
   const reconcile = useQuery({ queryKey: ["reconcile-status"], queryFn: () => screensApi.reconcileStatus(6) });
-  const txs = useQuery({ queryKey: ["transactions", "accounts-screen"], queryFn: () => screensApi.transactionsFull(300) });
+  // Only the open account's own payments (the server filters), not the latest of every account.
+  const all = accounts.data ?? [];
+  const wanted = params.get("account");
+  const openId = (all.find((a) => a.id === wanted) ?? (desktop ? (all.find((a) => a.type === "credit_card") ?? all[0]) : undefined))?.id;
+  const txs = useQuery({
+    queryKey: ["transactions", "accounts-screen", openId],
+    queryFn: () => screensApi.transactionsFull(300, openId),
+    enabled: !!openId,
+    placeholderData: keepPreviousData,
+  });
 
   if (accounts.isLoading) {
     return (

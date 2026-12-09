@@ -387,7 +387,8 @@ export const screensApi = {
     request<AccountRow>(`/api/dashboard/accounts/${encodeURIComponent(accountId)}/value`, {
       method: "POST", body: JSON.stringify(date ? { value, date } : { value }),
     }),
-  transactionsFull: (limit: number) => request<TxRow[]>(`/api/dashboard/transactions?limit=${limit}`),
+  transactionsFull: (limit: number, accountId?: string) =>
+    request<TxRow[]>(`/api/dashboard/transactions?limit=${limit}${accountId ? `&account_id=${encodeURIComponent(accountId)}` : ""}`),
   monthSummary: () => request<MonthSummary>("/api/dashboard/month-summary"),
   reconcileStatus: (limit = 6) => request<AccountReconcile[]>(`/api/dashboard/accounts/reconcile-status?limit=${limit}`),
   portfolioView: () => request<PortfolioView>("/api/dashboard/portfolio"),

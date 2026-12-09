@@ -29,6 +29,8 @@ import { useCountUpText } from "@/hooks/use-count-up";
 import { niceScale, rangeTrend } from "@/lib/portfolio";
 import { balanceDomain, balanceLineType, monthTicks } from "@/lib/dashboard";
 import { toneVar } from "@/lib/tone";
+import { insights } from "@/lib/stats-insights";
+import { zurichDay } from "@/lib/format";
 import { categoryInfo, categoryTrend, monthsFor, parseSelection, trendAverage, type Period, type StatsSelection } from "@/lib/stats-select";
 import { cn } from "@/lib/utils";
 
@@ -236,6 +238,40 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/** A few sentences about the loaded months; the ones about one category narrow the page to it. */
+function InsightStrip({ data, sel, setSel }: { data: SpendingData } & Select) {
+  const list = useMemo(() => {
+    const today = zurichDay(new Date());
+    const [y, m, d] = today.split("-").map(Number);
+    return insights(data.months, d, new Date(Date.UTC(y, m, 0)).getUTCDate());
+  }, [data]);
+  if (list.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-2" aria-label="What stands out">
+      {list.map((i) => {
+        const tone = i.tone === "loss" ? "text-loss" : i.tone === "gain" ? "text-gain" : "text-foreground";
+        const on = i.categoryKey != null && sel.category === i.categoryKey;
+        return (
+          <li key={i.kind}>
+            {i.categoryKey ? (
+              <button
+                type="button"
+                aria-pressed={on}
+                onClick={() => setSel({ category: on ? null : i.categoryKey })}
+                className={cn("press inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-[13px] font-semibold outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring md:min-h-9", tone, on && "border-primary")}
+              >
+                {i.text}
+              </button>
+            ) : (
+              <span className={cn("inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-[13px] font-semibold md:min-h-9", tone)}>{i.text}</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -470,7 +506,7 @@ export function StatsScreen() {
       ) : spending.isError || !spending.data ? (
         <ErrorState title="Spending could not be loaded" onRetry={() => spending.refetch()} />
       ) : (
-        <Refreshing active={spending.isPlaceholderData}><div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Refreshing active={spending.isPlaceholderData} className="flex flex-col gap-4"><InsightStrip data={spending.data} sel={sel} setSel={setSel} /><div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-2">
           <CategoryBars data={spending.data} months={months} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} sel={sel} setSel={setSel} />
           <PerMonth data={spending.data} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} sel={sel} setSel={setSel} />
           <NetWorth months={months} />

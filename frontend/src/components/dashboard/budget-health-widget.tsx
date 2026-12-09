@@ -7,7 +7,6 @@ import { CardHeading, ToneDot } from "@/components/fp/card-heading";
 import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { Money } from "@/components/fp/money";
-import { CategoryLink } from "@/components/fp/category-link";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { Button } from "@/components/ui/button";
 import { budgetStatus } from "@/lib/dashboard";
@@ -55,7 +54,11 @@ export function BudgetHealthWidget() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
                       <ToneDot tone={toneSlot(idx ?? -1)} />
-                      <CategoryLink categoryId={b.category_id} className="truncate text-[14px] font-semibold" translate="no" title="Open the category">{b.name}</CategoryLink>
+                      {b.category_id ? (
+                        <Link href={`/transactions?category=${encodeURIComponent(b.category_id)}&month=${new Date().toISOString().slice(0, 7)}`} className="truncate text-[14px] font-semibold hover:underline" translate="no" title="This month's payments">{b.name}</Link>
+                      ) : (
+                        <span className="truncate text-[14px] font-semibold" translate="no">{b.name}</span>
+                      )}
                       <StatusBadge status={status} className="h-5 shrink-0" />
                     </span>
                     <span className="shrink-0 type-meta text-muted-foreground">

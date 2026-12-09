@@ -24,7 +24,6 @@ export const q = {
   tone: () => queryOptions({ queryKey: screenKeys.toneCategories(), queryFn: () => screenApi.toneCategories() }),
   accounts: () => queryOptions({ queryKey: ["accounts"], queryFn: screensApi.accounts }),
   reconcile: () => queryOptions({ queryKey: ["reconcile-status"], queryFn: () => screensApi.reconcileStatus(6) }),
-  accountTxs: () => queryOptions({ queryKey: ["transactions", "accounts-screen"], queryFn: () => screensApi.transactionsFull(300) }),
   portfolio: () => queryOptions({ queryKey: ["portfolio"], queryFn: screensApi.portfolioView }),
   trades: () => queryOptions({ queryKey: ["trades"], queryFn: () => api.trades() }),
   valueTimeline: () => queryOptions({ queryKey: ["value-timeline"], queryFn: api.portfolioValueTimeline }),
@@ -50,7 +49,7 @@ export function routeQueries(href: string) {
     case "/review":
       return [q.review()];
     case "/accounts":
-      return [q.accounts(), q.monthSummary(), q.reconcile(), q.accountTxs()];
+      return [q.accounts(), q.monthSummary(), q.reconcile()];
     case "/portfolio":
       return [q.portfolio(), q.trades(), q.valueTimeline()];
     case "/budgets":

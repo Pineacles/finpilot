@@ -52,10 +52,10 @@ export function AccountsWidget() {
             {accounts.map((a) => {
               const { label, icon: Icon } = kindOf(a.type);
               return (
-                <li key={a.id} className="flex min-h-[52px] items-center gap-3 py-2">
+                <li key={a.id} className="relative flex min-h-[52px] items-center gap-3 py-2 transition-colors hover:bg-muted/50">
                   <span className="tone-chip size-9 shrink-0" data-kind={accountChipKind(a.type)} aria-hidden="true"><Icon className="size-4" /></span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[14px] font-semibold leading-tight" translate="no">{a.name}</span>
+                    <Link href={`/accounts?account=${encodeURIComponent(a.id)}`} className="truncate text-[14px] font-semibold leading-tight after:absolute after:inset-0 after:content-['']" translate="no">{a.name}</Link>
                     <span className="type-meta text-muted-foreground">{a.basis === "paid_in" ? `${label}, paid in` : label}</span>
                   </span>
                   {a.balance === null ? (

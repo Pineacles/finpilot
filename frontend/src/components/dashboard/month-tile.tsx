@@ -47,7 +47,12 @@ export function MonthTile() {
         icon={CalendarDays}
         kind="bank"
         title={s ? `${month} so far` : "This month so far"}
-        action={s?.days_to_payday != null ? <span className="type-meta text-muted-foreground">{s.days_to_payday === 0 ? "Payday today" : `${s.days_to_payday} ${s.days_to_payday === 1 ? "day" : "days"} to payday`}</span> : undefined}
+        action={s ? (
+          <span className="flex items-center gap-3">
+            {s.days_to_payday != null && <span className="type-meta text-muted-foreground">{s.days_to_payday === 0 ? "Payday today" : `${s.days_to_payday} ${s.days_to_payday === 1 ? "day" : "days"} to payday`}</span>}
+            <Link href={`/stats?month=${s.month}&period=3`} className="type-meta -my-3 inline-flex min-h-11 items-center font-semibold text-primary underline-offset-2 hover:underline">Details</Link>
+          </span>
+        ) : undefined}
       />
       <CardContent className="flex flex-1 flex-col gap-4">
         {q.isError ? (
