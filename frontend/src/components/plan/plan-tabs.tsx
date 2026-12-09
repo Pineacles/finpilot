@@ -8,10 +8,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { prefetchRoute } from "@/hooks/prefetch";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 
-type Seg = "/budgets" | "/goals" | "/stats" | "/averages" | "/stats/merchants";
-const SEGS: readonly string[] = ["/budgets", "/goals", "/stats", "/averages", "/stats/merchants"];
+type Seg = "/budgets" | "/goals" | "/stats" | "/averages" | "/subscriptions" | "/stats/merchants";
+const SEGS: readonly string[] = ["/budgets", "/goals", "/stats", "/averages", "/subscriptions", "/stats/merchants"];
 
-/** Phone only: Plan holds Budgets, Goals, Statistics, Averages and Merchants in one segmented control. */
+/** Phone only: Plan holds Budgets, Goals, Statistics, Averages, Subscriptions and Merchants in one segmented control. */
 export function PlanTabs() {
   const pathname = useNavTarget();
   const router = useRouter();
@@ -19,7 +19,7 @@ export function PlanTabs() {
   const strip = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState(false);
   const shown = SEGS.includes(pathname);
-  // Five tabs do not fit a phone: the row scrolls sideways (one line, 44px high, snapping to a tab) and a
+  // Six tabs do not fit a phone: the row scrolls sideways (one line, 44px high, snapping to a tab) and a
   // fade on the right edge says there is more. The current tab is brought into view.
   useEffect(() => {
     const el = strip.current;
@@ -45,6 +45,7 @@ export function PlanTabs() {
             { value: "/goals", label: "Goals" },
             { value: "/stats", label: "Stats" },
             { value: "/averages", label: "Averages" },
+            { value: "/subscriptions", label: "Subscriptions" },
             { value: "/stats/merchants", label: "Merchants" },
           ]}
           onIntent={(v) => prefetchRoute(qc, v)}

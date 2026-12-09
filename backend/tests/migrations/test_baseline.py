@@ -12,7 +12,7 @@ from alembic import command
 from app.core.database import Base
 from tests.conftest import alembic_config
 
-EXPECTED_TABLE_COUNT = 37
+EXPECTED_TABLE_COUNT = 38
 
 
 def _diff(connection: Connection) -> list:
@@ -83,7 +83,10 @@ async def test_category_date_index_exists_and_revision_0007_reverses(engine: Asy
     assert "(user_id, category_id, date DESC, id DESC)" in definition
 
     def step(connection: Connection, direction: str) -> None:
-        getattr(command, direction)(alembic_config(connection), "-1" if direction == "downgrade" else "head")
+        # Down to the revision before 0007, whatever later revisions sit on top of it.
+        getattr(command, direction)(
+            alembic_config(connection), "0006" if direction == "downgrade" else "head"
+        )
 
     async with engine.begin() as conn:
         await conn.run_sync(step, "downgrade")

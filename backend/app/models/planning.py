@@ -17,7 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-from app.models.enums import BudgetPeriod, Frequency, in_list
+from app.models.enums import BudgetPeriod, Frequency, SubscriptionStatus, in_list
 from app.models.types import CURRENCY, MONEY, NOW, UUID, default_currency, new_id, now_utc, owned_fk
 
 
@@ -142,5 +142,26 @@ class LoanScenario(Base):
     net_salary_monthly: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     spending_monthly: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
+    )
+
+
+class SubscriptionState(Base):
+    """What the owner decided about a detected subscription (the normalised merchant name is the key).
+
+    The subscriptions themselves are never stored: they are read from the transactions on every request,
+    so a new charge or a price change shows up without any job. Only the decision is kept here."""
+
+    __tablename__ = "subscription_states"
+    __table_args__ = (
+        CheckConstraint(in_list("status", SubscriptionStatus), name="status"),
+        Index("ix_subscription_states_user_id", "user_id"),
+    )
+
+    user_id: Mapped[str] = mapped_column(UUID, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    cancelled_on: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=now_utc, server_default=NOW
     )

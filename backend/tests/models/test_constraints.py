@@ -50,6 +50,7 @@ from app.models import (
     UserSetting,
     WatchlistItem,
 )
+from app.models.planning import SubscriptionState
 from app.models.trips import NameCheck, Trip
 
 UserFactory = Callable[..., Awaitable[User]]
@@ -394,6 +395,7 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
         "watchlist_items": WatchlistItem(user_id=uid, symbol="NVDA"),
         "trips": Trip(user_id=uid, name="Korea", start_date=NOW.date(), end_date=NOW.date()),
         "name_checks": NameCheck(user_id=uid, key="migros"),
+        "subscription_states": SubscriptionState(user_id=uid, key="streamly", status="confirmed"),
         "loan_scenarios": LoanScenario(user_id=uid, name="Car", price=1000, term_months=12, interest_pct=0),
         "job_runs": JobRun(user_id=uid, job="mail_poll", started_at=NOW, status="ok"),
     }

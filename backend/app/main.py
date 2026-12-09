@@ -26,6 +26,7 @@ from app.api.endpoints import (
     portfolio_sharing,
     review,
     stats,
+    subscriptions,
     sync,
     transactions,
     transfers,
@@ -109,6 +110,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(loans.router)
     app.include_router(names.router)
     app.include_router(export.router)
+    app.include_router(subscriptions.router)
     app.include_router(docs.router)
     app.include_router(portfolio_sharing.public_router)
     app.include_router(watchlist.router)

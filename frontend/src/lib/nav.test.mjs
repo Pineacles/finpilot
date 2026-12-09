@@ -59,3 +59,11 @@ test("averages sit beside statistics, and a category page belongs to neither Set
   assert.equal(titleFor("/categories/abc"), "Category");
   assert.equal(titleFor("/categories"), "Categories");
 });
+
+test("Subscriptions is a nav item, a phone Plan page and has a title", () => {
+  const item = find(DESKTOP_NAV, "Subscriptions");
+  assert.equal(isActive("/subscriptions", item), true);
+  assert.equal(isActive("/subscriptions", find(TAB_NAV, "Plan")), true);
+  assert.equal(titleFor("/subscriptions"), "Subscriptions");
+  assert.equal(phoneTitleFor("/subscriptions"), "Plan");
+});

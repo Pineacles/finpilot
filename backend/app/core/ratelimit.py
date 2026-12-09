@@ -20,6 +20,9 @@ PUBLIC_LIMIT = "60/minute"
 # Data export: the CSV reads the filtered ledger, the archive reads everything the user owns.
 EXPORT_LIMIT = "30/hour"
 EXPORT_ARCHIVE_LIMIT = "6/hour"
+# Subscriptions read the ledger of the signed-in user on every call; decisions are writes.
+SUBSCRIPTIONS_LIMIT = "60/minute"
+SUBSCRIPTIONS_WRITE_LIMIT = "30/minute"
 
 
 def key_bucket(request: Request) -> str:

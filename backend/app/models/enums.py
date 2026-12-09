@@ -145,6 +145,14 @@ class Frequency(StrEnum):
     YEARLY = "yearly"
 
 
+class SubscriptionStatus(StrEnum):
+    """The owner's decision about a detected subscription. A subscription with no decision is a suggestion."""
+
+    CONFIRMED = "confirmed"
+    IGNORED = "ignored"
+    CANCELLED = "cancelled"
+
+
 class TradeType(StrEnum):
     BUY = "buy"
     SELL = "sell"

@@ -5,6 +5,8 @@ everything below is "unreleased" and sits on the `revival` branch.
 
 ## 2026-12-01 to 2026-12-09
 
+- Subscriptions screen: recurring charges with monthly and yearly cost, next expected date, price changes and
+  confirm, ignore or cancelled decisions (migration 0008).
 - Average spending per category, a page per category, and the matching agent route and MCP tool.
 - Agent API and MCP adviser tools: recurring payments, goals, loan scenarios, portfolio depth, net worth
   history, money signals, budget preview and apply with a diff hash, category creation.
