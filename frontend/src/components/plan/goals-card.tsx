@@ -9,7 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { CardSkeleton } from "@/components/fp/page-skeletons";
 import { IconChip } from "@/components/fp/card-heading";
 import { EmptyState } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
@@ -63,7 +63,7 @@ export function GoalsSection() {
       </div>
       <ReserveCard />
       {goals.isLoading ? (
-        <LoadingBlock><Skeleton className="h-36 rounded-xl" /></LoadingBlock>
+        <LoadingBlock><CardSkeleton className="h-[160px]" figure /></LoadingBlock>
       ) : goals.isError || !goals.data ? (
         <ErrorState title="Goals could not be loaded" onRetry={() => goals.refetch()} />
       ) : goals.data.length === 0 ? (

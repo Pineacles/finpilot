@@ -46,3 +46,24 @@ export function writeHeights(update: Record<string, number>): void {
     // Storage blocked: widgets simply size themselves when their data arrives.
   }
 }
+
+/** What to hold on the very first visit, before this browser has measured anything. Only for the two
+ *  cards that sit under the hero chart on a phone or tablet, whose loaded height depends on data
+ *  (how many bills are due, which month figures exist): they reserve the height of a typical full
+ *  card, so the data arriving fills the space instead of pushing the cards below it down. The next
+ *  visit uses the measured height. Estimates from the card layouts, not from a browser. */
+const FIRST_VISIT: Record<string, number> = {
+  "month-summary:phone": 420,
+  "month-summary:tablet": 420,
+  "upcoming-payments:phone": 340,
+  "upcoming-payments:tablet": 420,
+};
+
+export function firstVisitHeight(id: string, bucket: Bucket): number | undefined {
+  return FIRST_VISIT[`${id}:${bucket}`];
+}
+
+/** The minimum height for a widget: what was measured last time, else the first-visit estimate. */
+export function heldHeight(heights: Record<string, number>, id: string, span: number, bucket: Bucket): number | undefined {
+  return heights[heightKey(id, span, bucket)] ?? firstVisitHeight(id, bucket);
+}

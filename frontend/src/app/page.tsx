@@ -11,7 +11,7 @@ import { SPAN_CLASS } from "@/lib/dashboard";
 import { longDay } from "@/lib/format";
 import { useReviewCountState } from "@/hooks/use-review-count";
 import { readReviewCountCache, writeReviewCountCache } from "@/lib/review";
-import { bucketFor, heightKey, parseHeights, readHeightsRaw, writeHeights } from "@/lib/widget-heights";
+import { bucketFor, heightKey, heldHeight, parseHeights, readHeightsRaw, writeHeights } from "@/lib/widget-heights";
 
 const noopSubscribe = () => () => {};
 
@@ -82,7 +82,7 @@ export default function OverviewPage() {
         {visible.map((item, i) => {
           const Widget = WIDGET_BY_ID[item.id].component;
           const span = item.span ?? WIDGET_BY_ID[item.id].defaultSpan;
-          const held = ready ? heights[heightKey(item.id, span, bucket)] : undefined;
+          const held = ready ? heldHeight(heights, item.id, span, bucket) : undefined;
           return (
             <div key={item.id} className="contents">
               <div data-widget={item.id} data-span={span} className={`enter min-w-0 ${SPAN_CLASS[span]}`} style={{ ["--i" as string]: i, minHeight: held }}>

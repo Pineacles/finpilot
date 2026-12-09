@@ -1,5 +1,5 @@
-import { ListSkeleton } from "@/components/fp/page-skeletons";
+import { ReviewSkeleton } from "@/components/fp/page-skeletons";
 
 export default function Loading() {
-  return <ListSkeleton delay={0} />;
+  return <ReviewSkeleton delay={0} />;
 }

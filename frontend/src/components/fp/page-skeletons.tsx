@@ -116,3 +116,54 @@ export function ListSkeleton({ delay }: { delay?: number } = {}) {
     </LoadingBlock>
   );
 }
+
+/** Budgets: the plan card beside the goals column, the "can I afford it" section under both. */
+export function BudgetsSkeleton({ delay, goalsOnly = false }: { delay?: number; goalsOnly?: boolean } = {}) {
+  return (
+    <LoadingBlock delay={delay}>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        <CardSkeleton className={cn("h-[420px] lg:col-span-8", goalsOnly && "max-lg:hidden")} rows={5} />
+        <div className="flex flex-col gap-3 lg:col-span-4">
+          <div className="flex items-center justify-between"><Skeleton className="h-5 w-16" /><Skeleton className="h-8 w-28 rounded-lg" /></div>
+          <CardSkeleton className="h-[120px]" />
+          <CardSkeleton className="h-[160px]" figure />
+        </div>
+      </div>
+      {!goalsOnly && <CardSkeleton className="mt-4 h-[200px] max-lg:hidden" />}
+    </LoadingBlock>
+  );
+}
+
+/** Categories: the intro line, the add form card and the list card. */
+export function CategoriesSkeleton({ delay }: { delay?: number } = {}) {
+  return (
+    <LoadingBlock delay={delay} className="flex max-w-[860px] flex-col gap-4">
+      <Skeleton className="h-5 w-3/4" />
+      <CardSkeleton className="h-[188px] max-sm:h-[300px]" />
+      <CardSkeleton rows={6} />
+    </LoadingBlock>
+  );
+}
+
+/** Review: the subtitle, three question cards and the explanation card beside them. */
+export function ReviewSkeleton({ delay }: { delay?: number } = {}) {
+  return (
+    <LoadingBlock delay={delay} className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+      <div className="flex min-w-0 flex-col gap-4">
+        <Skeleton className="h-4 w-48" />
+        {[0, 1, 2].map((i) => <Skeleton key={i} className="h-44 rounded-[20px]" />)}
+      </div>
+      <div className="hidden lg:block"><CardSkeleton className="h-[320px]" rows={3} /></div>
+    </LoadingBlock>
+  );
+}
+
+/** Names to check: a filter row and cards of the same height as the real ones. */
+export function NamesSkeleton({ delay }: { delay?: number } = {}) {
+  return (
+    <LoadingBlock delay={delay} className="flex flex-col gap-3">
+      <Skeleton className="h-11 w-full rounded-lg" />
+      {[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 w-full" />)}
+    </LoadingBlock>
+  );
+}

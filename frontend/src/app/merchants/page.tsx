@@ -10,10 +10,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { CardHeading, ToneDot } from "@/components/fp/card-heading";
-import { EmptyState } from "@/components/fp/empty-state";
+import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { Field, selectClass } from "@/components/settings/fields";
 import { groupCategories } from "@/lib/categories";
@@ -155,7 +154,7 @@ export default function MerchantsPage() {
           {merchants.isError ? (
             <ErrorState title="Rules could not be loaded" message="Check your connection and try again." onRetry={() => void merchants.refetch()} />
           ) : merchants.isPending ? (
-            <LoadingBlock><Skeleton className="h-48" /></LoadingBlock>
+            <LoadingBlock><SkeletonRows count={6} /></LoadingBlock>
           ) : list.length === 0 ? (
             <EmptyState icon={Store} title="No rules yet" description="Add one above, or change a transaction's category and apply it to all of that merchant." />
           ) : (

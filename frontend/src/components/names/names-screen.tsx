@@ -10,7 +10,7 @@ import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/fp/empty-state";
 import { Refreshing } from "@/components/fp/refreshing";
 import { SegmentedControl } from "@/components/fp/segmented-control";
-import { ErrorState } from "@/components/fp/states";
+import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { NameActions, type NameMode } from "@/components/names/name-actions";
 import { selectClass } from "@/components/settings/fields";
 import { useNamesMutation, useNamesQuery } from "@/hooks/use-names";
@@ -109,7 +109,7 @@ export function NamesScreen() {
       {q.isError ? (
         <ErrorState title="The names could not be loaded" onRetry={() => q.refetch()} />
       ) : !q.data ? (
-        <div role="status" aria-busy="true" className="flex flex-col gap-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-28 w-full" /></div>
+        <LoadingBlock className="flex flex-col gap-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-28 w-full" /></LoadingBlock>
       ) : rows.length === 0 ? (
         <EmptyState icon={Check} title={show === "unchecked" ? "Every name is checked" : "No names match"} description={show === "unchecked" ? "New names appear here after the next import." : "Try another filter."} />
       ) : (

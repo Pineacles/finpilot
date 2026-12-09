@@ -7,11 +7,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { CardHeading } from "@/components/fp/card-heading";
 import { CategoryLink } from "@/components/fp/category-link";
-import { EmptyState } from "@/components/fp/empty-state";
+import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { ColorPicker } from "@/components/settings/color-picker";
 import { Field, selectClass } from "@/components/settings/fields";
@@ -111,7 +110,7 @@ export default function CategoriesPage() {
           {query.isError ? (
             <ErrorState title="Categories could not be loaded" message="Check your connection and try again." onRetry={() => void query.refetch()} />
           ) : query.isPending ? (
-            <LoadingBlock><Skeleton className="h-48" /></LoadingBlock>
+            <LoadingBlock><SkeletonRows count={6} /></LoadingBlock>
           ) : groups.length === 0 ? (
             <EmptyState icon={Tag} title="No categories yet" description="Add your first category above." />
           ) : (

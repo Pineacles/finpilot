@@ -1,5 +1,5 @@
-import { PlanSkeleton } from "@/components/fp/page-skeletons";
+import { BudgetsSkeleton } from "@/components/fp/page-skeletons";
 
 export default function Loading() {
-  return <PlanSkeleton delay={0} />;
+  return <BudgetsSkeleton delay={0} goalsOnly />;
 }

@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { CardSkeleton } from "@/components/fp/page-skeletons";
 import { CardHeading } from "@/components/fp/card-heading";
 import { CategoryLink } from "@/components/fp/category-link";
 import { EmptyState } from "@/components/fp/empty-state";
@@ -202,7 +202,7 @@ export function BudgetsCard() {
   });
 
   if (budgets.isLoading) {
-    return <LoadingBlock><Skeleton className="h-[420px] rounded-xl" /></LoadingBlock>;
+    return <LoadingBlock><CardSkeleton className="h-[420px]" rows={5} /></LoadingBlock>;
   }
   if (budgets.isError || !budgets.data) {
     return <ErrorState title="Budgets could not be loaded" onRetry={() => budgets.refetch()} />;
