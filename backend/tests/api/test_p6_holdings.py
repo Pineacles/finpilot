@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
+from app.core import clock
 from app.models.portfolio import DailyClose, Quote, StockPosition, StockTransaction
 from app.services.market import daily_closes
 from app.services.portfolio import ledger
@@ -284,7 +285,7 @@ async def test_trade_routes_are_per_user_and_guarded(db, auth_client, client, us
 
 async def test_daily_ranges_read_stored_closes_without_a_live_call(db, auth_client):
     await _world(db, auth_client.user.id)
-    today = dt.datetime.now(dt.UTC).date()
+    today = clock.today()  # the app's own date (Zurich), which differs from UTC just after midnight
     await daily_closes.store_closes(
         db, "AAA", "CHF", [(today - dt.timedelta(days=n), Decimal(140 + n)) for n in range(1, 13)], "feed"
     )
