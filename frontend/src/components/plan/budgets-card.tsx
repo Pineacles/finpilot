@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Lightbulb, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +18,7 @@ import { EmptyState } from "@/components/fp/empty-state";
 import { Money } from "@/components/fp/money";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatusBadge } from "@/components/fp/status-badge";
+import { toast } from "@/components/ui/toast";
 import { api, screensApi } from "@/lib/api";
 import { amount } from "@/lib/format";
 import { budgetBar, budgetState, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
@@ -31,7 +33,7 @@ function BudgetBar({ spent, amountValue, state }: { spent: number; amountValue: 
   return (
     <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={`${Math.round((spent / (amountValue || 1)) * 100)} percent used`}>
       <div
-        className="h-full rounded-full"
+        className="bar-grow h-full rounded-full"
         style={{
           width: `${bar.fill * 100}%`,
           background:
@@ -159,15 +161,28 @@ export function BudgetsCard() {
   const [editPlan, setEditPlan] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Budget | null>(null);
+  const reduced = useReducedMotion();
   const [dismissed, setDismissed] = useState(false);
   const move = useMutation({
     mutationFn: (t: { hotId: string; donorId: string; amount: number }) =>
       screensApi.moveBudget({ from_id: t.donorId, to_id: t.hotId, amount: t.amount }),
     onSettled: () => qc.invalidateQueries({ queryKey: ["budgets"] }),
   });
+  // The budget leaves the list at once; a failure puts it back (the dialog stays open to say so).
   const del = useMutation({
     mutationFn: (id: string) => api.deleteBudget(id),
-    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["budgets"] }); setRemoving(null); },
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey: ["budgets"] });
+      const before = qc.getQueriesData<Budget[]>({ queryKey: ["budgets"] });
+      qc.setQueriesData<Budget[]>({ queryKey: ["budgets"] }, (items) => (Array.isArray(items) ? items.filter((b) => b.id !== id) : items));
+      setRemoving(null);
+      return { before };
+    },
+    onError: (_e, _id, ctx) => {
+      for (const [key, data] of ctx?.before ?? []) qc.setQueryData(key, data);
+      toast.add({ title: "The budget was not deleted", description: "It is back in the list. Try again.", type: "error", timeout: 6000 });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["budgets"] }),
   });
 
   if (budgets.isLoading) {
@@ -227,10 +242,19 @@ export function BudgetsCard() {
             <EmptyState icon={PiggyBank} title="Add a budget to follow a category" action={<Button onClick={() => setAdding(true)}>New budget</Button>} />
           ) : (
             <ul className="flex flex-col">
+              <AnimatePresence initial={false}>
               {list.map((b) => {
                 const state = budgetState(b.spent, b.amount);
                 return (
-                  <li key={b.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 border-t border-border/60 py-4 first:border-t-0 first:pt-1">
+                  <motion.li
+                    key={b.id}
+                    layout={reduced ? false : "position"}
+                    initial={reduced ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={reduced ? undefined : { opacity: 0, height: 0, paddingTop: 0, paddingBottom: 0 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 overflow-hidden border-t border-border/60 py-4 first:border-t-0 first:pt-1"
+                  >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="tone-dot" data-tone={toneSlot(catColor(b.category_id) ?? -1)} aria-hidden="true" />
                       <span className="truncate text-[14.5px] font-semibold" translate="no">{b.name}</span>
@@ -244,9 +268,10 @@ export function BudgetsCard() {
                       <StatusBadge status={state} />
                       <span className="type-meta tabular-nums text-muted-foreground">{b.amount - b.spent >= 0 ? `${amount(b.amount - b.spent)} left` : `${amount(b.spent - b.amount)} over`}</span>
                     </div>
-                  </li>
+                  </motion.li>
                 );
               })}
+              </AnimatePresence>
             </ul>
           )}
           <div className="flex items-start justify-between gap-3 border-t border-border/60 pt-3.5">
@@ -297,7 +322,6 @@ export function BudgetsCard() {
             <AlertDialogTitle>Delete the {removing?.name} budget?</AlertDialogTitle>
             <AlertDialogDescription>Your transactions stay. Only the budget goes.</AlertDialogDescription>
           </AlertDialogHeader>
-          {del.isError && <p role="alert" className="type-meta text-destructive">Could not delete it. Try again.</p>}
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={del.isPending} onClick={() => removing && del.mutate(removing.id)}>Delete budget</AlertDialogAction>

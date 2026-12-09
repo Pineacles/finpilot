@@ -441,6 +441,10 @@ body::before {
 @keyframes row-in { from { opacity: 0; transform: translateY(4px); } }
 .row-in { animation: row-in 220ms var(--ease-out) both; }
 
+/* Progress bars grow in from the left once, then glide when their value changes. */
+@keyframes bar-grow { from { transform: scaleX(0); } }
+.bar-grow { transform-origin: left; animation: bar-grow 520ms var(--ease-out) both; transition: width 420ms var(--ease-out); }
+
 /* Data replacing a skeleton fades in (opacity only, so nothing shifts) instead of popping. */
 .content-in { animation: reveal 200ms var(--ease-out) both; }
 
@@ -501,7 +505,7 @@ body::before {
   }
   .skeleton::after, .live-dot::before { animation: none; }
   [data-first-load] .enter, [data-first-load] .stagger > * { animation: none; }
-  .skeleton-reveal, .route-enter, .row-in, .content-in { animation: none; }
+  .skeleton-reveal, .route-enter, .row-in, .content-in, .bar-grow { animation: none; transition: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   .press:active { transform: none; }
   .refreshing-bar::before { animation: none; width: 100%; opacity: .5; }
