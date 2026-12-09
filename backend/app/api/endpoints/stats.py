@@ -15,6 +15,7 @@ from app.models.user import User
 from app.schemas.category_averages import CategoryAveragesResponse, CategoryDetailResponse
 from app.schemas.merchant_stats import MerchantSpendingResponse
 from app.schemas.stats import (
+    DailySpending,
     MonthlyStatsResponse,
     MonthPace,
     NetWorthResponse,
@@ -79,6 +80,15 @@ async def month_pace_route(
     """This month's spending so far against the same day of last month and the usual of the last three
     full months. A fair pace: fixed costs land early, so a straight-line projection misleads."""
     return await month_pace.month_pace(db, user.id)
+
+
+@router.get("/daily", response_model=DailySpending)
+async def daily_spending_route(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Running spending by day of the month: this month up to today and all of last month."""
+    return await month_pace.daily_spending(db, user.id)
 
 
 @router.get("/net-worth", response_model=NetWorthResponse)

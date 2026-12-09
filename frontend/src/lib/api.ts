@@ -412,6 +412,8 @@ export const screensApi = {
   netWorth: (days: number) => request<NetWorthSeries>(`/api/dashboard/stats/net-worth?days=${days}`),
   /** This month so far against the same day of earlier months (a fair pace). */
   monthPace: () => request<{ month: string; day: number; spent: number; usual: number | null; usual_months: number; vs_usual: number | null; vs_previous: number | null }>("/api/dashboard/stats/month-pace"),
+  /** Running spending by day of the month: this month up to today and all of last month. */
+  dailySpending: () => request<{ current: { month: string; points: { day: number; spent: number; total: number }[] }; previous: { month: string; points: { day: number; spent: number; total: number }[] } }>("/api/dashboard/stats/daily"),
   /** Average per month of every category over the last full months (3, 6, 12), spending or income. */
   categoryAverages: (months: number, kind: "expense" | "income" = "expense") =>
     request<CategoryAverages>(`/api/dashboard/stats/category-averages?months=${months}&kind=${kind}`),

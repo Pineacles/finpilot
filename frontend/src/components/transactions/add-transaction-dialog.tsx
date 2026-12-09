@@ -96,7 +96,7 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
 
           <div>
             <label className="text-[13px] text-muted-foreground block mb-1.5">Merchant</label>
-            <Input
+            <Input aria-label="Merchant"
               placeholder="Migros, Salary, Landlord..."
               value={form.merchant}
               onChange={(e) => setForm({ ...form, merchant: e.target.value })}
@@ -107,7 +107,7 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-[13px] text-muted-foreground block mb-1.5">Amount</label>
-              <Input
+              <Input aria-label="Amount"
                 type="number"
                 min="0"
                 step="0.01"
@@ -119,7 +119,7 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
             </div>
             <div>
               <label className="text-[13px] text-muted-foreground block mb-1.5">Date</label>
-              <Input
+              <Input aria-label="Date"
                 type="date"
                 value={form.date}
                 onChange={(e) => setForm({ ...form, date: e.target.value })}
@@ -131,10 +131,10 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-[13px] text-muted-foreground block mb-1.5">Account</label>
-              <select
+              <select aria-label="Account"
                 value={form.account_id}
                 onChange={(e) => setForm({ ...form, account_id: e.target.value })}
-                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer"
+                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {accounts.length === 0 && <option value="">No accounts</option>}
                 {accounts.map((a) => (
@@ -144,10 +144,10 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
             </div>
             <div>
               <label className="text-[13px] text-muted-foreground block mb-1.5">Category</label>
-              <select
+              <select aria-label="Category"
                 value={form.category_id}
                 onChange={(e) => setForm({ ...form, category_id: e.target.value })}
-                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer"
+                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <option value="">Uncategorized</option>
                 {groupedCategories.map((g) => (
@@ -165,7 +165,7 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
 
           <div>
             <label className="text-[13px] text-muted-foreground block mb-1.5">Notes (optional)</label>
-            <Input
+            <Input aria-label="Notes"
               placeholder="Notes..."
               value={form.notes}
               onChange={(e) => setForm({ ...form, notes: e.target.value })}

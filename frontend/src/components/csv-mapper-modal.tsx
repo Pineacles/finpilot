@@ -147,11 +147,13 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
               </p>
             </div>
             <button
+              type="button"
+              aria-label="Close"
               onClick={onClose}
               disabled={importing}
               className="h-10 w-10 rounded-xl bg-accent flex items-center justify-center hover:bg-muted transition-colors cursor-pointer disabled:opacity-50"
             >
-              <X className="h-5 w-5" />
+              <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
 
@@ -175,10 +177,10 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
                   <label className="text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">
                     Use a saved profile
                   </label>
-                  <select
+                  <select aria-label="Use a saved profile"
                     onChange={e => e.target.value && applyProfile(e.target.value)}
                     defaultValue=""
-                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none"
+                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <option value="">Select a saved mapping</option>
                     {profiles.map(p => (
@@ -214,14 +216,14 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-[12px] font-semibold text-muted-foreground block mb-1.5 uppercase tracking-wide">Date column</label>
-                  <ColumnSelect columns={preview.columns} value={dateCol} onChange={setDateCol} />
+                  <ColumnSelect label="Date column" columns={preview.columns} value={dateCol} onChange={setDateCol} />
                 </div>
                 <div>
                   <label className="text-[12px] font-semibold text-muted-foreground block mb-1.5 uppercase tracking-wide">Date format</label>
-                  <select
+                  <select aria-label="Date format"
                     value={dateFormat}
                     onChange={e => setDateFormat(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none"
+                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     {DATE_FORMATS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
                   </select>
@@ -246,16 +248,16 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
                     </button>
                   </div>
                   {amountMode === "single" ? (
-                    <ColumnSelect columns={preview.columns} value={amountCol} onChange={setAmountCol} />
+                    <ColumnSelect label="Amount column" columns={preview.columns} value={amountCol} onChange={setAmountCol} />
                   ) : (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <p className="text-[11px] text-muted-foreground mb-1">Debit (money out)</p>
-                        <ColumnSelect columns={preview.columns} value={debitCol} onChange={setDebitCol} />
+                        <ColumnSelect label="Debit column" columns={preview.columns} value={debitCol} onChange={setDebitCol} />
                       </div>
                       <div>
                         <p className="text-[11px] text-muted-foreground mb-1">Credit (money in)</p>
-                        <ColumnSelect columns={preview.columns} value={creditCol} onChange={setCreditCol} />
+                        <ColumnSelect label="Credit column" columns={preview.columns} value={creditCol} onChange={setCreditCol} />
                       </div>
                     </div>
                   )}
@@ -263,7 +265,7 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
 
                 <div>
                   <label className="text-[12px] font-semibold text-muted-foreground block mb-1.5 uppercase tracking-wide">Description column</label>
-                  <ColumnSelect columns={preview.columns} value={descriptionCol} onChange={setDescriptionCol} allowEmpty />
+                  <ColumnSelect label="Description column" columns={preview.columns} value={descriptionCol} onChange={setDescriptionCol} allowEmpty />
                 </div>
 
                 <div>
@@ -298,10 +300,10 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
 
                 <div className="sm:col-span-2">
                   <label className="text-[12px] font-semibold text-muted-foreground block mb-1.5 uppercase tracking-wide">Target account</label>
-                  <select
+                  <select aria-label="Target account"
                     value={accountId}
                     onChange={e => setAccountId(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none"
+                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     {accounts.map(a => (
                       <option key={a.id} value={a.id}>{a.name} ({a.type})</option>
@@ -313,7 +315,7 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
                   <label className="text-[12px] font-semibold text-muted-foreground block mb-1.5 uppercase tracking-wide">
                     Save as reusable profile (optional)
                   </label>
-                  <Input
+                  <Input aria-label="Save as reusable profile"
                     value={saveProfileName}
                     onChange={e => setSaveProfileName(e.target.value)}
                     placeholder="e.g. Cumulus Card Export"
@@ -352,12 +354,13 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
   );
 }
 
-function ColumnSelect({ columns, value, onChange, allowEmpty }: { columns: string[]; value: string; onChange: (v: string) => void; allowEmpty?: boolean }) {
+function ColumnSelect({ columns, value, onChange, allowEmpty, label }: { columns: string[]; value: string; onChange: (v: string) => void; allowEmpty?: boolean; label: string }) {
   return (
     <select
+      aria-label={label}
       value={value}
       onChange={e => onChange(e.target.value)}
-      className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none"
+      className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
     >
       {allowEmpty && <option value="">None</option>}
       {!allowEmpty && !value && <option value="">Select column</option>}

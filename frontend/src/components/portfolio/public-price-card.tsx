@@ -80,7 +80,7 @@ export function PublicPriceCard({
             ]}
             chartClassName="h-[220px] aspect-auto"
           >
-            <AreaChart data={points} margin={chartTheme.margin}>
+            <AreaChart data={points} margin={chartTheme.margin} accessibilityLayer>
               <AreaGradient id="pub-price" color={stroke} />
               <CartesianGrid {...chartTheme.grid} />
               <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={36} tickFormatter={(d: string) => (long ? monthShort(d.slice(0, 7)) : dayMonth(d))} />

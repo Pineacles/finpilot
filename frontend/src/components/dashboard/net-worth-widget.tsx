@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Area, AreaChart, XAxis, YAxis } from "recharts";
+import Link from "next/link";
 import { Wallet } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -64,7 +65,12 @@ export function NetWorthWidget() {
 
   return (
     <Card className="h-full">
-      <CardHeading icon={Wallet} kind="worth" title="Net worth" />
+      <CardHeading
+        icon={Wallet}
+        kind="worth"
+        title="Net worth"
+        action={<Link href={`/stats?period=${range === "1M" || range === "3M" ? "3" : range === "6M" ? "6" : "12"}#net-worth`} className="type-meta inline-flex min-h-11 items-center font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring md:min-h-0">Details</Link>}
+      />
       <CardContent className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
         <div className="flex min-w-0 flex-col gap-3">
           {overview.isError ? (
@@ -119,7 +125,7 @@ export function NetWorthWidget() {
               rows={view.rows}
               chartClassName="aspect-auto h-[150px] md:h-[190px]"
             >
-              <AreaChart data={view.rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+              <AreaChart data={view.rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} accessibilityLayer>
                 <AreaGradient id="nw-fill" color={stroke} />
                 <XAxis dataKey="date" ticks={view.ticks} tickFormatter={(d: string) => monthShort.format(new Date(`${d}T12:00:00Z`))} {...chartTheme.xAxis} />
                 <YAxis hide domain={view.domain} />

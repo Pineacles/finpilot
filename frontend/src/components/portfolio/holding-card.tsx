@@ -222,7 +222,7 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
               ]}
               chartClassName="h-[220px] aspect-auto md:h-[250px]"
             >
-              <AreaChart data={points} margin={{ ...chartTheme.margin, right: 12 }}>
+              <AreaChart data={points} margin={{ ...chartTheme.margin, right: 12 }} accessibilityLayer>
                 <AreaGradient id={gradientId} color={color} strong />
                 <CartesianGrid {...chartTheme.grid} />
                 <XAxis dataKey="date" {...chartTheme.xAxis} tickFormatter={tickFor(range)} minTickGap={32} />

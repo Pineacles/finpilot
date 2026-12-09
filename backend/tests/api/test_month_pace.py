@@ -91,3 +91,21 @@ async def test_a_short_month_is_counted_to_its_last_day(db):
     # The 31st of a month against February: the whole of February is compared, not an empty day 31.
     assert month_pace._through_day(dt.date(2026, 2, 1), 31) == dt.date(2026, 2, 28)
     assert month_pace._through_day(dt.date(2026, 12, 1), 9) == dt.date(2026, 12, 9)
+
+
+async def test_daily_series_is_a_running_total_for_this_month_and_all_of_last(auth_client, db):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    await _spend(db, uid, bank, dt.date(2026, 12, 2), 40)
+    await _spend(db, uid, bank, dt.date(2026, 12, 2), 10)
+    await _spend(db, uid, bank, dt.date(2026, 12, 7), 25)
+    await _spend(db, uid, bank, dt.date(2026, 12, 20), 999)  # after today: not a real day yet
+    await _spend(db, uid, bank, dt.date(2026, 11, 30), 70)
+    await db.commit()
+    body = (await auth_client.get("/api/dashboard/stats/daily")).json()
+    cur, prev = body["current"], body["previous"]
+    assert cur["month"] == "2026-12" and len(cur["points"]) == 9  # stops at today, the 9th
+    assert [float(p["total"]) for p in cur["points"]] == [0, 50, 50, 50, 50, 50, 75, 75, 75]
+    assert float(cur["points"][1]["spent"]) == 50
+    assert prev["month"] == "2026-11" and len(prev["points"]) == 30  # the whole month
+    assert float(prev["points"][-1]["total"]) == 70 and float(prev["points"][0]["total"]) == 0

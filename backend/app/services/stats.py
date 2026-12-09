@@ -138,6 +138,29 @@ async def spent_between(
     return to_decimal(total)
 
 
+async def daily_spend(db: AsyncSession, user_id: str, start: date, end: date) -> dict[date, Decimal]:
+    """Spending per day from `start` to `end` (inclusive), by the same rule as `spent_between`. Days
+    without spending are absent."""
+    rows = (
+        await db.execute(
+            select(Transaction.date, func.coalesce(func.sum(line_spend()), 0))
+            .select_from(Transaction)
+            .outerjoin(TransactionSplit, SPLIT_JOIN)
+            .where(
+                and_(
+                    Transaction.user_id == user_id,
+                    counts_in_flow(lines=True),
+                    is_spending_line(),
+                    Transaction.date >= start,
+                    Transaction.date <= end,
+                )
+            )
+            .group_by(Transaction.date)
+        )
+    ).all()
+    return {day: to_decimal(total) for day, total in rows}
+
+
 def _pct(part: Decimal, whole: Decimal) -> Decimal:
     return quantize_to(part / whole * 100, "0.01") if whole else ZERO
 

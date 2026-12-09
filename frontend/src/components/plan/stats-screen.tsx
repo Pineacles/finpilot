@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, Cell, AreaChart, Area, ReferenceLine } from "recharts";
+import { Bar, BarChart, Cell, AreaChart, Area, Line, LineChart, ReferenceLine } from "recharts";
 import { ArrowUpRight, BarChart3, ChevronDown, PieChart, Scale, Store, Table2, TrendingUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,17 +19,18 @@ import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatsSkeleton } from "@/components/fp/page-skeletons";
 import { PageActions } from "@/components/shell/page-actions";
-import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, chartTheme, steadyTooltip, trendStroke, chartMotion, useReducedMotion } from "@/components/fp/chart";
+import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, ZoomBrush, chartTheme, steadyTooltip, trendStroke, chartMotion, useReducedMotion } from "@/components/fp/chart";
 import { screensApi } from "@/lib/api";
 import { amount, amountInt, fullDate } from "@/lib/format";
 import { CardGapNote } from "@/components/fp/card-gap-note";
 import { monthLong, monthShort, stackMonths } from "@/lib/plan";
-import { breakdown, resolveActive, type BreakdownRow } from "@/lib/category-averages";
+import { breakdown, categorySeries, resolveActive, type BreakdownRow } from "@/lib/category-averages";
+import { Strip } from "@/components/plan/averages-screen";
 import { useCountUpText } from "@/hooks/use-count-up";
 import { niceScale, rangeTrend } from "@/lib/portfolio";
 import { balanceDomain, balanceLineType, monthTicks } from "@/lib/dashboard";
 import { toneVar } from "@/lib/tone";
-import { insights, paceInsight } from "@/lib/stats-insights";
+import { dailyRows, insights, paceInsight } from "@/lib/stats-insights";
 import { categoryInfo, categoryTrend, monthsFor, parseSelection, trendAverage, type Period, type StatsSelection } from "@/lib/stats-select";
 import { cn } from "@/lib/utils";
 
@@ -80,7 +81,7 @@ function SelectionChip({ label, onClear, children }: { label: string; onClear: (
   );
 }
 
-function BreakdownItem({ row, max, hl, child, selected, onSelect }: { row: BreakdownRow; max: number; hl: Highlight; child?: boolean; selected: boolean; onSelect: () => void }) {
+function BreakdownItem({ row, max, hl, child, selected, onSelect, trend }: { row: BreakdownRow; max: number; hl: Highlight; child?: boolean; selected: boolean; onSelect: () => void; trend?: { series: number[]; labels: string[] } }) {
   const reduced = useReducedMotion();
   const dim = hl.active != null && hl.active !== row.key;
   const on = hl.active === row.key;
@@ -122,9 +123,12 @@ function BreakdownItem({ row, max, hl, child, selected, onSelect }: { row: Break
           transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }}
         />
       </span>
-      <span className="col-start-2 row-start-1 flex min-w-[84px] flex-col items-end md:col-auto md:row-auto">
-        <span className="text-[14px] font-[640] tabular-nums"><Tween value={row.total} /></span>
-        <span className="type-caption tabular-nums text-muted-foreground">{row.share.toFixed(1)} %</span>
+      <span className="col-start-2 row-start-1 flex items-center justify-end gap-3 md:col-auto md:row-auto">
+        {trend && trend.series.length > 1 && <Strip series={trend.series} labels={trend.labels} color={color} className="hidden h-5 w-16 md:flex" />}
+        <span className="flex min-w-[84px] flex-col items-end">
+          <span className="text-[14px] font-[640] tabular-nums"><Tween value={row.total} /></span>
+          <span className="type-caption tabular-nums text-muted-foreground">{row.share.toFixed(1)} %</span>
+        </span>
       </span>
     </li>
   );
@@ -140,6 +144,9 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
   const first = view[0];
   const b = useMemo(() => breakdown(view, TOP_ROWS), [view]);
   const pick = (key: string) => setSel({ category: sel.category === key ? null : key });
+  // Each row's strip shows the category over the whole period, whichever month is picked.
+  const trendLabels = useMemo(() => data.months.map((m) => m.month), [data.months]);
+  const trendOf = (key: string) => ({ series: categorySeries(data.months, new Set([key])), labels: trendLabels });
   const max = Math.max(1, ...[...b.head, ...(b.other ? [b.other] : [])].map((r) => r.total));
   const rowsAll = [...b.head, ...b.rest];
   const period = single ? `${monthTitle(cur.month)}${cur.running ? " (running)" : ""}` : `${monthLong(first.month)} to ${monthLong(cur.month)}${cur.running ? " (running)" : ""}`;
@@ -175,7 +182,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
           </div>
         ) : (
           <ul className="-mx-2 flex flex-col" aria-label={`Spending by category, last ${months} months`}>
-            {b.head.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} selected={sel.category === r.key} onSelect={() => pick(r.key)} />)}
+            {b.head.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} selected={sel.category === r.key} onSelect={() => pick(r.key)} trend={trendOf(r.key)} />)}
             {b.other && (
               <>
                 <li
@@ -219,7 +226,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
                         transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }}
                         aria-label="Smaller categories"
                       >
-                        {b.rest.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} child selected={sel.category === r.key} onSelect={() => pick(r.key)} />)}
+                        {b.rest.map((r) => <BreakdownItem key={r.key} row={r} max={max} hl={effective} child selected={sel.category === r.key} onSelect={() => pick(r.key)} trend={trendOf(r.key)} />)}
                       </motion.ul>
                     )}
                   </AnimatePresence>
@@ -335,7 +342,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
             className="lg:flex-1"
             chartClassName="h-[240px] aspect-auto lg:h-auto lg:min-h-[240px] lg:flex-1"
           >
-            <BarChart data={chartRows} margin={chartTheme.margin}>
+            <BarChart data={chartRows} margin={chartTheme.margin} accessibilityLayer>
               <CartesianGrid {...chartTheme.grid} />
               <XAxis dataKey="label" {...chartTheme.xAxis} />
               <YAxis {...chartTheme.yAxis} />
@@ -410,12 +417,12 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
               className="flex items-center transition-opacity duration-150 motion-reduce:transition-none"
             >
               {s.key === "other" ? (
-                <button type="button" aria-expanded={otherOpen} onClick={() => setOtherOpen(!otherOpen)} className="flex min-h-7 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                <button type="button" aria-expanded={otherOpen} onClick={() => setOtherOpen(!otherOpen)} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(-1) }} aria-hidden="true" />Other ({folded.length})
                   <ChevronDown className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                 </button>
               ) : (
-                <button type="button" onClick={() => setSel({ category: s.key })} className="flex min-h-7 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${s.label}: show its months`}>
+                <button type="button" onClick={() => setSel({ category: s.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${s.label}: show its months`}>
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(s.tone ?? -1) }} aria-hidden="true" />{s.label}
                 </button>
               )}
@@ -426,7 +433,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
           <ul className="type-caption flex flex-wrap gap-x-1 gap-y-0.5 rounded-lg bg-muted/50 p-1.5 text-muted-foreground" aria-label="Categories in Other">
             {folded.map((f) => (
               <li key={f.key} onPointerEnter={() => hl.setActive(f.key)} onPointerLeave={() => hl.setActive(null)}>
-                <button type="button" onClick={() => setSel({ category: f.key })} className="flex min-h-7 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${f.name}: show its months`}>
+                <button type="button" onClick={() => setSel({ category: f.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${f.name}: show its months`}>
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(f.tone ?? -1) }} aria-hidden="true" />{f.name}<span className="tabular-nums">{amount(f.total)}</span>
                 </button>
               </li>
@@ -439,15 +446,86 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
   );
 }
 
+/** Running spending by day: this month's line against last month's, so the gap reads at a glance. The
+ *  tooltip is shared (both months at the hovered day); arrow keys step through the days. */
+function MonthVersusLast() {
+  const q = useQuery({ queryKey: ["daily-spending"], queryFn: screensApi.dailySpending, staleTime: 60_000 });
+  const rows = useMemo(() => (q.data ? dailyRows(q.data.current, q.data.previous) : []), [q.data]);
+  if (q.isLoading) return <Card className="lg:col-span-2"><CardContent><LoadingBlock><Skeleton className="h-[260px]" /></LoadingBlock></CardContent></Card>;
+  if (q.isError || !q.data) return null;
+  const cur = q.data.current;
+  const prev = q.data.previous;
+  if (!cur.points.some((p) => p.total > 0) && !prev.points.some((p) => p.total > 0)) return null;
+  const today = cur.points.length;
+  const now = cur.points[today - 1]?.total ?? 0;
+  const then = prev.points[Math.min(today, prev.points.length) - 1]?.total ?? 0;
+  const gap = now - then;
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeading icon={TrendingUp} title={`${monthLong(cur.month)} against ${monthLong(prev.month)}`} />
+      <CardContent className="flex flex-col gap-3">
+        <p className="type-meta text-muted-foreground">
+          {then > 0 ? `By day ${today} you have spent ${amount(now)}, ${amount(Math.abs(gap))} ${gap > 0 ? "more" : gap < 0 ? "less" : "the same"} than by the same day last month.` : `By day ${today} you have spent ${amount(now)}.`}
+        </p>
+        <ChartFrame
+          config={{ current: { label: monthLong(cur.month), color: "var(--primary)" }, previous: { label: monthLong(prev.month), color: "var(--muted-foreground)" } }}
+          label={`Running spending by day of the month: ${monthLong(cur.month)} is ${amount(now)} by day ${today}, ${monthLong(prev.month)} was ${amount(then)} by the same day.`}
+          rows={rows}
+          columns={[
+            { key: "day", label: "Day" },
+            { key: "current", label: `${monthLong(cur.month)} (CHF)`, numeric: true, format: (v) => (v == null ? "" : amount(Number(v))) },
+            { key: "previous", label: `${monthLong(prev.month)} (CHF)`, numeric: true, format: (v) => (v == null ? "" : amount(Number(v))) },
+          ]}
+          chartClassName="h-[220px] aspect-auto md:h-[260px]"
+        >
+          <LineChart data={rows} margin={chartTheme.margin} accessibilityLayer>
+            <CartesianGrid {...chartTheme.grid} />
+            <XAxis dataKey="day" {...chartTheme.xAxis} interval="preserveStartEnd" minTickGap={24} />
+            <YAxis {...chartTheme.yAxis} width={52} />
+            <Tooltip cursor={chartTheme.cursor} {...steadyTooltip} content={<DailyTooltip cur={monthLong(cur.month)} prev={monthLong(prev.month)} />} />
+            <Line dataKey="previous" stroke="var(--muted-foreground)" strokeWidth={2} strokeDasharray="5 4" dot={false} activeDot={{ ...chartTheme.activeDot, fill: "var(--muted-foreground)" }} type="stepAfter" {...chartMotion()} />
+            <Line dataKey="current" stroke="var(--primary)" strokeWidth={2.5} dot={false} activeDot={{ ...chartTheme.activeDot, fill: "var(--primary)" }} type="stepAfter" {...chartMotion()} />
+          </LineChart>
+        </ChartFrame>
+        <p className="type-caption flex flex-wrap gap-x-4 text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-5 rounded-full bg-primary" aria-hidden="true" />{monthLong(cur.month)}</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-5 border-t-2 border-dashed border-muted-foreground" aria-hidden="true" />{monthLong(prev.month)}</span>
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DailyTooltip({ cur, prev, active, payload }: { cur: string; prev: string; active?: boolean; payload?: { payload?: { day: number; current: number | null; previous: number | null } }[] }) {
+  const row = payload?.[0]?.payload;
+  if (!active || !row) return null;
+  return (
+    <div className="glass glass-strong grid min-w-[180px] gap-1.5 rounded-xl px-3 py-2.5">
+      <span className="type-caption text-muted-foreground">Day {row.day}</span>
+      {([[cur, row.current], [prev, row.previous]] as const).map(([name, v]) => v != null && (
+        <div key={name} className="flex items-baseline justify-between gap-4 type-caption">
+          <span className="text-muted-foreground">{name}</span>
+          <span className="font-semibold tabular-nums text-foreground">{amount(v)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function NetWorth({ months }: { months: Months }) {
   const q = useQuery({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]), placeholderData: keepPreviousData });
   const rows = (q.data?.points ?? []).map((p) => ({ date: p.date, net_worth: p.net_worth }));
   const scale = useMemo(() => niceScale([0, ...rows.map((r) => r.net_worth)]), [rows]);
   const first = q.data?.first_snapshot;
   const long = months !== "3";
+  // A link with #net-worth lands here once the page has its data (the card does not exist before).
+  const loaded = !q.isLoading;
+  useEffect(() => {
+    if (loaded && window.location.hash === "#net-worth") document.getElementById("net-worth")?.scrollIntoView({ block: "start" });
+  }, [loaded]);
   const stroke = trendStroke(rangeTrend(rows.map((r) => r.net_worth)));
   return (
-    <Card className="lg:col-span-2">
+    <Card id="net-worth" className="scroll-mt-20 lg:col-span-2">
       <CardHeading icon={TrendingUp} kind="worth" title={`Net worth over ${months} months`} />
       <CardContent className="flex flex-col gap-3">
         {q.isLoading ? <LoadingBlock><Skeleton className="h-[260px]" /></LoadingBlock> : q.isError || rows.length < 2 ? (
@@ -461,13 +539,14 @@ function NetWorth({ months }: { months: Months }) {
               columns={[{ key: "date", label: "Date" }, { key: "net_worth", label: "Net worth (CHF)", numeric: true, format: (v) => amount(Number(v)) }]}
               chartClassName="h-[240px] aspect-auto md:h-[280px]"
             >
-              <AreaChart data={rows} margin={chartTheme.margin}>
+              <AreaChart data={rows} margin={chartTheme.margin} accessibilityLayer>
                 <AreaGradient id="nw" color={stroke} />
                 <CartesianGrid {...chartTheme.grid} />
                 <XAxis dataKey="date" {...chartTheme.xAxis} minTickGap={40} ticks={long ? monthTicks(rows.map((r) => r.date)) : undefined} tickFormatter={(d: string) => long ? monthShort(d.slice(0, 7)) : `${d.slice(8, 10)}.${d.slice(5, 7)}.`} />
                 <YAxis {...chartTheme.yAxis} domain={[balanceDomain(rows.map((r) => r.net_worth))[0], scale.domain[1]]} ticks={scale.ticks.filter((t) => t >= balanceDomain(rows.map((r) => r.net_worth))[0])} width={52} />
                 <MoneyTooltip data={rows} dataKey="net_worth" xKey="date" formatLabel={(d) => fullDate(String(d))} />
                 <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke={stroke} strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={{ ...chartTheme.activeDot, fill: stroke }} {...chartMotion()} />
+                {long && <ZoomBrush dataKey="date" count={rows.length} tickFormatter={(d) => fullDate(String(d))} />}
               </AreaChart>
             </ChartFrame>
             {first && rows[0].date < first && <p className="type-caption text-muted-foreground">The portfolio counts as 0 before {first}, the day of its first snapshot, so the line before that date shows bank and card only.</p>}
@@ -512,6 +591,7 @@ export function StatsScreen() {
         <Refreshing active={spending.isPlaceholderData} className="flex flex-col gap-4"><InsightStrip data={spending.data} sel={sel} setSel={setSel} /><div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-2">
           <CategoryBars data={spending.data} months={months} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} sel={sel} setSel={setSel} />
           <PerMonth data={spending.data} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} sel={sel} setSel={setSel} />
+          <MonthVersusLast />
           <NetWorth months={months} />
         </div></Refreshing>
       )}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { insights, paceInsight } from "./stats-insights.ts";
+import { dailyRows, insights, paceInsight } from "./stats-insights.ts";
 
 const cat = (id, name, total) => ({ category_id: id, name, color_index: 1, total });
 const month = (m, running, cats) => ({ month: m, running, total: cats.reduce((s, c) => s + c.total, 0), categories: cats });
@@ -43,4 +43,16 @@ test("a category first seen this month is called out", () => {
 
 test("nothing to say with fewer than two months", () => {
   assert.deepEqual(insights([months[0]]), []);
+});
+
+test("daily rows put both months on one day axis and leave the future empty", () => {
+  const rows = dailyRows(
+    { month: "2026-12", points: [{ day: 1, total: 5 }, { day: 2, total: 9 }] },
+    { month: "2026-11", points: [{ day: 1, total: 2 }, { day: 2, total: 2 }, { day: 3, total: 40 }] },
+  );
+  assert.deepEqual(rows, [
+    { day: 1, current: 5, previous: 2 },
+    { day: 2, current: 9, previous: 2 },
+    { day: 3, current: null, previous: 40 },
+  ]);
 });

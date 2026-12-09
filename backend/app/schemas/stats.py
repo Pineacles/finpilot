@@ -186,3 +186,21 @@ class MonthPace(BaseModel):
     usual_months: int = 0  # how many months the usual is made of (0 to 3)
     vs_previous: MoneyOut | None = None  # spent minus the previous month's figure; null without one
     vs_usual: MoneyOut | None = None  # spent minus the usual; null without one
+
+
+class DailyPoint(BaseModel):
+    day: int  # day of the month, 1 to 31
+    spent: MoneyOut  # spent on that day
+    total: MoneyOut  # running total up to and including that day
+
+
+class DailyMonth(BaseModel):
+    month: str  # YYYY-MM
+    points: list[DailyPoint]  # one per day; the running month stops at today
+
+
+class DailySpending(BaseModel):
+    """Cumulative spending by day of the month, this month against the one before."""
+
+    current: DailyMonth
+    previous: DailyMonth

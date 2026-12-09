@@ -15,8 +15,8 @@ from dateutil.relativedelta import relativedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import ZERO, quantize_to
-from app.schemas.stats import MonthPace, PaceMonth
-from app.services.stats import spent_between
+from app.schemas.stats import DailyMonth, DailyPoint, DailySpending, MonthPace, PaceMonth
+from app.services.stats import daily_spend, spent_between
 from app.services.user_time import user_today
 
 USUAL_MONTHS = 3
@@ -56,4 +56,30 @@ async def month_pace(db: AsyncSession, user_id: str) -> MonthPace:
         usual_months=len(usual_parts),
         vs_previous=quantize_to(spent - previous, "0.01") if previous > 0 else None,
         vs_usual=quantize_to(spent - usual, "0.01") if usual is not None else None,
+    )
+
+
+async def _daily_month(db: AsyncSession, user_id: str, first: date, last_day: int) -> DailyMonth:
+    last = _through_day(first, last_day)
+    per_day = await daily_spend(db, user_id, first, last)
+    running = ZERO
+    points: list[DailyPoint] = []
+    for offset in range((last - first).days + 1):
+        spent = per_day.get(first + timedelta(days=offset), ZERO)
+        running += spent
+        points.append(DailyPoint(day=offset + 1, spent=spent, total=running))
+    return DailyMonth(month=f"{first.year:04d}-{first.month:02d}", points=points)
+
+
+async def daily_spending(db: AsyncSession, user_id: str) -> DailySpending:
+    """The running total by day for this month (up to today) and the whole month before, for the
+    cumulative this-month-against-last-month line."""
+    today = await user_today(db, user_id)
+    first = today.replace(day=1)
+    prev_first = first - relativedelta(months=1)
+    return DailySpending(
+        current=await _daily_month(db, user_id, first, today.day),
+        previous=await _daily_month(
+            db, user_id, prev_first, calendar.monthrange(prev_first.year, prev_first.month)[1]
+        ),
     )

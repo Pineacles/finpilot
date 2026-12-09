@@ -10,7 +10,7 @@ import { ChangePill } from "@/components/fp/change-pill";
 import { Money } from "@/components/fp/money";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import {
-  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, lastPointDot, trendStroke, chartMotion,
+  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, ZoomBrush, chartTheme, lastPointDot, trendStroke, chartMotion,
 } from "@/components/fp/chart";
 import { amount, amountInt, dayMonth, pct, signed } from "@/lib/format";
 import { closeLine, inRange, niceScale, rangeTrend, type ValueRange } from "@/lib/portfolio";
@@ -97,7 +97,7 @@ export function PortfolioValueCard({ value, currency, timeline, timelineLoading 
             ]}
             chartClassName="h-[200px] aspect-auto md:h-[230px]"
           >
-            <AreaChart data={rows} margin={chartTheme.margin}>
+            <AreaChart data={rows} margin={chartTheme.margin} accessibilityLayer>
               <AreaGradient id="pf-value" color={stroke} />
               <CartesianGrid {...chartTheme.grid} />
               <XAxis dataKey="date" {...chartTheme.xAxis} tickFormatter={tickDate} minTickGap={36} ticks={longRange ? monthTicks(rows.map((r) => r.date)) : undefined} />
@@ -113,6 +113,7 @@ export function PortfolioValueCard({ value, currency, timeline, timelineLoading 
                 activeDot={{ ...chartTheme.activeDot, fill: stroke }}
                 {...chartMotion()}
               />
+              {longRange && <ZoomBrush dataKey="date" count={rows.length} tickFormatter={(d) => dayMonth(String(d))} />}
             </AreaChart>
           </ChartFrame>
         )}

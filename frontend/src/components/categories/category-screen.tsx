@@ -218,7 +218,7 @@ function Inner({ id }: { id: string }) {
                 columns={[{ key: "longLabel", label: "Month" }, { key: "total", label: `CHF`, numeric: true, format: (v: unknown) => amount(Number(v)) }]}
                 chartClassName="h-[220px] aspect-auto"
               >
-                <BarChart data={rows} margin={chartTheme.margin}>
+                <BarChart data={rows} margin={chartTheme.margin} accessibilityLayer>
                   <CartesianGrid {...chartTheme.grid} />
                   <XAxis dataKey="label" {...chartTheme.xAxis} interval={0} />
                   <YAxis {...chartTheme.yAxis} />

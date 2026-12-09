@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, useSyncExternalStore } from "react";
-import { Area, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, Brush, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 import { Table2, BarChart3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
@@ -279,6 +279,25 @@ export function ChartFrame<Row extends Record<string, unknown>>({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** A range selector under a long chart: drag the handles or focus one and use the arrow keys to zoom
+ *  to a stretch of days. Shown only when there are enough points to be worth zooming. */
+export function ZoomBrush({ dataKey, count, tickFormatter }: { dataKey: string; count: number; tickFormatter?: (v: string) => string }) {
+  if (count < 30) return null;
+  return (
+    <Brush
+      dataKey={dataKey}
+      height={26}
+      travellerWidth={12}
+      stroke="var(--border)"
+      fill="var(--muted)"
+      fillOpacity={0.6}
+      tickFormatter={tickFormatter}
+      alwaysShowText={false}
+      aria-label="Zoom to a stretch of days. Use the arrow keys on a handle."
+    />
   );
 }
 

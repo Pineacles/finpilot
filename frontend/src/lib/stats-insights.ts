@@ -89,3 +89,24 @@ export function paceInsight(p: PaceFigures): Insight | null {
     tone: gap > 0 ? "loss" : "gain",
   };
 }
+
+interface DailyMonthLike {
+  month: string;
+  points: ReadonlyArray<{ day: number; total: number }>;
+}
+
+export type DailyRow = {
+  day: number;
+  /** This month's running total; null for days that have not happened yet. */
+  current: number | null;
+  /** Last month's running total; null past its last day. */
+  previous: number | null;
+};
+
+/** The two running totals on one day axis, for the this-month-against-last-month line. */
+export function dailyRows(current: DailyMonthLike, previous: DailyMonthLike): DailyRow[] {
+  const cur = new Map(current.points.map((p) => [p.day, p.total]));
+  const prev = new Map(previous.points.map((p) => [p.day, p.total]));
+  const last = Math.max(0, ...cur.keys(), ...prev.keys());
+  return Array.from({ length: last }, (_, i) => ({ day: i + 1, current: cur.get(i + 1) ?? null, previous: prev.get(i + 1) ?? null }));
+}

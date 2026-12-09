@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { stackMonths } from "./plan.ts";
-import { breakdown, foldedCategories, budgetMarker, categoryHref, categoryTransactionsHref, categoryTree, merchantHref, suggestBudgetHref, UNCATEGORIZED_HREF, resolveActive, sparkHeights } from "./category-averages.ts";
+import { breakdown, foldedCategories, budgetMarker, categoryHref, categoryTransactionsHref, categoryTree, merchantHref, suggestBudgetHref, UNCATEGORIZED_HREF, resolveActive, sparkHeights, categorySeries } from "./category-averages.ts";
 
 const cat = (id, name, total, tone = 0) => ({ category_id: id, name, color_index: tone, total });
 const month = (month, categories) => ({ month, running: false, total: 0, categories });
@@ -95,4 +95,10 @@ test("a merchant opens its exact payments for the period, spending only", () => 
     merchantHref("Corner Shop & Co", "2026-06", "2026-11"),
     "/transactions?merchant=Corner%20Shop%20%26%20Co&from=2026-06&to=2026-11&spending=1",
   );
+});
+
+test("a row's strip has one total per month, and Other sums the folded categories", () => {
+  const months = [month("2026-10", [cat("a", "A", 10), cat("b", "B", 5)]), month("2026-11", [cat("a", "A", 20)]), month("2026-12", [cat("b", "B", 2.5), cat(null, "Loose", 1)])];
+  assert.deepEqual(categorySeries(months, new Set(["a"])), [10, 20, 0]);
+  assert.deepEqual(categorySeries(months, new Set(["b", "uncategorized"])), [5, 0, 3.5]);
 });

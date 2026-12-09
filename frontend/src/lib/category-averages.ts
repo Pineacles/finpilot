@@ -96,6 +96,12 @@ export function sparkHeights(series: ReadonlyArray<number | null>): Array<number
   return series.map((v) => (v == null ? null : max > 0 ? Math.max(0, v) / max : 0));
 }
 
+/** One category's total in each month, oldest first, for a row's strip. `keys` is the row's key, or every
+ *  folded category's key for the Other row. A month the category has no line in is 0. */
+export function categorySeries(months: ReadonlyArray<MonthLike>, keys: ReadonlySet<string>): number[] {
+  return months.map((m) => r2(m.categories.reduce((s, c) => (keys.has(c.category_id ?? "uncategorized") ? s + c.total : s), 0)));
+}
+
 /** The categories `stackMonths(months, top)` folds into Other, largest first, so the legend can list
  *  each one. Same ranking as `stackMonths`. */
 export function foldedCategories(months: ReadonlyArray<MonthLike>, top = 5): BreakdownRow[] {
