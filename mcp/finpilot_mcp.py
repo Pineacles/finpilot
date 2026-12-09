@@ -2773,6 +2773,587 @@ def tool_undo(a: dict[str, Any]) -> str:
     return "Undone: " + "; ".join(out) + "."
 
 
+# ---------------------------------------------------------------- tools: adviser (recurring, goals, loans, portfolio depth, signals)
+# One block: everything an assistant needs to act as a financial adviser. The reads never change anything;
+# the writes ask for the write gate, a write key and a fresh request_id like every other write.
+
+FREQUENCIES = ["weekly", "monthly", "quarterly", "yearly"]
+
+
+def need_positive(v: Any, what: str) -> str:
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise ToolError(f"{what} must be a positive number such as 12.90.")
+    try:
+        d = Decimal(str(v).strip())
+    except InvalidOperation:
+        raise ToolError(f"{what} must be a plain positive number such as 12.90.") from None
+    if not d.is_finite() or d <= 0:
+        raise ToolError(f"{what} must be above zero, such as 12.90.")
+    return format(d, "f")
+
+
+def need_name(v: Any, what: str = "name") -> str:
+    if not isinstance(v, str) or not 1 <= len(v.strip()) <= 100:
+        raise ToolError(f"{what} is required: 1 to 100 characters.")
+    return v.strip()
+
+
+def need_frequency(v: Any) -> str:
+    if v not in FREQUENCIES:
+        raise ToolError("frequency must be weekly, monthly, quarterly or yearly.")
+    return str(v)
+
+
+def recurring_line(r: dict[str, Any]) -> str:
+    cat = f", {text(r['category_name'], 30)}" if r.get("category_name") else ""
+    return (
+        f"  [{r['id']}] {text(r['name'], 40)}: {money(r['amount'], r['currency'])} {r['frequency']}, "
+        f"next due {r['next_due_date']}{cat}{'' if r.get('active') else ' (inactive)'}"
+    )
+
+
+@tool(
+    "detect_recurring",
+    "Use when the user asks about subscriptions, fixed costs or what they pay regularly, or before track_recurring. Lists the "
+    "payments FinPilot's detector finds in the history (at least three at a regular interval, similar amounts) that are not "
+    "tracked yet: receiver, average amount, cadence, last and next date, number of payments and a confidence (3 payments low, "
+    "4 or 5 medium, 6 or more high). Reads only. A candidate is a suggestion, not a fact: say how many payments it rests on.",
+    obj({**S_PAGE}),
+)
+def tool_detect_recurring(a: dict[str, Any]) -> str:
+    p = call("GET", "/api/agent/recurring/detected", query=paging(a))
+    lines = ["Detected recurring payments not tracked yet (next date first):"]
+    for d in p["items"]:
+        lines.append(
+            f"  {text(d['merchant'], 40)}: about {money(d['amount'], d['currency'])} {d['frequency']}, last {d['last_date']}, "
+            f"next about {d['next_due_date']}, {d['occurrences']} payments, confidence {d['confidence']}"
+        )
+    return "\n".join([*lines, page_footer(p), DATA_NOTE])
+
+
+@write_tool(
+    "track_recurring",
+    "Start tracking a bill or subscription. Only when the user asked for it or agreed to it. Either pass from_detected (the "
+    "merchant exactly as detect_recurring shows it; amount, cadence and next date come from the detection) or name, amount "
+    "(positive) and next_due_date. A name that is tracked already is refused with its id. Needs the write gate and a write key. "
+    "The user can take it back with undo.",
+    obj(
+        {
+            "request_id": S_RID,
+            "from_detected": {"type": "string", "description": "A merchant from detect_recurring"},
+            "name": S_STR,
+            "amount": {"type": ["number", "string"], "description": "Positive, per payment"},
+            "currency": S_STR,
+            "frequency": {"enum": FREQUENCIES},
+            "next_due_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "category_id": S_STR,
+        },
+        ["request_id"],
+    ),
+)
+def tool_track_recurring(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    body: dict[str, Any] = {}
+    if a.get("from_detected"):
+        body["from_detected"] = need_name(a["from_detected"], "from_detected")
+    if a.get("name"):
+        body["name"] = need_name(a["name"])
+    if a.get("amount") is not None:
+        body["amount"] = need_positive(a["amount"], "amount")
+    if a.get("currency"):
+        body["currency"] = str(a["currency"]).strip().upper()
+    if a.get("frequency"):
+        body["frequency"] = need_frequency(a["frequency"])
+    if a.get("next_due_date"):
+        body["next_due_date"] = need_date(a["next_due_date"], "next_due_date")
+    if a.get("category_id"):
+        body["category_id"] = need_id(a["category_id"], "category_id")
+    if "from_detected" not in body and not {"name", "amount", "next_due_date"} <= set(body):
+        raise ToolError("Give from_detected, or name, amount and next_due_date.")
+    res = call("POST", "/api/agent/recurring", body=body, idem=idem_key("track_recurring", rid), write=True)
+    token = undo_token("track_recurring", rid)
+    finish("track_recurring", rid, recurring_id=res["id"], token=token)
+    return "\n".join(
+        [
+            "Now tracked:",
+            recurring_line(res),
+            keep_server_undo(token, res, "stop tracking it again"),
+            DATA_NOTE,
+        ]
+    )
+
+
+@write_tool(
+    "update_recurring",
+    "Change a tracked bill or subscription: amount (positive), frequency, next_due_date, name, category (clear_category true "
+    "removes it) or active (false pauses it). Only when the user asked for it or agreed. Needs the write gate and a write key. "
+    "The user can take it back with undo.",
+    obj(
+        {
+            "request_id": S_RID,
+            "recurring_id": S_STR,
+            "name": S_STR,
+            "amount": {"type": ["number", "string"]},
+            "frequency": {"enum": FREQUENCIES},
+            "next_due_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "category_id": S_STR,
+            "clear_category": S_BOOL,
+            "active": S_BOOL,
+        },
+        ["request_id", "recurring_id"],
+    ),
+)
+def tool_update_recurring(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    rec_id = need_id(a.get("recurring_id"), "recurring_id")
+    body: dict[str, Any] = {}
+    if a.get("name"):
+        body["name"] = need_name(a["name"])
+    if a.get("amount") is not None:
+        body["amount"] = need_positive(a["amount"], "amount")
+    if a.get("frequency"):
+        body["frequency"] = need_frequency(a["frequency"])
+    if a.get("next_due_date"):
+        body["next_due_date"] = need_date(a["next_due_date"], "next_due_date")
+    if a.get("category_id") and a.get("clear_category"):
+        raise ToolError("clear_category cannot be combined with category_id.")
+    if a.get("category_id"):
+        body["category_id"] = need_id(a["category_id"], "category_id")
+    if a.get("clear_category"):
+        body["category_id"] = None
+    if a.get("active") is not None:
+        body["active"] = bool(a["active"])
+    if not body:
+        raise ToolError("Give at least one field to change.")
+    res = call(
+        "PATCH",
+        f"/api/agent/recurring/{rec_id}",
+        body=body,
+        idem=idem_key("update_recurring", rid),
+        write=True,
+    )
+    token = undo_token("update_recurring", rid)
+    finish("update_recurring", rid, recurring_id=rec_id, fields=sorted(body), token=token)
+    return "\n".join(
+        [
+            "Recurring payment changed:",
+            recurring_line(res),
+            keep_server_undo(token, res, "put the old values back"),
+            DATA_NOTE,
+        ]
+    )
+
+
+@write_tool(
+    "stop_recurring",
+    "Stop tracking a bill or subscription (it is removed from the tracked list; the payments themselves stay). Only when the "
+    "user asked for it or agreed. To pause it instead use update_recurring with active false. Needs the write gate and a write "
+    "key. The user can take it back with undo.",
+    obj({"request_id": S_RID, "recurring_id": S_STR}, ["request_id", "recurring_id"]),
+    destructiveHint=True,
+)
+def tool_stop_recurring(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    rec_id = need_id(a.get("recurring_id"), "recurring_id")
+    res = call("DELETE", f"/api/agent/recurring/{rec_id}", idem=idem_key("stop_recurring", rid), write=True)
+    token = undo_token("stop_recurring", rid)
+    finish("stop_recurring", rid, recurring_id=rec_id, token=token)
+    return "\n".join(
+        ["No longer tracked:", recurring_line(res), keep_server_undo(token, res, "track it again"), DATA_NOTE]
+    )
+
+
+@write_tool(
+    "create_goal",
+    "Create a savings goal with a target amount (positive) and an optional target date. Only when the user asked for it or "
+    "agreed to one you proposed. Check the goals tool first for a similar goal. Progress is measured against total wealth. "
+    "Needs the write gate and a write key. The user can take it back with undo.",
+    obj(
+        {
+            "request_id": S_RID,
+            "name": S_STR,
+            "target_amount": {"type": ["number", "string"]},
+            "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "currency": S_STR,
+        },
+        ["request_id", "name", "target_amount"],
+    ),
+)
+def tool_create_goal(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    body: dict[str, Any] = {
+        "name": need_name(a.get("name")),
+        "target_amount": need_positive(a.get("target_amount"), "target_amount"),
+    }
+    if a.get("target_date"):
+        body["target_date"] = need_date(a["target_date"], "target_date")
+    if a.get("currency"):
+        body["currency"] = str(a["currency"]).strip().upper()
+    res = call("POST", "/api/agent/goals", body=body, idem=idem_key("create_goal", rid), write=True)
+    token = undo_token("create_goal", rid)
+    finish("create_goal", rid, goal_id=res["id"], token=token)
+    return "\n".join(
+        ["Goal created:", goal_line(res), keep_server_undo(token, res, "delete it again"), DATA_NOTE]
+    )
+
+
+def goal_line(g: dict[str, Any]) -> str:
+    when = f" by {g['target_date']}" if g.get("target_date") else ""
+    return (
+        f"  [{g['id']}] {text(g['name'], 40)}: target {money(g['target_amount'], g['currency'])}{when}, "
+        f"progress {amount(g['progress_pct'])} %"
+    )
+
+
+@write_tool(
+    "update_goal",
+    "Change a savings goal: name, target amount (positive) or target date (clear_target_date true removes it). Only when the "
+    "user asked for it or agreed. Needs the write gate and a write key. The user can take it back with undo.",
+    obj(
+        {
+            "request_id": S_RID,
+            "goal_id": S_STR,
+            "name": S_STR,
+            "target_amount": {"type": ["number", "string"]},
+            "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "clear_target_date": S_BOOL,
+        },
+        ["request_id", "goal_id"],
+    ),
+)
+def tool_update_goal(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    goal_id = need_id(a.get("goal_id"), "goal_id")
+    body: dict[str, Any] = {}
+    if a.get("name"):
+        body["name"] = need_name(a["name"])
+    if a.get("target_amount") is not None:
+        body["target_amount"] = need_positive(a["target_amount"], "target_amount")
+    if a.get("target_date") and a.get("clear_target_date"):
+        raise ToolError("clear_target_date cannot be combined with target_date.")
+    if a.get("target_date"):
+        body["target_date"] = need_date(a["target_date"], "target_date")
+    if a.get("clear_target_date"):
+        body["target_date"] = None
+    if not body:
+        raise ToolError("Give at least one field to change.")
+    res = call(
+        "PATCH", f"/api/agent/goals/{goal_id}", body=body, idem=idem_key("update_goal", rid), write=True
+    )
+    token = undo_token("update_goal", rid)
+    finish("update_goal", rid, goal_id=goal_id, fields=sorted(body), token=token)
+    return "\n".join(
+        ["Goal changed:", goal_line(res), keep_server_undo(token, res, "put the old values back"), DATA_NOTE]
+    )
+
+
+def milestone_line(x: dict[str, Any]) -> str:
+    bits = [f"  [{x['id']}] {text(x['name'], 40)}"]
+    if x.get("target_date"):
+        bits.append(f"by {x['target_date']}")
+    if x.get("target_net_worth") is not None:
+        bits.append(f"net worth {money(x['target_net_worth'], x['currency'])}")
+    if x.get("target_savings") is not None:
+        bits.append(f"savings {money(x['target_savings'], x['currency'])}")
+    bits.append("ACHIEVED" if x.get("achieved") else "open")
+    return ", ".join(bits)
+
+
+@write_tool(
+    "create_milestone",
+    "Create a milestone (a date and/or a net worth or savings target, in the base currency). Only when the user asked for it "
+    "or agreed. Needs the write gate and a write key. The user can take it back with undo.",
+    obj(
+        {
+            "request_id": S_RID,
+            "name": S_STR,
+            "description": {"type": "string", "maxLength": 500},
+            "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "target_net_worth": {"type": ["number", "string"]},
+            "target_savings": {"type": ["number", "string"]},
+        },
+        ["request_id", "name"],
+    ),
+)
+def tool_create_milestone(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    body: dict[str, Any] = {"name": need_name(a.get("name"))}
+    if a.get("description"):
+        body["description"] = str(a["description"])[:500]
+    if a.get("target_date"):
+        body["target_date"] = need_date(a["target_date"], "target_date")
+    for key in ("target_net_worth", "target_savings"):
+        if a.get(key) is not None:
+            body[key] = need_positive(a[key], key)
+    res = call("POST", "/api/agent/milestones", body=body, idem=idem_key("create_milestone", rid), write=True)
+    token = undo_token("create_milestone", rid)
+    finish("create_milestone", rid, milestone_id=res["id"], token=token)
+    return "\n".join(
+        [
+            "Milestone created:",
+            milestone_line(res),
+            keep_server_undo(token, res, "delete it again"),
+            DATA_NOTE,
+        ]
+    )
+
+
+@write_tool(
+    "achieve_milestone",
+    "Mark a milestone as achieved. Only when the user said it is reached or agreed. Needs the write gate and a write key. "
+    "The user can take it back with undo.",
+    obj({"request_id": S_RID, "milestone_id": S_STR}, ["request_id", "milestone_id"]),
+)
+def tool_achieve_milestone(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    ms_id = need_id(a.get("milestone_id"), "milestone_id")
+    res = call(
+        "POST", f"/api/agent/milestones/{ms_id}/achieve", idem=idem_key("achieve_milestone", rid), write=True
+    )
+    token = undo_token("achieve_milestone", rid)
+    finish("achieve_milestone", rid, milestone_id=ms_id, token=token)
+    return "\n".join(
+        [
+            "Milestone marked achieved:",
+            milestone_line(res),
+            keep_server_undo(token, res, "open it again"),
+            DATA_NOTE,
+        ]
+    )
+
+
+LOAN_PROPS: dict[str, Any] = {
+    "price": {"type": ["number", "string"], "description": "Purchase price; put one-off fees in it"},
+    "down_payment": {"type": ["number", "string"], "description": "Paid up front, 0 to the price"},
+    "interest_pct": {"type": ["number", "string"], "description": "Yearly rate in percent, 0 to 100"},
+    "term_months": {"type": "integer", "minimum": 1, "maximum": 360},
+    "insurance_monthly": {"type": ["number", "string"]},
+    "fuel_monthly": {"type": ["number", "string"]},
+    "tax_yearly": {"type": ["number", "string"]},
+    "maintenance_monthly": {"type": ["number", "string"]},
+    "current_car_monthly": {
+        "type": ["number", "string"],
+        "description": "What the thing it replaces costs a month",
+    },
+    "net_salary_monthly": {
+        "type": ["number", "string"],
+        "description": "Overrides the live average net salary",
+    },
+    "spending_monthly": {"type": ["number", "string"], "description": "Overrides the live average spending"},
+}
+LOAN_MONEY = (
+    "price", "down_payment", "interest_pct", "insurance_monthly", "fuel_monthly", "tax_yearly",
+    "maintenance_monthly", "current_car_monthly", "net_salary_monthly", "spending_monthly",
+)  # fmt: skip
+
+
+def loan_body(a: dict[str, Any]) -> dict[str, Any]:
+    body: dict[str, Any] = {}
+    for key in LOAN_MONEY:
+        if a.get(key) is None:
+            continue
+        v = a[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+            raise ToolError(f"{key} must be a number.")
+        try:
+            d = Decimal(str(v).strip())
+        except InvalidOperation:
+            raise ToolError(f"{key} must be a plain number such as 12000.") from None
+        if not d.is_finite() or d < 0:
+            raise ToolError(f"{key} must be zero or more.")
+        body[key] = format(d, "f")
+    if "price" not in body:
+        raise ToolError("price is required.")
+    term = a.get("term_months")
+    if isinstance(term, bool) or not isinstance(term, int) or not 1 <= term <= 360:
+        raise ToolError("term_months is required: a whole number of months, 1 to 360.")
+    body["term_months"] = term
+    return body
+
+
+def pct(v: Any) -> str:
+    return "n/a" if v is None else f"{amount(v)} %"
+
+
+def loan_result_lines(r: dict[str, Any]) -> list[str]:
+    c = r["currency"]
+    lines = [
+        f"  Financed {money(r['financed'], c)}: instalment {money(r['instalment'], c)} a month, interest over the term {money(r['total_interest'], c)}.",
+        f"  Running costs {money(r['running_monthly'], c)} a month, so {money(r['total_monthly'], c)} a month in total.",
+        f"  Total paid to the lender {money(r['total_paid_to_lender'], c)}; with running costs over the term {money(r['total_cost_with_running'], c)}.",
+        f"  Income (average net salary) {money(r['net_salary'], c)}, spending {money(r['spending'], c)}, free cash flow today {money(r['free_before'], c)}, after the purchase {money(r['free_after'], c)}.",
+        f"  Instalment is {pct(r['instalment_share_of_income_pct'])} of income and {pct(r['instalment_share_of_free_cash_flow_pct'])} of free cash flow; "
+        f"the total monthly cost is {pct(r['total_monthly_share_of_income_pct'])} and {pct(r['total_monthly_share_of_free_cash_flow_pct'])}.",
+        f"  Savings rate {pct(r['savings_rate_before'])} before, {pct(r['savings_rate_after'])} after. Consumer-credit check (repayable in 36 months "
+        f"from free income): {'passes' if r['credit_check_passes'] else 'FAILS, monthly capacity missing ' + money(r['capacity_gap'], c)}. "
+        f"Cash after the down payment {money(r['cash_after_down_payment'], c)}.",
+    ]
+    return lines
+
+
+@tool(
+    "loan_scenarios",
+    "Use when the user asks what they already worked out about a loan or a big purchase. Lists the saved scenarios, each worked "
+    "out again from the live averages of salary and spending. Reads only.",
+    obj({**S_PAGE}),
+)
+def tool_loan_scenarios(a: dict[str, Any]) -> str:
+    p = call("GET", "/api/agent/loans", query=paging(a))
+    lines = ["Saved loan and purchase scenarios:"]
+    for s in p["items"]:
+        lines.append(
+            f"  [{s['id']}] {text(s['name'], 40)}: price {money(s['price'], s['result']['currency'])}, down payment {money(s['down_payment'], s['result']['currency'])}, "
+            f"{amount(s['interest_pct'])} % over {s['term_months']} months"
+        )
+        lines += loan_result_lines(s["result"])
+    return "\n".join([*lines, page_footer(p), DATA_NOTE])
+
+
+@tool(
+    "loan_calculate",
+    "Use for 'can I afford it' questions about a loan, a car or any financed purchase. Works out a scenario without saving it: "
+    "instalment, interest, total cost over the term, free cash flow before and after, the payment as a share of income and of "
+    "free cash flow, and the consumer-credit check. Income and spending are the live six-month averages unless "
+    "net_salary_monthly or spending_monthly is given. There is no fee field: add one-off fees to price, running costs to the "
+    "monthly fields. Reads only; present the numbers as given and do not decide for the user.",
+    obj(
+        {k: v for k, v in LOAN_PROPS.items()} | {"term_months": LOAN_PROPS["term_months"]},
+        ["price", "term_months"],
+    ),
+)
+def tool_loan_calculate(a: dict[str, Any]) -> str:
+    r = call("POST", "/api/agent/loans/calculate", body=loan_body(a))
+    return "\n".join(["Scenario (nothing saved):", *loan_result_lines(r), DATA_NOTE])
+
+
+@write_tool(
+    "loan_save",
+    "Save a loan or purchase scenario under a name so the user can come back to it. Only when the user asked for it or agreed. "
+    "Same inputs as loan_calculate (run that first and show the result). Needs the write gate and a write key. The user can "
+    "take it back with undo.",
+    obj({"request_id": S_RID, "name": S_STR, **LOAN_PROPS}, ["request_id", "name", "price", "term_months"]),
+)
+def tool_loan_save(a: dict[str, Any]) -> str:
+    rid = need_request_id(a)
+    body = {"name": need_name(a.get("name")), **loan_body(a)}
+    res = call("POST", "/api/agent/loans", body=body, idem=idem_key("loan_save", rid), write=True)
+    token = undo_token("loan_save", rid)
+    finish("loan_save", rid, scenario_id=res["id"], token=token)
+    return "\n".join(
+        [
+            f"Scenario saved: [{res['id']}] {text(res['name'], 40)}",
+            *loan_result_lines(res["result"]),
+            keep_server_undo(token, res, "delete it again"),
+            DATA_NOTE,
+        ]
+    )
+
+
+def slice_lines(title: str, slices: list[dict[str, Any]], c: str) -> list[str]:
+    return [title] + [
+        f"  {text(s['label'], 40)}: {money(s['value'], c)}, {amount(s['weight_pct'])} % ({s['holdings']} holding{'s' if s['holdings'] != 1 else ''})"
+        for s in slices
+    ]
+
+
+@tool(
+    "portfolio_allocation",
+    "Use for 'how is my portfolio spread' or a risk or diversification question. The holdings grouped by asset type, by the "
+    "currency they are quoted in and by holding, with value and weight of the invested value (cash apart). Reads only. Prices "
+    "can be stale: quote the warnings. Describe the spread; never give buy or sell advice.",
+    obj({}),
+)
+def tool_portfolio_allocation(a: dict[str, Any]) -> str:
+    p = call("GET", "/api/agent/portfolio/allocation")
+    c = p["base_currency"]
+    lines = [
+        f"Allocation in {c}: invested {money(p['invested_value'], c)}, cash {money(p['cash_balance'], c)} (weights exclude cash)."
+    ]
+    lines += slice_lines("By asset type:", p["by_asset_type"], c)
+    lines += slice_lines("By currency:", p["by_currency"], c)
+    lines += slice_lines("By holding:", p["by_holding"][:50], c)
+    if len(p["by_holding"]) > 50:
+        lines.append("  (only the 50 largest holdings are shown)")
+    for w in p.get("warnings", []):
+        lines.append("Warning: " + text(w, 200))
+    return "\n".join([*lines, DATA_NOTE])
+
+
+@tool(
+    "portfolio_performance",
+    "Use for 'how did my investments do'. Change over 1 month, 3 months, 6 months, year to date, 1 year and all time: value "
+    "then and now, net deposits, the gain without deposits and its percentage; with timeline true also the value over time "
+    "(at most 120 points). A period longer than the history is left out. Reads only. Never give buy or sell advice.",
+    obj({"timeline": {"type": "boolean", "description": "Also list the value timeline"}}),
+)
+def tool_portfolio_performance(a: dict[str, Any]) -> str:
+    p = call("GET", "/api/agent/portfolio/performance", query={"timeline": bool(a.get("timeline"))})
+    c = p["base_currency"]
+    if not p["first_date"]:
+        return "No portfolio history yet."
+    lines = [f"Portfolio performance in {c}, history {p['first_date']} to {p['last_date']}:"]
+    for x in p["periods"]:
+        lines.append(
+            f"  {x['period']} ({x['from_date']} to {x['to_date']}): value {money(x['value_start'], c)} to {money(x['value_end'], c)}, "
+            f"net deposits {money(x['net_contributions'], c)}, gain without deposits {money(x['pnl_change'], c)} ({pct(x['pnl_change_pct'])})"
+        )
+    if p["timeline"]:
+        lines.append(
+            f"Timeline ({len(p['timeline'])} of {p['timeline_points_total']} days): date, value, cost, result"
+        )
+        lines += [
+            f"  {t['date']}: {money(t['value'], c)}, {money(t['cost'], c)}, {money(t['pnl'], c)}"
+            for t in p["timeline"]
+        ]
+    return "\n".join([*lines, DATA_NOTE])
+
+
+@tool(
+    "net_worth_history",
+    "Use for 'am I getting richer' or any trend of wealth. Net worth at the end of each month with its parts (portfolio, bank, "
+    "cash, cards owed, held accounts) and the change from the month before. The current month is marked running. Reads only.",
+    obj({"months": {"type": "integer", "minimum": 1, "maximum": 120, "description": "Default 24"}}),
+)
+def tool_net_worth_history(a: dict[str, Any]) -> str:
+    months = a.get("months", 24)
+    if isinstance(months, bool) or not isinstance(months, int) or not 1 <= months <= 120:
+        raise ToolError("months must be a whole number from 1 to 120.")
+    p = call("GET", "/api/agent/net-worth/history", query={"months": months})
+    c = p["currency"]
+    lines = [f"Net worth at the end of each month in {c} (oldest first):"]
+    for m in p["months"]:
+        change = f", change {signed(m['change'], c)}" if m.get("change") is not None else ""
+        lines.append(
+            f"  {m['month']}{' (running)' if m['running'] else ''}: {money(m['net_worth'], c)}{change} "
+            f"[portfolio {money(m['portfolio'], c)}, bank {money(m['bank'], c)}, cash {money(m['cash'], c)}, card {money(m['card'], c)}, held {money(m['held'], c)}]"
+        )
+    if p.get("first_snapshot"):
+        lines.append(f"The portfolio counts as 0 before {p['first_snapshot']} (no snapshot earlier).")
+    return "\n".join([*lines, DATA_NOTE])
+
+
+@tool(
+    "signals",
+    "Poll this (for example at the start of a session or once a day) to find things worth raising with the user unprompted: "
+    "budgets at 80 % or over with the days left, a tracked bill paid at another price, a new subscription not tracked yet, an "
+    "unusually large payment in the last 14 days, a salary later than usual, and a bank balance that would fall below zero or "
+    "below a small buffer before the next bills. Each signal has a stable key: remember the keys you already raised and raise "
+    "only new ones. Reads only; an empty list means nothing to raise. Offer an action, never take one without the user's say.",
+    obj({}),
+)
+def tool_signals(a: dict[str, Any]) -> str:
+    p = call("GET", "/api/agent/signals")
+    if not p["signals"]:
+        return f"No signals as of {p['as_of']}: nothing to raise."
+    lines = [f"Signals as of {p['as_of']} (alert first):"]
+    for s in p["signals"]:
+        ids = ", ".join(f"{k} {', '.join(v) if isinstance(v, list) else v}" for k, v in s["ids"].items())
+        lines.append(
+            f"  [{s['severity']}] {s['kind']} (key {text(s['key'], 100)}): {text(s['message'], 300)}{' [' + text(ids, 200) + ']' if ids else ''}"
+        )
+    return "\n".join([*lines, DATA_NOTE])
+
+
 # ---------------------------------------------------------------- protocol
 
 INSTRUCTIONS = """FinPilot gives you the user's finances through read tools and a few gated write tools.
@@ -2792,6 +3373,9 @@ How to behave:
   and wait for a clear yes before save_rule and again before apply_rule. Rules name ONE receiver, never a payment channel (TWINT,
   Apple Pay, Kartenzahlung, Debit, Zahlung...). Lines with a hand-set category are never changed. An UNSURE proposal needs the
   user's choice of category, never a guess.
+- Advice: signals lists what is worth raising unprompted (remember the keys you raised). detect_recurring, loan_calculate, portfolio_allocation,
+  portfolio_performance and net_worth_history give the facts for an adviser's answer; quote them, state their limits (a detected payment is
+  a suggestion, a scenario uses averages) and never decide for the user. Track, goal and save tools only when the user asked for them or agreed.
 - Card bill mismatches, statement differences, balances, settlement setup and mailbox settings are the user's decisions: report them, do not act.
 - You give no investment advice."""
 

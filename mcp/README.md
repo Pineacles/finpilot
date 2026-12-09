@@ -45,6 +45,14 @@ no write key is configured.
 | `import_statement` | write | Import a statement file from the import directory |
 | `check_mail` | write | Poll the mailbox now |
 | `portfolio_import_commit`, `portfolio_import_undo` | write | Import a broker export as one batch, and remove that batch |
+| `detect_recurring` | read | Recurring payments the dashboard's detector finds that are not tracked yet: receiver, average amount, cadence, last and next date, number of payments, confidence |
+| `track_recurring`, `update_recurring`, `stop_recurring` | write | Track a bill or subscription (also straight from a detected candidate), change its amount, cadence, date, name, category or active flag, or stop tracking it. Only when the user asked for it or agreed; undoable for 24 hours |
+| `create_goal`, `update_goal`, `create_milestone`, `achieve_milestone` | write | Savings goals (name, target, date) and milestones; only when the user asked for it or agreed; undoable for 24 hours. A goal has no account link or monthly contribution in FinPilot, so neither can be set |
+| `loan_scenarios`, `loan_calculate` | read | Saved loan and purchase scenarios; a scenario worked out without saving: instalment, interest, total cost, free cash flow before and after, the payment as a share of income and of free cash flow, the consumer-credit check |
+| `loan_save` | write | Save a scenario under a name, only when the user asked for it or agreed; undoable for 24 hours |
+| `portfolio_allocation`, `portfolio_performance` | read | The holdings by asset type, currency and holding; the change over 1m, 3m, 6m, year to date, 1y and all time (gain without deposits) and, on request, the value timeline |
+| `net_worth_history` | read | Net worth at the end of each month with its parts and the change from the month before |
+| `signals` | read | What is worth raising unprompted: budgets at 80 % or over with days left, a tracked bill paid at another price, a new untracked subscription, an unusually large payment (14 days), a late salary, a bank balance that would run low before the next bills. Each has a stable `key` so the assistant raises it once |
 | `undo` | write | Reverse an earlier change by its undo token (category, edit and rule changes are undone by FinPilot itself) |
 
 Every tool states in its description when to use it and what it must never do. Results are plain
@@ -64,7 +72,7 @@ text written for a model to read.
 - **Idempotency.** Every write needs a `request_id` and sends an `Idempotency-Key` derived from it.
   Retrying the same call with the same `request_id` changes nothing twice; the same `request_id`
   with different arguments is refused by the API (409).
-- **Undo.** Changes return an undo token. For categorize, transaction edits, rule and budget changes FinPilot
+- **Undo.** Changes return an undo token. For categorize, transaction edits, rule, budget, recurring payment, goal, milestone and loan scenario changes FinPilot
   keeps the before-state itself: `undo` restores the exact earlier category and who set it (also "no
   category"), notes, merchant or rule fields for the rows nobody changed since, reports each refused
   row, works once and for 24 hours; the local journal only maps this server's token to FinPilot's.

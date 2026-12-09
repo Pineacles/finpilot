@@ -93,7 +93,6 @@ async def test_the_old_routes_are_gone(agent_client):
         ("POST", "/api/agent/import"),
         ("POST", "/api/agent/trades"),
         ("POST", "/api/agent/budgets"),
-        ("POST", "/api/agent/goals"),
         ("POST", "/api/agent/merchants"),
         ("POST", "/api/agent/watchlist"),
         ("POST", "/api/agent/accounts/x/set-balance"),

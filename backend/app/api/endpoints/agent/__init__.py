@@ -35,3 +35,9 @@ for _module in (
     meta,
 ):
     router.include_router(_module.router)
+
+# Advisor tools (recurring payments, goals, loan scenarios, portfolio depth, net worth, signals).
+from app.api.endpoints.agent import goals, insights, loans, recurring
+
+for _advisor_module in (recurring, goals, loans, insights):
+    router.include_router(_advisor_module.router)

@@ -39,12 +39,19 @@ async def list_recurring(db: AsyncSession, user_id: str) -> list[RecurringExpens
     return responses
 
 
-async def create_recurring(
-    db: AsyncSession, user_id: str, body: RecurringExpenseCreate
-) -> RecurringExpenseResponse:
+async def add_recurring(db: AsyncSession, user_id: str, body: RecurringExpenseCreate) -> RecurringExpense:
+    """Add the row and flush; the caller commits (the dashboard route, or an agent write that audits first)."""
     await check_owned(db, Category, user_id, body.category_id)
     rec = RecurringExpense(user_id=user_id, **body.model_dump())
     db.add(rec)
+    await db.flush()
+    return rec
+
+
+async def create_recurring(
+    db: AsyncSession, user_id: str, body: RecurringExpenseCreate
+) -> RecurringExpenseResponse:
+    rec = await add_recurring(db, user_id, body)
     await db.commit()
     await db.refresh(rec)
     return RecurringExpenseResponse.model_validate(rec)
@@ -62,13 +69,22 @@ async def _get_owned(db: AsyncSession, user_id: str, recurring_id: str) -> Recur
     return rec
 
 
-async def update_recurring(
+async def change_recurring(
     db: AsyncSession, user_id: str, recurring_id: str, body: RecurringExpenseUpdate
-) -> RecurringExpenseResponse:
+) -> RecurringExpense:
+    """Apply the fields the body sets and flush; the caller commits."""
     rec = await _get_owned(db, user_id, recurring_id)
     await check_owned(db, Category, user_id, body.category_id)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(rec, field, value)
+    await db.flush()
+    return rec
+
+
+async def update_recurring(
+    db: AsyncSession, user_id: str, recurring_id: str, body: RecurringExpenseUpdate
+) -> RecurringExpenseResponse:
+    rec = await change_recurring(db, user_id, recurring_id, body)
     await db.commit()
     await db.refresh(rec)
 
@@ -84,7 +100,17 @@ async def update_recurring(
     return r
 
 
-async def delete_recurring(db: AsyncSession, user_id: str, recurring_id: str) -> None:
+async def get_recurring(db: AsyncSession, user_id: str, recurring_id: str) -> RecurringExpense:
+    return await _get_owned(db, user_id, recurring_id)
+
+
+async def remove_recurring(db: AsyncSession, user_id: str, recurring_id: str) -> None:
+    """Delete the row and flush; the caller commits."""
     rec = await _get_owned(db, user_id, recurring_id)
     await db.delete(rec)
+    await db.flush()
+
+
+async def delete_recurring(db: AsyncSession, user_id: str, recurring_id: str) -> None:
+    await remove_recurring(db, user_id, recurring_id)
     await db.commit()
