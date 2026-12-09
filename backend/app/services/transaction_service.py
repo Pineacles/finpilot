@@ -133,6 +133,7 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
         conditions.append(Category.name == f.category_name)
     if f.uncategorized:
         conditions.append(Transaction.category_id.is_(None))
+        conditions.append(Transaction.kind != "adjustment")
     if f.account_id:
         conditions.append(Transaction.account_id == f.account_id)
     if f.from_date:
@@ -245,10 +246,15 @@ async def list_facets(db: AsyncSession, user_id: str, *, month: str | None, toda
     counts = (
         await db.execute(
             select(
-                func.count().filter(Transaction.status == "pending"),
+                # Derived bookkeeping rows (card bill stand-ins) wait for a bank debit that may never
+                # come; they are not pending purchases and stay out of this count.
+                func.count().filter(Transaction.status == "pending", Transaction.source != "derived"),
                 func.count().filter(Transaction.needs_review.is_(True)),
                 func.count().filter(moves),
-                func.count().filter(not_(moves), Transaction.category_id.is_(None)),
+                # An adjustment ("card spending not itemised") is no spending, so it is not uncategorised.
+                func.count().filter(
+                    not_(moves), Transaction.category_id.is_(None), Transaction.kind != "adjustment"
+                ),
             ).where(*live)
         )
     ).one()
@@ -353,6 +359,8 @@ def _response(
     r = (ActivityTransactionResponse if with_bank_text else TransactionResponse).model_validate(txn)
     r.category_name = cat.name if cat else None
     r.parent_category_name = parent.name if parent else None
+    if isinstance(r, ActivityTransactionResponse):
+        r.derived = txn.source == "derived"
     return r
 
 

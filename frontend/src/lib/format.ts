@@ -16,6 +16,7 @@ const pctFmt = new Intl.NumberFormat("de-CH", {
 });
 const dayMonthFmt = new Intl.DateTimeFormat("de-CH", { day: "2-digit", month: "2-digit", timeZone: ZONE });
 const fullDateFmt = new Intl.DateTimeFormat("de-CH", { dateStyle: "medium", timeZone: ZONE });
+const dayMonthYearFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: ZONE });
 const longDayFmt = new Intl.DateTimeFormat("en-CH", { weekday: "long", day: "numeric", month: "long", timeZone: ZONE });
 const timeFmt = new Intl.DateTimeFormat("de-CH", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: ZONE });
 const ymdFmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: ZONE });
@@ -92,6 +93,11 @@ export function dayMonth(d: Date | string): string {
 /** 12.11.2026 */
 export function fullDate(d: Date | string): string {
   return fullDateFmt.format(toDate(d));
+}
+
+/** 3 Dec 2024 */
+export function dayMonthYear(d: Date | string): string {
+  return dayMonthYearFmt.format(toDate(d));
 }
 
 /** Thursday, 12 November */

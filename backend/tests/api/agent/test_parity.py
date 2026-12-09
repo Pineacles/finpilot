@@ -59,6 +59,7 @@ async def test_ui_and_agent_transaction_list_identical(db, auth_client, key_for,
             "counterparty_name",
             "category_source",
             "category_confidence",
+            "derived",
         )
         for row in ui:
             assert set(dashboard_only) <= set(row)

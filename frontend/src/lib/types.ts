@@ -259,6 +259,8 @@ export interface ActivityItem extends TransactionItem {
   status: TransactionStatus;
   kind: TransactionKind;
   needs_review: boolean;
+  /** A bookkeeping row the system derived (card bill stand-in, "card spending not itemised"), not a bank or card line. */
+  derived?: boolean;
 }
 
 /** Category with its data hue slot (0 to 5), as the API returns it. */

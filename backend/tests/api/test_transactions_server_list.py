@@ -24,6 +24,7 @@ async def _txn(
     category=None,
     notes=None,
     review=False,
+    source="manual",
 ):
     row = Transaction(
         user_id=uid,
@@ -34,7 +35,7 @@ async def _txn(
         amount=Decimal(amount),
         currency="CHF",
         merchant=merchant,
-        source="manual",
+        source=source,
         category_id=category.id if category else None,
         notes=notes,
         needs_review=review,
@@ -140,3 +141,44 @@ async def test_month_card_follows_the_statistics_spending_rule(auth_client, db):
     assert float(march["total"]) == facets["spent"]
     month = (await auth_client.get("/api/dashboard/month-summary")).json()
     assert month["spent"]["total"] is not None  # the overview tile reads the same rule (spent_between)
+
+
+async def test_derived_rows_stay_out_of_pending_and_no_category_counts(auth_client, db):
+    uid = auth_client.user.id
+    card = await make_account(db, uid, name="Card", iban=None)
+    day = dt.date(2026, 3, 3)
+    await _txn(
+        db,
+        uid,
+        card,
+        day,
+        "2090.40",
+        "Card bill payment",
+        kind="settlement",
+        status="pending",
+        source="derived",
+    )
+    await _txn(
+        db,
+        uid,
+        card,
+        day,
+        "-2090.40",
+        "Card spending not itemised",
+        kind="adjustment",
+        status="pending",
+        source="derived",
+    )
+    await _txn(db, uid, card, day, "-9", "Bus ticket", status="pending")
+    body = (await auth_client.get("/api/dashboard/transactions/facets", params={"month": "2026-03"})).json()
+    assert body["pending"] == 1
+    assert body["uncategorized"] == 1
+    assert body["transfers"] == 1
+    rows = (await auth_client.get("/api/dashboard/transactions", params={"limit": 50})).json()
+    assert {r["merchant"]: r["derived"] for r in rows} == {
+        "Card bill payment": True,
+        "Card spending not itemised": True,
+        "Bus ticket": False,
+    }
+    unc = await _names(auth_client, uncategorized="true", transfers="false")
+    assert unc == ["Bus ticket"]

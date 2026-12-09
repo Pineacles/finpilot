@@ -3,13 +3,15 @@
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import { Money } from "@/components/fp/money";
 import { TransactionRow } from "@/components/activity/transaction-row";
-import type { DayGroup } from "@/lib/activity";
+import { DerivedLine } from "@/components/activity/derived-line";
+import type { DayGroup, DerivedGroup } from "@/lib/activity";
 import { parseToneSlot, toneSlot, type ToneSlot } from "@/lib/tone";
 import type { ActivityItem, ToneCategory } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export interface ActivityListProps {
   pending: DayGroup | null;
+  derived?: DerivedGroup | null;
   days: DayGroup[];
   accounts: ReadonlyMap<string, string>;
   categories: ReadonlyMap<string, ToneCategory>;
@@ -30,7 +32,7 @@ function toneOf(t: ActivityItem, categories: ReadonlyMap<string, ToneCategory>):
  *  hundreds never measures hundreds of rows on every change. */
 export const ANIMATED_ROWS = 40;
 
-function Group({ group, pending, firstIndex, ...rest }: Omit<ActivityListProps, "pending" | "days"> & { group: DayGroup; pending?: boolean; firstIndex: number }) {
+function Group({ group, pending, firstIndex, ...rest }: Omit<ActivityListProps, "pending" | "days" | "derived"> & { group: DayGroup; pending?: boolean; firstIndex: number }) {
   const { accounts, categories, onOpen, onCategory, onSplit, onDelete } = rest;
   const reduced = useReducedMotion();
   return (
@@ -60,8 +62,8 @@ function Group({ group, pending, firstIndex, ...rest }: Omit<ActivityListProps, 
   );
 }
 
-/** The grouped list: the pending group first (dashed), then one card per day. */
-export function ActivityList({ pending, days, ...rest }: ActivityListProps) {
+/** The grouped list: the pending group first (dashed), then one card per day, then the quiet line of derived card rows. */
+export function ActivityList({ pending, derived, days, ...rest }: ActivityListProps) {
   const groups = [...(pending ? [pending] : []), ...days];
   const starts = groups.map((_, i) => groups.slice(0, i).reduce((n, g) => n + g.items.length, 0));
   return (
@@ -69,6 +71,7 @@ export function ActivityList({ pending, days, ...rest }: ActivityListProps) {
       {groups.map((g, i) => (
         <Group key={g.key} group={g} pending={g === pending} firstIndex={starts[i]} {...rest} />
       ))}
+      {derived && <DerivedLine group={derived} onOpen={rest.onOpen} />}
     </div>
   );
 }

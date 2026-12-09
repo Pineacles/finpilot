@@ -78,7 +78,7 @@ function ActivityInner() {
   const query = useMemo(() => listQuery(filter), [filter]);
   const { main, pending: pendingList, rows: items } = useActivityList(query);
   const facets = useListFacets(params.month);
-  const grouped = useMemo(() => groupActivity(items), [items]);
+  const grouped = useMemo(() => groupActivity(items, new Date(), params.chip !== "transfers"), [items, params.chip]);
   // The ids in the order they are shown (for shift-click ranges).
   const order = useMemo(() => [...(grouped.pending?.items ?? []), ...grouped.days.flatMap((g) => g.items)].map((t) => t.id), [grouped]);
   const counts = useMemo(
@@ -240,6 +240,7 @@ function ActivityInner() {
             {cardMonth && <CardGapNote month={cardMonth} className="lg:hidden" />}
             <ActivityList
               pending={grouped.pending}
+              derived={grouped.derived}
               days={grouped.days}
               accounts={accountMap}
               categories={categoryMap}

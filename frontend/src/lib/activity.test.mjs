@@ -84,3 +84,50 @@ test("rangeBetween: both ends included, either direction, unknown end gives the 
   assert.deepEqual(rangeBetween(order, "c", "c"), ["c"]);
   assert.deepEqual(rangeBetween(order, "zz", "c"), ["c"]);
 });
+
+const bill = (o) => tx({ merchant: "Card bill payment", kind: "settlement", status: "pending", derived: true, category_id: null, category_name: null, account_id: "card1", ...o });
+const gap = (o) => tx({ merchant: "Card spending not itemised", kind: "adjustment", status: "pending", derived: true, category_id: null, category_name: null, account_id: "card1", ...o });
+
+test("derived rows never join the pending group or its total", () => {
+  const rows = [
+    tx({ merchant: "SBB", date: "2026-11-12", amount: -28.4, status: "pending" }),
+    bill({ date: "2026-11-10", amount: 120 }),
+    gap({ date: "2026-11-10", amount: -120 }),
+  ];
+  const g = groupActivity(rows, NOW);
+  assert.equal(g.pending.items.length, 1);
+  assert.equal(g.pending.total, -28.4);
+  assert.equal(g.days.length, 0);
+  assert.equal(g.derived.items.length, 2);
+});
+
+test("a bill payment and its not-itemised row are one line", () => {
+  const rows = [
+    bill({ date: "2026-11-10", amount: 2090.4 }),
+    gap({ date: "2026-11-10", amount: -2090.4 }),
+    bill({ date: "2026-11-05", amount: 80 }),
+    gap({ date: "2026-11-01", amount: -15 }),
+  ];
+  const d = groupActivity(rows, NOW).derived;
+  assert.equal(d.entries.length, 3);
+  assert.equal(d.entries[0].text, "Card bill of 10 Nov 2026, 2'090.40, purchases not itemised");
+  assert.equal(d.entries[0].items.length, 2);
+  assert.equal(d.entries[1].text, "Card bill of 5 Nov 2026, 80.00");
+  assert.equal(d.summary, "2 card bill payments waiting for their bank debit, 1 balancing row");
+  assert.equal(d.hint, null);
+});
+
+test("an unmatched bill older than 45 days gets one hint", () => {
+  const rows = [bill({ date: "2024-12-03", amount: 50 }), bill({ date: "2025-01-03", amount: 60 })];
+  const d = groupActivity(rows, NOW).derived;
+  assert.match(d.hint, /Upload the bank statement/);
+  assert.equal(d.summary, "2 card bill payments waiting for their bank debit");
+  assert.equal(groupActivity([bill({ date: "2026-11-01", amount: 5 })], NOW).derived.hint, null);
+});
+
+test("the transfers view lists derived rows by day instead", () => {
+  const g = groupActivity([bill({ date: "2026-11-10", amount: 120 })], NOW, false);
+  assert.equal(g.derived, null);
+  assert.equal(g.pending, null);
+  assert.equal(g.days[0].items.length, 1);
+});
