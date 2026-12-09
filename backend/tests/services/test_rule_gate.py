@@ -72,3 +72,22 @@ def test_the_receiver_key_ignores_channel_wording_digits_and_case() -> None:
     assert a == b == "swisslos"
     assert rule_gate.counterparty_key("Migros Bank") != rule_gate.counterparty_key("Migros")
     assert rule_gate.counterparty_key("TWINT", "Kartenzahlung") == ""
+
+
+def test_the_exact_text_of_a_short_seller_behind_an_intermediary_passes():
+    assert codes("merchant_raw", "equals", "PAYPAL *X.") == []
+    assert codes("merchant_raw", "equals", "SQ *KM") == []
+    # Only as an exact match of the merchant text, and never the intermediary alone.
+    assert codes("merchant_raw", "contains", "PAYPAL *X.") != []
+    assert codes("description", "equals", "PAYPAL *X.") != []
+    assert codes("merchant_raw", "equals", "PAYPAL *") != []
+    assert codes("merchant_raw", "equals", "PAYPAL") != []
+
+
+def test_a_merchant_text_cut_at_two_lengths_is_one_receiver():
+    assert rule_gate.same_cut("eleven hanyangdaians", "eleven hanyangdaiansan")
+    assert rule_gate.same_cut("photo vault inc m", "photo vault inc me")
+    assert not rule_gate.same_cut("photo vault membe", "photo vault inc m")
+    assert not rule_gate.same_cut("migros", "migros bank")
+    assert not rule_gate.same_cut("coop", "coopers")
+    assert not rule_gate.same_cut("", "shop")

@@ -17,6 +17,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from app.models.enums import MatchField, MatchType
+from app.services import descriptor
 
 # Payment channels, card schemes and generic bank wording. Compared as whole lower-case words with
 # accents folded (ue for ü). Add a word here and every rule path (agent, dashboard, suggestions) refuses it.
@@ -93,6 +94,20 @@ def counterparty_key(*candidates: str | None) -> str:
     return ""
 
 
+CUT_MIN = 8
+
+
+def same_cut(a: str, b: str) -> bool:
+    """Two receiver keys that are one merchant text cut off at different lengths by a card
+    statement ("eleven hanyangdaians" / "eleven hanyangdaiansan", "patreon inc m" / "patreon inc me"):
+    the same words, and the last word of one is the start of the other's. The shorter must be long
+    enough to name a merchant, so "migros" and "migrol" or two short names never merge."""
+    short, long = sorted((a.split(), b.split()), key=lambda w: sum(map(len, w)))
+    if not short or len(short) != len(long) or short[:-1] != long[:-1]:
+        return False
+    return long[-1].startswith(short[-1]) and sum(map(len, short)) >= CUT_MIN
+
+
 @dataclass(frozen=True, slots=True)
 class Problem:
     code: str  # channel_only | pipe_list | too_short | not_an_iban | regex_too_broad
@@ -116,6 +131,13 @@ def pattern_problems(match_field: str, match_type: str, pattern: str) -> list[Pr
         if len(compact) < IBAN_MIN or not compact.isalnum():
             return [Problem("not_an_iban", "An IBAN rule needs the full IBAN of the receiver")]
         return []
+    if match_field == MatchField.MERCHANT_RAW.value and match_type == MatchType.EQUALS.value:
+        # The whole merchant text of one seller behind an intermediary ("PAYPAL *X.", "SQ *KM"):
+        # short, but an exact match of it is that seller's lines and nobody else's. The
+        # intermediary alone ("PAYPAL", "PAYPAL *") stays refused below.
+        parts = descriptor.split(cleaned)
+        if parts.intermediary and parts.merchant and _without_channels(words(cleaned)):
+            return []
     probe = cleaned
     if match_type == MatchType.REGEX.value:
         probe = re.sub(r"\\[a-zA-Z]|[\^$.*+?()\[\]{}\\]", " ", cleaned)

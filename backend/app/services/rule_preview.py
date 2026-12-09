@@ -237,8 +237,13 @@ class Gate:
 def counterparties_of(matched: Sequence[Row], field_name: str) -> list[Counterparty]:
     counts: Counter[str] = Counter()
     names: dict[str, Counter[str]] = defaultdict(Counter)
+    seen: list[str] = []
     for row in matched:
         key = row.key(field_name) or f"?{row.label}"  # a line with no usable name counts as its own receiver
+        # One merchant text cut off at two lengths is one receiver.
+        key = next((k for k in seen if k == key or rule_gate.same_cut(k, key)), key)
+        if key not in counts:
+            seen.append(key)
         counts[key] += 1
         names[key][row.label] += 1
     return [
