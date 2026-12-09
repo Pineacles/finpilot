@@ -60,6 +60,11 @@ export interface Position {
   // No CHF exchange rate is known for this position's currency: market_value
   // and unrealized_pnl are 0.0 placeholders, not real numbers.
   fx_unavailable: boolean;
+  /** Base currency per unit of `currency` (null for a base-currency price), the day it is from, and
+   *  whether it is the last known rate because today's could not be fetched. */
+  fx_rate?: number | null;
+  fx_rate_date?: string | null;
+  fx_rate_last_known?: boolean;
   // asset_type is "private" (no public listing, e.g. pre-IPO shares): the
   // price is never live-refreshed, so last_price is a manually-entered value.
   manual_price: boolean;

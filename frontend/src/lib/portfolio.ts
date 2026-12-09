@@ -288,3 +288,25 @@ export function rangeTrend(values: ReadonlyArray<number>): "gain" | "loss" | "fl
   const d = values[values.length - 1] - values[0];
   return d > 0 ? "gain" : d < 0 ? "loss" : "flat";
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function shortDay(iso: string): string {
+  const [, m, d] = iso.split("-").map(Number);
+  return `${d} ${MONTHS[m - 1] ?? ""}`.trim();
+}
+
+export interface FxLine { text: string; lastKnown: boolean }
+
+/** "1 USD = 0.8124 CHF, today" or "1 USD = 0.79 CHF, last known rate from 3 Dec": the rate a foreign
+ *  holding's base-currency value is converted at. Null for a holding in the base currency or without a
+ *  rate (the value then says "No rate"). `today` is the day to call "today" (YYYY-MM-DD). */
+export function fxLine(h: { currency: string; base_currency: string; fx_rate?: number | null; fx_rate_date?: string | null; fx_rate_last_known?: boolean }, today: string): FxLine | null {
+  if (h.currency === h.base_currency || !h.fx_rate || !(h.fx_rate > 0)) return null;
+  const rate = `1 ${h.currency} = ${Number(h.fx_rate.toFixed(4))} ${h.base_currency}`;
+  const date = h.fx_rate_date ?? null;
+  if (h.fx_rate_last_known) {
+    return { text: `${rate}, last known rate${date ? ` from ${shortDay(date)}` : ""}`, lastKnown: true };
+  }
+  return { text: `${rate}, ${date && date !== today ? shortDay(date) : "today"}`, lastKnown: false };
+}

@@ -113,6 +113,21 @@ async def get_fx_rate(from_ccy: str, to_ccy: str) -> Decimal | None:
     return None
 
 
+def get_cached_fx_rate_dated(from_ccy: str, to_ccy: str) -> tuple[Decimal, float] | None:
+    """Like `get_cached_fx_rate`, with the epoch seconds the rate was fetched at."""
+    from_ccy, _ = normalize_currency(from_ccy)
+    to_ccy, _ = normalize_currency(to_ccy)
+    if from_ccy == to_ccy:
+        return None
+    cached = _fx_cache.get(f"{from_ccy}{to_ccy}=X")
+    if cached:
+        return cached["rate"], cached["fetched_at"]
+    cached_rev = _fx_cache.get(f"{to_ccy}{from_ccy}=X")
+    if cached_rev and cached_rev["rate"]:
+        return Decimal(1) / Decimal(cached_rev["rate"]), cached_rev["fetched_at"]
+    return None
+
+
 def get_cached_fx_rate(from_ccy: str, to_ccy: str) -> Decimal | None:
     """Best-effort *stale* FX rate lookup, ignoring TTL: a fallback for when
     get_fx_rate() returns None. Returns None if this pair (or its reverse)

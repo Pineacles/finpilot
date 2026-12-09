@@ -31,8 +31,8 @@ async def test_foreign_holdings_are_converted_and_broker_cash_is_added(db, user_
     async def prices(_db, positions, _classes):
         return {"ACME": {"price": Decimal(100), "currency": "USD"}}, set(), []
 
-    async def rates(_positions, _base):
-        return {"USD": Decimal("0.8")}, set(), []
+    async def rates(_db, _positions, _base):
+        return {"USD": Decimal("0.8")}, set(), [], {}
 
     monkeypatch.setattr(valuation, "_price_stock_positions", prices)
     monkeypatch.setattr(valuation, "_fx_rates_for_positions", rates)
@@ -63,9 +63,9 @@ async def test_a_listing_quoted_in_another_currency_than_the_broker_named_is_not
     async def prices(_db, positions, _classes):
         return {"FUND": {"price": Decimal(100), "currency": "CHF"}}, set(), []  # the feed quotes CHF
 
-    async def rates(positions, _base):
+    async def rates(_db, positions, _base):
         assert {p.currency for p in positions} >= {"USD", "CHF"}
-        return {"USD": Decimal("0.8")}, set(), []
+        return {"USD": Decimal("0.8")}, set(), [], {}
 
     monkeypatch.setattr(valuation, "_price_stock_positions", prices)
     monkeypatch.setattr(valuation, "_fx_rates_for_positions", rates)

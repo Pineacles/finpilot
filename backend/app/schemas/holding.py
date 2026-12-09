@@ -56,6 +56,11 @@ class HoldingDetail(BaseModel):
     last_price_at: str | None
     price_stale: bool
     fx_unavailable: bool  # no exchange rate known: the base-currency numbers are not real
+    # Foreign holdings: the rate the base-currency numbers use (base currency per unit of `currency`),
+    # the day it is from, and whether it is the last known one because today's could not be fetched.
+    fx_rate: MoneyOut | None = None
+    fx_rate_date: str | None = None
+    fx_rate_last_known: bool = False
     value: MoneyOut
     avg_cost: MoneyOut | None  # per unit, in `currency`
     cost_basis: MoneyOut

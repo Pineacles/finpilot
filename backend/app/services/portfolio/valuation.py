@@ -24,7 +24,8 @@ effect of pricing, which is market data, not user data.
 """
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -37,9 +38,14 @@ from app.core.money import ZERO, quantize_to, to_decimal
 from app.models.portfolio import StockPosition, StockTransaction, SymbolClassification
 from app.services import colors
 from app.services.market import daily_closes
-from app.services.market.currency import get_cached_fx_rate, get_fx_rate, normalize_currency
+from app.services.market.currency import (
+    get_cached_fx_rate,
+    get_cached_fx_rate_dated,
+    get_fx_rate,
+    normalize_currency,
+)
 from app.services.market.prices import get_history, get_quotes_batch
-from app.services.market.quote_store import last_price_major, load_quotes
+from app.services.market.quote_store import last_price_major, load_quotes, store_quote
 from app.services.portfolio import cost_basis
 from app.services.portfolio.instrument_types import instrument_type_map
 from app.services.user_time import get_base_currency, user_today
@@ -130,31 +136,74 @@ def _price_currencies(
     return out
 
 
-async def _fx_rates_for_positions(
-    stock_positions: Sequence[StockPosition], base: str
-) -> tuple[dict[str, Decimal], set[str], list[str]]:
-    """Resolve base-currency FX rates for every currency in use. Never silently
-    defaults a missing rate to 1.0: falls back to the last known cached
-    rate (with a warning), or, if we've never known this rate, excludes
-    that currency's positions from CHF totals (with a warning naming them).
+@dataclass(frozen=True, slots=True)
+class FxUsed:
+    """The rate a foreign currency was converted at: the rate, the day it is from, and whether it is
+    the last known one because today's could not be fetched."""
 
-    Returns (fx_rates, currencies_excluded_from_totals, warnings).
+    rate: Decimal
+    as_of: date
+    last_known: bool
+
+
+def _pair(source: str, target: str) -> str:
+    return f"{source}{target}=X"
+
+
+async def _stored_fx(db: AsyncSession, source: str, target: str) -> tuple[Decimal, date] | None:
+    """The last rate stored in `quotes` for this pair (or the reverse, inverted), of any age, with the
+    day it was fetched. The table keeps it across restarts, unlike the in-memory cache."""
+    direct, reverse = _pair(source, target), _pair(target, source)
+    rows = await load_quotes(db, {direct, reverse})
+    for symbol, invert in ((direct, False), (reverse, True)):
+        row = rows.get(symbol)
+        if row is not None and row.price > 0:
+            return (Decimal(1) / row.price if invert else row.price), row.as_of.astimezone(UTC).date()
+    return None
+
+
+async def _fx_rates_for_positions(
+    db: AsyncSession, stock_positions: Sequence[StockPosition], base: str
+) -> tuple[dict[str, Decimal], set[str], list[str], dict[str, FxUsed]]:
+    """Resolve base-currency FX rates for every currency in use. Never silently
+    defaults a missing rate to 1.0. A live rate is stored (market data) so it survives a restart.
+    When the live lookup fails it falls back to the last known rate, in memory or stored, and says so
+    (a warning, and `last_known` with the rate's own day in the 4th item); only a currency whose rate
+    was never known is excluded from the totals, with a warning naming the positions.
+
+    Returns (fx_rates, currencies_excluded_from_totals, warnings, rates_used).
     """
     fx_rates: dict[str, Decimal] = {}
+    used: dict[str, FxUsed] = {}
     excluded_currencies: set[str] = set()
     warnings: list[str] = []
+    today = utcnow().date()
 
     currencies_needed = {p.currency for p in stock_positions if p.currency != base}
-    for ccy in currencies_needed:
+    for ccy in sorted(currencies_needed):
         rate = await get_fx_rate(ccy, base)
         if rate is not None:
             fx_rates[ccy] = to_decimal(rate)
+            used[ccy] = FxUsed(fx_rates[ccy], today, False)
+            await store_quote(db, _pair(ccy, base), {"price": fx_rates[ccy], "currency": base})
             continue
 
-        stale_rate = get_cached_fx_rate(ccy, base)
-        if stale_rate is not None:
-            fx_rates[ccy] = to_decimal(stale_rate)
-            warnings.append(f"Live {ccy}→{base} exchange rate lookup failed, using the last known rate.")
+        known: tuple[Decimal, date] | None = None
+        in_memory = get_cached_fx_rate(ccy, base)
+        if in_memory is not None:
+            dated = get_cached_fx_rate_dated(ccy, base)
+            known = (
+                to_decimal(in_memory),
+                datetime.fromtimestamp(dated[1], tz=UTC).date() if dated else today,
+            )
+        else:
+            known = await _stored_fx(db, ccy, base)
+        if known is not None:
+            fx_rates[ccy] = to_decimal(known[0])
+            used[ccy] = FxUsed(fx_rates[ccy], known[1], True)
+            warnings.append(
+                f"Live {ccy}→{base} exchange rate lookup failed, using the last known rate from {known[1].isoformat()}."
+            )
         else:
             excluded_currencies.add(ccy)
             affected = sorted({p.symbol for p in stock_positions if p.currency == ccy})
@@ -163,7 +212,17 @@ async def _fx_rates_for_positions(
                 f"{', '.join(affected)} excluded from {base} totals until it's back."
             )
 
-    return fx_rates, excluded_currencies, warnings
+    return fx_rates, excluded_currencies, warnings, used
+
+
+def _used_date(used: dict[str, FxUsed], ccy: str, base: str) -> str | None:
+    u = used.get(ccy) if ccy != base else None
+    return u.as_of.isoformat() if u else None
+
+
+def _used_last_known(used: dict[str, FxUsed], ccy: str, base: str) -> bool:
+    u = used.get(ccy) if ccy != base else None
+    return bool(u and u.last_known)
 
 
 def _effects(
@@ -228,7 +287,8 @@ async def build_holdings_payload(
         *stock_positions,
         *(SimpleNamespace(symbol=p.symbol, currency=price_ccy[p.symbol]) for p in stock_positions),
     ]
-    fx_rates, excluded_currencies, fx_warnings = await _fx_rates_for_positions(
+    fx_rates, excluded_currencies, fx_warnings, fx_used = await _fx_rates_for_positions(
+        db,
         rate_positions,  # type: ignore[arg-type]
         base,
     )
@@ -328,6 +388,8 @@ async def build_holdings_payload(
                 ),
                 "currency": price_ccy[p.symbol],
                 "fx_rate": fx if price_ccy[p.symbol] != base else None,
+                "fx_rate_date": _used_date(fx_used, price_ccy[p.symbol], base),
+                "fx_rate_last_known": _used_last_known(fx_used, price_ccy[p.symbol], base),
                 "last_price": last,
                 "last_price_at": last_price_at.isoformat() if last_price_at else None,
                 "change": to_decimal(q_data.get("change", 0)),

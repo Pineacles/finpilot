@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { AreaChart, Area, ReferenceDot, ReferenceLine } from "recharts";
-import { ArrowDownToLine, ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ChevronDown, ChevronUp, Plus } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,8 +15,8 @@ import {
   AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, chartTheme, chartMotion,
 } from "@/components/fp/chart";
 import { HoldingChip } from "@/components/portfolio/holdings-list";
-import { amount, amountInt, dayMonth, fullDate, pctPoints, signed, time } from "@/lib/format";
-import { latestTrades, niceScale, placeMarkers } from "@/lib/portfolio";
+import { amount, amountInt, dayMonth, fullDate, pctPoints, signed, time, zurichDay } from "@/lib/format";
+import { fxLine, latestTrades, niceScale, placeMarkers } from "@/lib/portfolio";
 import { monthShort } from "@/lib/plan";
 import { toneVar } from "@/lib/tone";
 import type { HoldingDetail, HoldingRange, TradeMarker } from "@/lib/finance-types";
@@ -175,6 +175,7 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
   const domain = scale.domain;
   const spanDecimals = domain[1] - domain[0] < 12;
   const unit = detail.currency;
+  const fx = fxLine(detail, zurichDay(new Date()));
   const recent = latestTrades(detail.trades, 2);
   const label = `${detail.name} price, ${points.length ? `${points.length} points from ${dayMonth(isoOf(points[0].date))} to ${dayMonth(isoOf(points[points.length - 1].date))}` : "no data"}${avg != null ? `, your average cost ${amount(avg)} ${unit}` : ""}.`;
 
@@ -297,6 +298,12 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
             <dd className="flex flex-col">
               <span className="text-[15px] font-[640] tabular-nums">{detail.fx_unavailable ? "No rate" : amount(detail.value)}</span>
               <span className="type-caption text-muted-foreground tabular-nums">{detail.units} units</span>
+              {fx && (
+                <span className={`type-caption tabular-nums ${fx.lastKnown ? "text-warning" : "text-muted-foreground"}`} data-testid="fx-line">
+                  {fx.lastKnown && <AlertTriangle className="mr-1 inline size-3 align-[-1px]" aria-hidden="true" />}
+                  {fx.text}
+                </span>
+              )}
             </dd>
           </div>
           <div className="flex flex-col gap-1 p-3">

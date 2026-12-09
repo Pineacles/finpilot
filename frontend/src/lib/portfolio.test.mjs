@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   byWeight, dayTotals, inRange, latestTrades, liveTotal, niceDomain, niceScale, placeMarkers, rangeStart, selectHolding,
-  tickerShort, totalReturn, closeLine, groupHoldings, instrumentGroup, rangeTrend,
+  tickerShort, totalReturn, closeLine, groupHoldings, instrumentGroup, rangeTrend, fxLine,
 } from "./portfolio.ts";
 
 const pos = [
@@ -198,4 +198,14 @@ test("niceScale never starts below zero when every value is positive", () => {
   assert.equal(s.domain[0], 0);
   assert.equal(s.ticks.every((t) => t >= 0), true);
   assert.equal(niceScale([-50, 20]).domain[0] < 0, true);
+});
+
+test("fxLine names the rate and its day, and marks a last known rate", () => {
+  const usd = { currency: "USD", base_currency: "CHF" };
+  assert.deepEqual(fxLine({ ...usd, fx_rate: 0.81236, fx_rate_date: "2026-12-09", fx_rate_last_known: false }, "2026-12-09"), { text: "1 USD = 0.8124 CHF, today", lastKnown: false });
+  assert.deepEqual(fxLine({ ...usd, fx_rate: 0.79, fx_rate_date: "2026-12-03", fx_rate_last_known: true }, "2026-12-09"), { text: "1 USD = 0.79 CHF, last known rate from 3 Dec", lastKnown: true });
+  assert.equal(fxLine({ ...usd, fx_rate: 0.8, fx_rate_date: "2026-12-07", fx_rate_last_known: false }, "2026-12-09").text, "1 USD = 0.8 CHF, 7 Dec");
+  assert.equal(fxLine({ currency: "CHF", base_currency: "CHF", fx_rate: 1 }, "2026-12-09"), null);
+  assert.equal(fxLine({ ...usd, fx_rate: null }, "2026-12-09"), null);
+  assert.equal(fxLine({ ...usd }, "2026-12-09"), null);
 });

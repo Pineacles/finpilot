@@ -15,7 +15,11 @@ class PositionOut(BaseModel):
     quantity: MoneyOut
     avg_cost_price: MoneyOut
     currency: str
-    fx_rate: MoneyOut | None = None
+    fx_rate: MoneyOut | None = (
+        None  # base currency per unit of the price currency; null for a base-currency price
+    )
+    fx_rate_date: str | None = None  # YYYY-MM-DD the rate is from (today's, or the last known one)
+    fx_rate_last_known: bool = False  # today's rate could not be fetched: this is the last known one
     last_price: MoneyOut | None
     last_price_at: str | None = None
     change: MoneyOut

@@ -8,13 +8,24 @@ import { ChangeText } from "@/components/fp/change-pill";
 import { EmptyState } from "@/components/fp/empty-state";
 import { Money } from "@/components/fp/money";
 import { allocation, groupHoldings, tickerShort, type HoldingGroup, type LivePrices } from "@/lib/portfolio";
-import { amount, pct, pctPoints, signed } from "@/lib/format";
+import { amount, dayMonth, pct, pctPoints, signed } from "@/lib/format";
 import { toneSlot, toneVar } from "@/lib/tone";
 import type { ColoredPosition } from "@/lib/finance-types";
 import { cn } from "@/lib/utils";
 import { AlertTriangle } from "lucide-react";
 
 /** Ticker chip with the holding's colour as the corner dot. Neutral fill, never tinted. */
+/** A value converted at the last known rate, not today's: a caption under the amount. */
+function OldRate({ position }: { position: { fx_rate_date?: string | null } }) {
+  const date = position.fx_rate_date ? dayMonth(position.fx_rate_date) : null;
+  return (
+    <span className="type-caption inline-flex items-center gap-0.5 text-warning" title="Today's exchange rate could not be fetched, so the last known one is used">
+      <AlertTriangle className="size-3" aria-hidden="true" />
+      {date ? `rate from ${date}` : "old rate"}
+    </span>
+  );
+}
+
 export function HoldingChip({ symbol, tone, className }: { symbol: string; tone: number | null; className?: string }) {
   return (
     <span
@@ -151,7 +162,14 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                         <WeightBar weight={p.weight_pct} tone={p.color_index} />
                       </TableCell>
                       <TableCell className={cn(cell, "text-right")}>
-                        {p.fx_unavailable ? <span className="type-meta text-muted-foreground">No rate</span> : <Money value={p.market_value} size="row" />}
+                        {p.fx_unavailable ? (
+                          <span className="type-meta text-muted-foreground">No rate</span>
+                        ) : (
+                          <span className="flex flex-col items-end">
+                            <Money value={p.market_value} size="row" />
+                            {p.fx_rate_last_known && <OldRate position={p} />}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className={cn(cell, "text-right", flashes[p.symbol] === "up" && "flash-up", flashes[p.symbol] === "down" && "flash-down")}>
                         <ChangeText fraction={todayFraction(p, live)} />
@@ -211,6 +229,7 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                     </span>
                     <span className="flex flex-col items-end">
                       <span className="text-[14.5px] font-[640] tabular-nums">{p.fx_unavailable ? "No rate" : amount(p.market_value)}</span>
+                      {!p.fx_unavailable && p.fx_rate_last_known && <OldRate position={p} />}
                       <ChangeText fraction={todayFraction(p, live)} className="text-[12.5px]" />
                     </span>
                     <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />

@@ -120,6 +120,9 @@ export interface HoldingDetail {
   last_price_at: string | null;
   price_stale: boolean;
   fx_unavailable: boolean;
+  fx_rate?: number | null;
+  fx_rate_date?: string | null;
+  fx_rate_last_known?: boolean;
   value: number;
   avg_cost: number | null;
   cost_basis: number;
