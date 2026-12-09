@@ -69,7 +69,7 @@ export async function cancelLists(qc: QueryClient): Promise<void> {
 
 /** The row with this id from the full list or any paged list, or undefined. */
 export function findRow(qc: QueryClient, id: string): ActivityItem | undefined {
-  const all = qc.getQueryData<ActivityItem[]>(ACTIVITY_KEY)?.find((t) => t.id === id);
+  const all = qc.getQueriesData<ActivityItem[]>({ queryKey: ACTIVITY_KEY }).flatMap(([, d]) => d ?? []).find((t) => t.id === id);
   if (all) return all;
   for (const queryKey of PAGED_PREFIXES) {
     for (const [, data] of qc.getQueriesData<Paged>({ queryKey })) {
@@ -85,7 +85,7 @@ export function findRow(qc: QueryClient, id: string): ActivityItem | undefined {
 
 /** Applies `fn` to the rows of the full list and of every paged list. */
 export function mapRows(qc: QueryClient, fn: (items: ActivityItem[]) => ActivityItem[]): void {
-  qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => (items ? fn(items) : items));
+  qc.setQueriesData<ActivityItem[]>({ queryKey: ACTIVITY_KEY }, (items) => (items ? fn(items) : items));
   for (const queryKey of PAGED_PREFIXES) {
     qc.setQueriesData<Paged>({ queryKey }, (data) => (isPaged(data) ? { ...data, pages: data.pages.map((p) => fn(p)) } : data));
   }
@@ -171,7 +171,7 @@ export function deleteHandlers(qc: QueryClient, notify: Notify, noun = "transact
     onError(error: unknown, _input: unknown, ctx: DeleteContext | undefined) {
       for (const row of ctx?.removed ?? []) {
         stash.delete(row.id);
-        qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => (items ? insertRow(items, row) : items));
+        qc.setQueriesData<ActivityItem[]>({ queryKey: ACTIVITY_KEY }, (items) => (items ? insertRow(items, row) : items));
       }
       // Paged lists do not know where a row goes: they reload (invalidateAggregates, on settle).
       notify(`The ${noun}${(ctx?.removed.length ?? 1) === 1 ? " was" : "s were"} not deleted`, errorMessage(error, "It is back in the list. Try again."));
@@ -192,7 +192,7 @@ export function restoreHandlers(qc: QueryClient, notify: Notify) {
       await cancelLists(qc);
       const row = stash.get(input.id);
       if (!row) return { reinserted: false };
-      qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => (items ? insertRow(items, row) : items));
+      qc.setQueriesData<ActivityItem[]>({ queryKey: ACTIVITY_KEY }, (items) => (items ? insertRow(items, row) : items));
       return { reinserted: true };
     },
     onError(error: unknown, input: { id: string }, ctx: RestoreContext | undefined) {

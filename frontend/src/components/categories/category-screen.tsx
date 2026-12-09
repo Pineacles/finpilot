@@ -245,7 +245,7 @@ function Inner({ id }: { id: string }) {
                       <div className="flex items-baseline justify-between gap-3">
                         <Link
                           href={`${categoryTransactionsHref(id)}&search=${encodeURIComponent(m.merchant)}`}
-                          className="min-w-0 truncate rounded-sm text-[13.5px] font-medium outline-none hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                          className="min-w-0 truncate rounded-sm text-[13.5px] font-medium outline-none hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
                           translate="no"
                         >{m.merchant}</Link>
                         <span className="shrink-0 text-[13.5px] font-semibold tabular-nums">{amount(m.total)}</span>
@@ -284,7 +284,7 @@ function Inner({ id }: { id: string }) {
 
 function BackLink() {
   return (
-    <Link href="/stats" className="-ml-1 flex w-fit items-center gap-1 rounded-md px-1 py-1 text-[13.5px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+    <Link href="/stats" className="-ml-1 flex w-fit items-center gap-1 rounded-md px-1 py-1 text-[13.5px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring">
       <ChevronLeft className="size-4" aria-hidden="true" />Statistics
     </Link>
   );

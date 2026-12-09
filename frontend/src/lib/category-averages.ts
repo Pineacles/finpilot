@@ -102,25 +102,6 @@ export function categorySeries(months: ReadonlyArray<MonthLike>, keys: ReadonlyS
   return months.map((m) => r2(m.categories.reduce((s, c) => (keys.has(c.category_id ?? "uncategorized") ? s + c.total : s), 0)));
 }
 
-/** The categories `stackMonths(months, top)` folds into Other, largest first, so the legend can list
- *  each one. Same ranking as `stackMonths`. */
-export function foldedCategories(months: ReadonlyArray<MonthLike>, top = 5): BreakdownRow[] {
-  const sums = new Map<string, { id: string | null; name: string; tone: number | null; total: number }>();
-  for (const m of months) {
-    for (const c of m.categories) {
-      const key = c.category_id ?? "uncategorized";
-      const cur = sums.get(key) ?? { id: c.category_id, name: c.name, tone: c.color_index, total: 0 };
-      cur.total += c.total;
-      sums.set(key, cur);
-    }
-  }
-  const ranked = [...sums.entries()].sort((a, b) => b[1].total - a[1].total);
-  const all = ranked.reduce((s, [, v]) => s + Math.max(0, v.total), 0);
-  return ranked.slice(top).map(([key, v]) => ({
-    key, categoryId: v.id, name: v.name, tone: v.tone, total: r2(v.total), share: all > 0 ? Math.round((Math.max(0, v.total) / all) * 1000) / 10 : 0,
-  }));
-}
-
 /** Ids of a category and every category below it. */
 export function categoryTree(id: string, categories: ReadonlyArray<{ id: string; parent_id: string | null }>): Set<string> {
   const out = new Set<string>([id]);

@@ -41,12 +41,6 @@ export const queryKeys = {
 /* ------------------------------------------------------------------ */
 /*  Transactions                                                       */
 /* ------------------------------------------------------------------ */
-export function useTransactionsQuery(params?: { limit?: number; offset?: number; category_id?: string; search?: string }) {
-  return useQuery({
-    queryKey: queryKeys.transactions(params),
-    queryFn: () => api.transactions(params),
-  });
-}
 
 export function useCreateTransaction() {
   const qc = useQueryClient();
@@ -56,19 +50,6 @@ export function useCreateTransaction() {
       qc.invalidateQueries({ queryKey: ["transactions"] });
       qc.invalidateQueries({ queryKey: queryKeys.overview() });
       qc.invalidateQueries({ queryKey: queryKeys.recurringDetected() });
-    },
-  });
-}
-
-export function useUpdateTransaction() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<TransactionItem> & { apply_merchant_to_all?: boolean; apply_category_to_all?: boolean; description_filter?: string } }) =>
-      api.updateTransaction(id, data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["transactions"] });
-      qc.invalidateQueries({ queryKey: queryKeys.overview() });
-      qc.invalidateQueries({ queryKey: queryKeys.merchants() });
     },
   });
 }
@@ -95,9 +76,6 @@ export function useBulkDeleteTransactions() {
 /* ------------------------------------------------------------------ */
 /*  Categories                                                          */
 /* ------------------------------------------------------------------ */
-export function useCategoriesQuery() {
-  return useQuery({ queryKey: queryKeys.categories(), queryFn: () => api.categories() });
-}
 
 /* ------------------------------------------------------------------ */
 /*  Dashboard overview (net worth, accounts, recent txns, budget health) */

@@ -23,7 +23,7 @@ export function ColorPicker({
       <PopoverTrigger
         disabled={disabled}
         aria-label={`Colour of ${name}: ${value === null ? "none" : `hue ${value + 1}`}. Change`}
-        className="flex size-11 shrink-0 items-center justify-center rounded-lg outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring md:size-9"
+        className="flex size-11 shrink-0 items-center justify-center rounded-lg outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring md:size-9"
       >
         <span className="tone-dot !size-3.5" data-tone={value === null ? "cm" : toneSlot(value)} aria-hidden="true" />
       </PopoverTrigger>
@@ -38,7 +38,7 @@ export function ColorPicker({
               aria-label={`Hue ${i + 1}`}
               onClick={() => { onPick(i); setOpen(false); }}
               className={cn(
-                "relative flex size-11 items-center justify-center rounded-full border-2 outline-none transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:size-9",
+                "relative flex size-11 items-center justify-center rounded-full border-2 outline-none transition-transform focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring md:size-9",
                 value === i ? "border-foreground" : "border-transparent hover:scale-105",
               )}
             >

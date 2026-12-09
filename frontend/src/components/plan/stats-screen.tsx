@@ -19,7 +19,7 @@ import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatsSkeleton } from "@/components/fp/page-skeletons";
 import { PageActions } from "@/components/shell/page-actions";
-import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, ZoomBrush, chartTheme, steadyTooltip, trendStroke, chartMotion, useReducedMotion } from "@/components/fp/chart";
+import { AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, StackTooltipContent, Tooltip, XAxis, YAxis, ZoomControls, useZoom, chartTheme, steadyTooltip, trendStroke, chartMotion, useReducedMotion } from "@/components/fp/chart";
 import { screensApi } from "@/lib/api";
 import { amount, amountInt, fullDate } from "@/lib/format";
 import { CardGapNote } from "@/components/fp/card-gap-note";
@@ -71,7 +71,7 @@ function SelectionChip({ label, onClear, children }: { label: string; onClear: (
         type="button"
         onClick={onClear}
         aria-label={`${label}: show everything again`}
-        className="press inline-flex h-11 items-center gap-1.5 rounded-full bg-primary/12 px-3 text-[13px] font-semibold text-primary outline-none hover:bg-primary/18 focus-visible:outline-2 focus-visible:outline-ring md:h-8"
+        className="press inline-flex h-11 items-center gap-1.5 rounded-full bg-primary/12 px-3 text-[13px] font-semibold text-primary outline-none hover:bg-primary/18 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring md:h-8"
       >
         {label}
         <X className="size-3.5" aria-hidden="true" />
@@ -109,7 +109,7 @@ function BreakdownItem({ row, max, hl, child, selected, onSelect, trend }: { row
           aria-pressed={selected}
           onClick={onSelect}
           title={selected ? `${row.name}: show every category` : `${row.name}: show its months`}
-          className="truncate text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-ring"
+          className="truncate text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-solid focus-visible:after:outline-ring"
         >
           {row.name}
         </button>
@@ -199,7 +199,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen, sel, setSel }
                     onClick={() => setOtherOpen(!otherOpen)}
                     onFocus={() => hl.setActive("other")}
                     onBlur={() => hl.setActive(null)}
-                    className="col-start-1 row-start-1 -my-2 -ml-1 flex min-h-11 min-w-0 items-center gap-1.5 rounded-md px-1 text-left md:col-auto md:row-auto text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                    className="col-start-1 row-start-1 -my-2 -ml-1 flex min-h-11 min-w-0 items-center gap-1.5 rounded-md px-1 text-left md:col-auto md:row-auto text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
                   >
                     <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                     <span className="truncate">Other</span>
@@ -267,7 +267,7 @@ function InsightStrip({ data, sel, setSel }: { data: SpendingData } & Select) {
                 type="button"
                 aria-pressed={on}
                 onClick={() => setSel({ category: on ? null : i.categoryKey })}
-                className={cn("press inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-[13px] font-semibold outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring md:min-h-9", tone, on && "border-primary")}
+                className={cn("press inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-[13px] font-semibold outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring md:min-h-9", tone, on && "border-primary")}
               >
                 {i.text}
               </button>
@@ -394,7 +394,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
                   aria-label={String(r.longLabel)}
                   onClick={() => pickMonth(String(r.month))}
                   className={cn(
-                    "press h-11 min-w-11 rounded-full px-3 text-[13px] font-semibold outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none md:h-8",
+                    "press h-11 min-w-11 rounded-full px-3 text-[13px] font-semibold outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none md:h-8",
                     on ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground",
                   )}
                   style={{ transitionDuration: reduced ? "0ms" : undefined }}
@@ -417,12 +417,12 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
               className="flex items-center transition-opacity duration-150 motion-reduce:transition-none"
             >
               {s.key === "other" ? (
-                <button type="button" aria-expanded={otherOpen} onClick={() => setOtherOpen(!otherOpen)} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                <button type="button" aria-expanded={otherOpen} onClick={() => setOtherOpen(!otherOpen)} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring">
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(-1) }} aria-hidden="true" />Other ({folded.length})
                   <ChevronDown className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                 </button>
               ) : (
-                <button type="button" onClick={() => setSel({ category: s.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${s.label}: show its months`}>
+                <button type="button" onClick={() => setSel({ category: s.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring" title={`${s.label}: show its months`}>
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(s.tone ?? -1) }} aria-hidden="true" />{s.label}
                 </button>
               )}
@@ -433,7 +433,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
           <ul className="type-caption flex flex-wrap gap-x-1 gap-y-0.5 rounded-lg bg-muted/50 p-1.5 text-muted-foreground" aria-label="Categories in Other">
             {folded.map((f) => (
               <li key={f.key} onPointerEnter={() => hl.setActive(f.key)} onPointerLeave={() => hl.setActive(null)}>
-                <button type="button" onClick={() => setSel({ category: f.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" title={`${f.name}: show its months`}>
+                <button type="button" onClick={() => setSel({ category: f.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring" title={`${f.name}: show its months`}>
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(f.tone ?? -1) }} aria-hidden="true" />{f.name}<span className="tabular-nums">{amount(f.total)}</span>
                 </button>
               </li>
@@ -514,7 +514,12 @@ function DailyTooltip({ cur, prev, active, payload }: { cur: string; prev: strin
 
 function NetWorth({ months }: { months: Months }) {
   const q = useQuery({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]), placeholderData: keepPreviousData });
-  const rows = (q.data?.points ?? []).map((p) => ({ date: p.date, net_worth: p.net_worth }));
+  const all = useMemo(() => (q.data?.points ?? []).map((p) => ({ date: p.date, net_worth: p.net_worth })), [q.data]);
+  const zoom = useZoom(all.length);
+  const { reset } = zoom;
+  const firstDay = all[0]?.date;
+  useEffect(() => reset(), [months, firstDay, reset]);
+  const rows = useMemo(() => (zoom.enabled && months !== "3" ? all.slice(zoom.start, zoom.end + 1) : all), [all, zoom.enabled, zoom.start, zoom.end, months]);
   const scale = useMemo(() => niceScale([0, ...rows.map((r) => r.net_worth)]), [rows]);
   const first = q.data?.first_snapshot;
   const long = months !== "3";
@@ -538,6 +543,7 @@ function NetWorth({ months }: { months: Months }) {
               rows={rows}
               columns={[{ key: "date", label: "Date" }, { key: "net_worth", label: "Net worth (CHF)", numeric: true, format: (v) => amount(Number(v)) }]}
               chartClassName="h-[240px] aspect-auto md:h-[280px]"
+              onDoubleClick={zoom.reset}
             >
               <AreaChart data={rows} margin={chartTheme.margin} accessibilityLayer>
                 <AreaGradient id="nw" color={stroke} />
@@ -546,9 +552,9 @@ function NetWorth({ months }: { months: Months }) {
                 <YAxis {...chartTheme.yAxis} domain={[balanceDomain(rows.map((r) => r.net_worth))[0], scale.domain[1]]} ticks={scale.ticks.filter((t) => t >= balanceDomain(rows.map((r) => r.net_worth))[0])} width={52} />
                 <MoneyTooltip data={rows} dataKey="net_worth" xKey="date" formatLabel={(d) => fullDate(String(d))} />
                 <Area dataKey="net_worth" type={balanceLineType(q.data?.resolution)} stroke={stroke} strokeWidth={2.25} fill="url(#nw)" dot={false} activeDot={{ ...chartTheme.activeDot, fill: stroke }} {...chartMotion()} />
-                {long && <ZoomBrush dataKey="date" count={rows.length} tickFormatter={(d) => fullDate(String(d))} />}
               </AreaChart>
             </ChartFrame>
+            {long && <ZoomControls zoom={zoom} count={all.length} label={(i) => fullDate(all[i]?.date ?? "")} />}
             {first && rows[0].date < first && <p className="type-caption text-muted-foreground">The portfolio counts as 0 before {first}, the day of its first snapshot, so the line before that date shows bank and card only.</p>}
           </>
         )}

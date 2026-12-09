@@ -106,7 +106,7 @@ export function PortfolioSnapshotWidget() {
             <ul className="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
               {holdings.slice(0, 2).map((h) => (
                 <li key={h.id}>
-                  <Link href={`/portfolio?holding=${encodeURIComponent(h.symbol)}`} className="flex min-h-[52px] items-center gap-3 rounded-lg py-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <Link href={`/portfolio?holding=${encodeURIComponent(h.symbol)}`} className="flex min-h-[52px] items-center gap-3 rounded-lg py-2 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring">
                     <span className="tone-chip holding-chip size-9 shrink-0 text-[9.5px] font-bold" aria-hidden="true">
                       {h.symbol.slice(0, 4)}
                       <span className="tone-dot" data-tone={toneOf(h.symbol)} />

@@ -180,7 +180,7 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
                   <select aria-label="Use a saved profile"
                     onChange={e => e.target.value && applyProfile(e.target.value)}
                     defaultValue=""
-                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
+                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/25"
                   >
                     <option value="">Select a saved mapping</option>
                     {profiles.map(p => (
@@ -223,7 +223,7 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
                   <select aria-label="Date format"
                     value={dateFormat}
                     onChange={e => setDateFormat(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
+                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/25"
                   >
                     {DATE_FORMATS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
                   </select>
@@ -303,7 +303,7 @@ export function CsvMapperModal({ file, onClose, onImported }: CsvMapperModalProp
                   <select aria-label="Target account"
                     value={accountId}
                     onChange={e => setAccountId(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
+                    className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/25"
                   >
                     {accounts.map(a => (
                       <option key={a.id} value={a.id}>{a.name} ({a.type})</option>
@@ -360,7 +360,7 @@ function ColumnSelect({ columns, value, onChange, allowEmpty, label }: { columns
       aria-label={label}
       value={value}
       onChange={e => onChange(e.target.value)}
-      className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-ring"
+      className="h-11 w-full rounded-xl border border-border bg-accent px-3 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/25"
     >
       {allowEmpty && <option value="">None</option>}
       {!allowEmpty && !value && <option value="">Select column</option>}

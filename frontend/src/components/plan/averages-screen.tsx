@@ -101,7 +101,7 @@ function Row({ row, labels, kind, child, expanded, onToggle }: { row: CategoryAv
                 onClick={onToggle}
                 aria-expanded={expanded}
                 aria-label={`${expanded ? "Hide" : "Show"} the ${row.children.length} sub-categories of ${row.name}`}
-                className="-my-2 -ml-3 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                className="-my-2 -ml-3 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
               >
                 <ChevronDown className={cn("size-4 transition-transform duration-150 motion-reduce:transition-none", !expanded && "-rotate-90")} aria-hidden="true" />
               </button>

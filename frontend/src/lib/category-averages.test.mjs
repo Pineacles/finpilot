@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { stackMonths } from "./plan.ts";
-import { breakdown, foldedCategories, budgetMarker, categoryHref, categoryTransactionsHref, categoryTree, merchantHref, suggestBudgetHref, UNCATEGORIZED_HREF, resolveActive, sparkHeights, categorySeries } from "./category-averages.ts";
+import { breakdown, budgetMarker, categoryHref, categoryTransactionsHref, categoryTree, merchantHref, suggestBudgetHref, UNCATEGORIZED_HREF, resolveActive, sparkHeights, categorySeries } from "./category-averages.ts";
 
 const cat = (id, name, total, tone = 0) => ({ category_id: id, name, color_index: tone, total });
 const month = (month, categories) => ({ month, running: false, total: 0, categories });
@@ -59,12 +59,6 @@ test("spark heights are relative to the largest month, gaps stay gaps", () => {
   assert.deepEqual(sparkHeights([null, 50, 100, -10]), [null, 0.5, 1, 0]);
   assert.deepEqual(sparkHeights([0, 0]), [0, 0]);
   assert.deepEqual(sparkHeights([]), []);
-});
-
-test("folded categories are the ones stackMonths puts into Other", () => {
-  const months = [month("2026-10", [cat("a", "A", 50), cat("b", "B", 40), cat("c", "C", 10), cat("d", "D", 5)])];
-  assert.deepEqual(foldedCategories(months, 2).map((r) => r.name), ["C", "D"]);
-  assert.deepEqual(foldedCategories(months, 5), []);
 });
 
 test("links: children filter, uncategorized and the prefilled budget", () => {

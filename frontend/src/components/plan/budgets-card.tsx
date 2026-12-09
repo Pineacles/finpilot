@@ -75,7 +75,7 @@ function AmountEdit({ b, onSave }: { b: Budget; onSave: (amount: number) => void
       type="button"
       onClick={() => { setText(String(b.amount)); setEditing(true); }}
       aria-label={`Change the amount of ${b.name}, now ${amount(b.amount)}`}
-      className="-my-3 inline-flex min-h-11 items-center rounded-md px-1 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring md:-my-1.5 md:min-h-8"
+      className="-my-3 inline-flex min-h-11 items-center rounded-md px-1 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring md:-my-1.5 md:min-h-8"
     >
       of {amount(b.amount)}
     </button>

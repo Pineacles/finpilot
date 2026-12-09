@@ -72,7 +72,7 @@ export function UserMenuButton({ className }: { className?: string }) {
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Account menu"
-        className={className ?? "flex size-11 items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"}
+        className={className ?? "flex size-11 items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"}
       >
         <UserAvatar className="size-10" />
       </DropdownMenuTrigger>

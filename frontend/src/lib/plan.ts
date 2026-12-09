@@ -161,35 +161,6 @@ export function stackMonths(months: ReadonlyArray<MonthLike>, top = 5, keep?: re
   return { series, rows };
 }
 
-export interface CategoryBar {
-  key: string;
-  name: string;
-  tone: number | null;
-  total: number;
-  previous: number;
-  /** current minus previous month, in money. */
-  change: number;
-}
-
-/** Sorted bars for the running month with the previous month as the tick. Categories that only
- *  appear last month are left out: nothing is spent on them now. */
-export function categoryBars(
-  current: MonthLike | undefined,
-  previous: MonthLike | undefined,
-): CategoryBar[] {
-  if (!current) return [];
-  const prev = new Map<string, number>();
-  for (const c of previous?.categories ?? []) prev.set(c.category_id ?? "uncategorized", c.total);
-  return current.categories
-    .filter((c) => c.total > 0)
-    .map((c) => {
-      const key = c.category_id ?? "uncategorized";
-      const before = prev.get(key) ?? 0;
-      return { key, name: c.name, tone: c.color_index, total: c.total, previous: before, change: c.total - before };
-    })
-    .sort((a, b) => b.total - a.total);
-}
-
 /** "2026-11" to a short month name, in English, without touching Intl time zones. */
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LONG_MONTHS = [

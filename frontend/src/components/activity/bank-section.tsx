@@ -20,7 +20,7 @@ export function BankSection({ d }: { d: TransactionDetail }) {
   if (!d.bank || (rows.length === 0 && !description)) return null;
   return (
     <details open className="group flex flex-col gap-2.5">
-      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         <Landmark className="size-4 text-muted-foreground" aria-hidden="true" />
         <h3 id="bank-h" className="text-[13px] font-[650]">From the bank</h3>
         <ChevronDown className="ml-auto size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" />

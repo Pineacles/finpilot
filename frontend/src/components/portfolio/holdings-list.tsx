@@ -153,7 +153,7 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                           data-holding={p.symbol}
                           aria-current={isSel ? "true" : undefined}
                           onClick={() => onSelect(p.symbol)}
-                          className="flex items-center gap-3 text-left outline-none after:absolute after:inset-0 focus-visible:after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-ring"
+                          className="flex items-center gap-3 text-left outline-none after:absolute after:inset-0 focus-visible:after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-solid focus-visible:after:outline-ring"
                         >
                           <HoldingChip symbol={p.symbol} tone={p.color_index} />
                           <span className="flex min-w-0 flex-col">
@@ -231,7 +231,7 @@ export function HoldingsList({ positions, live, flashes, selected, onSelect }: H
                     aria-current={isSel ? "true" : undefined}
                     onClick={() => onSelect(p.symbol)}
                     className={cn(
-                      "press flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
+                      "press flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
                       isSel && "relative bg-[color-mix(in_srgb,var(--primary)_9%,transparent)] before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-primary",
                     )}
                   >

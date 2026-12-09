@@ -19,7 +19,7 @@ export function monthLabel(month: string): string {
 // button is h-8 = 32px and the pill fills it. The strip has py-0.5, so the 44px boxes do not clip.
 const chipClass = (on: boolean) =>
   cn(
-    "relative isolate inline-flex h-11 shrink-0 items-center gap-1.5 px-3.5 text-[13px] font-semibold whitespace-nowrap outline-none transition-colors duration-120 md:h-8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+    "relative isolate inline-flex h-11 shrink-0 items-center gap-1.5 px-3.5 text-[13px] font-semibold whitespace-nowrap outline-none transition-colors duration-120 md:h-8 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
     "before:absolute before:inset-x-0 before:inset-y-[2px] before:-z-10 before:rounded-full before:border before:transition-colors before:content-[''] md:before:inset-y-0",
     on ? "text-primary-foreground before:border-transparent before:bg-primary" : "text-foreground before:border-border before:bg-card hover:before:bg-muted",
   );
@@ -108,7 +108,7 @@ export function FilterBar(p: FilterBarProps) {
             type="button"
             onClick={() => p.onSearch("")}
             aria-label="Clear search"
-            className="absolute top-1/2 right-1 flex size-10 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="absolute top-1/2 right-1 flex size-10 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
           >
             <X className="size-4" aria-hidden="true" />
           </button>

@@ -67,7 +67,7 @@ export function SpendingWidget() {
                     <Link
                       href={categoryHref(r.categoryId) ?? spendingHref(current!.month, r)}
                       aria-label={`${label}. ${r.key === "other" ? "Open Statistics" : r.categoryId ? "Open the category" : "Show these transactions"}`}
-                      className="press group/row grid grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 outline-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:grid-cols-[minmax(0,150px)_minmax(0,1fr)_auto_16px]"
+                      className="press group/row grid grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 outline-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring md:grid-cols-[minmax(0,150px)_minmax(0,1fr)_auto_16px]"
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="tone-dot" data-tone={toneSlot(r.tone ?? -1)} aria-hidden="true" />

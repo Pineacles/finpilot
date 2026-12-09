@@ -15,7 +15,7 @@ export function SuggestBudgetLink({ categoryId, name, amount, className }: { cat
       href={suggestBudgetHref(categoryId, name, amount)}
       title={`Create a budget for ${name} with this amount`}
       className={cn(
-        "type-caption inline-flex min-h-7 items-center gap-1 rounded-full border border-border bg-card px-2.5 font-semibold tabular-nums text-foreground outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        "type-caption inline-flex min-h-7 items-center gap-1 rounded-full border border-border bg-card px-2.5 font-semibold tabular-nums text-foreground outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
         className,
       )}
     >

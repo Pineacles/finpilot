@@ -17,17 +17,21 @@ import { toneSlot } from "@/lib/tone";
 import { useOverviewQuery } from "@/hooks/queries";
 import { useReviewCount } from "@/hooks/use-review-count";
 import { useActivityQuery, useToneCategoriesQuery } from "@/hooks/use-screen-data";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 
 /** The five newest transactions, neutral initials with a category dot. */
 export function RecentTransactionsWidget() {
-  const activity = useActivityQuery();
+  // As many rows as the layout has room for: a tall desktop card shows 8, anything compact 5.
+  const tall = useMediaQuery("(min-width: 1024px) and (min-height: 900px)");
+  const count = tall ? 8 : 5;
+  const activity = useActivityQuery(count);
   const categories = useToneCategoriesQuery();
   const accounts = useOverviewQuery();
   const review = useReviewCount();
   const tone = useMemo(() => new Map((categories.data ?? []).map((c) => [c.id, c.color_index])), [categories.data]);
   const names = useMemo(() => new Map((accounts.data?.accounts ?? []).map((a) => [a.id, a.name])), [accounts.data]);
-  const rows = useMemo(() => (activity.data ?? []).filter((t) => t.status !== "void").slice(0, 5), [activity.data]);
+  const rows = useMemo(() => (activity.data ?? []).filter((t) => t.status !== "void").slice(0, count), [activity.data, count]);
 
   return (
     <Card className="h-full">
@@ -56,7 +60,7 @@ export function RecentTransactionsWidget() {
               const idx = t.category_id ? tone.get(t.category_id) : null;
               return (
                 <li key={t.id}>
-                  <Link href={`/transactions?tx=${encodeURIComponent(t.id)}`} className="press -mx-2 flex min-h-[52px] items-center gap-3 rounded-lg px-2 py-2 outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <Link href={`/transactions?tx=${encodeURIComponent(t.id)}`} className="press -mx-2 flex min-h-[52px] items-center gap-3 rounded-lg px-2 py-2 outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring">
                     <span className={cn("tone-chip size-9 shrink-0 text-[13px] font-semibold text-foreground", state === "pending" && "border-[1.5px] border-dashed border-pending/60 bg-transparent shadow-none")} aria-hidden="true">
                       {initial(t.merchant)}
                     </span>

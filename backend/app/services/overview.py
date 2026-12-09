@@ -72,7 +72,7 @@ async def build_overview(db: AsyncSession, user: User) -> OverviewResponse:
         select(Transaction, Category)
         .outerjoin(Category, Transaction.category_id == Category.id)
         .where(Transaction.user_id == user.id)
-        .order_by(desc(Transaction.date))
+        .order_by(desc(Transaction.date), desc(Transaction.id))
         .limit(5)
     )
     recent = [

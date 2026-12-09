@@ -15,7 +15,8 @@ import { ACTIVITY_KEY, TONE_KEY, cancelLists, categoryPatch, deleteHandlers, map
 import type { ActivityItem, ToneCategory } from "@/lib/types";
 
 export const screenKeys = {
-  activity: () => ["transactions", "activity"] as const,
+  /** The newest rows for the Overview widget; `limit` is part of the key (ACTIVITY_KEY is its prefix). */
+  activity: (limit: number) => ["transactions", "activity", limit] as const,
   detail: (id: string) => ["transactions", "detail", id] as const,
   toneCategories: () => ["categories", "tone"] as const,
   monthSummary: () => ["month-summary"] as const,
@@ -23,13 +24,12 @@ export const screenKeys = {
   review: () => ["review"] as const,
 };
 
-/** The newest rows, for the Overview's Recent widget (the optimistic handlers patch this list too).
+/** The newest `limit` rows for the Overview's Recent widget (the optimistic handlers patch every size).
  *  Every other list is requested with its own server-side filters and paging. */
-export const RECENT_LIMIT = 8;
-export const activityQueryOptions = () => queryOptions({ queryKey: screenKeys.activity(), queryFn: () => screenApi.activity({ limit: RECENT_LIMIT }) });
+const activityQueryOptions = (limit: number) => queryOptions({ queryKey: screenKeys.activity(limit), queryFn: () => screenApi.activity({ limit }) });
 
-export function useActivityQuery() {
-  return useQuery(activityQueryOptions());
+export function useActivityQuery(limit: number) {
+  return useQuery(activityQueryOptions(limit));
 }
 
 export const LIST_PAGE = 100;

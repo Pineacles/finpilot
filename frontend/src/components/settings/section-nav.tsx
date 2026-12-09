@@ -49,7 +49,7 @@ export function SectionNav() {
           onClick={() => setActive(id)}
           aria-current={active === id ? "location" : undefined}
           className={cn(
-            "flex h-11 shrink-0 items-center gap-2.5 rounded-lg px-3 text-[13.5px] font-medium whitespace-nowrap outline-none transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-ring lg:h-10",
+            "flex h-11 shrink-0 items-center gap-2.5 rounded-lg px-3 text-[13.5px] font-medium whitespace-nowrap outline-none transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring lg:h-10",
             active === id ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >

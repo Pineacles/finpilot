@@ -72,7 +72,7 @@ export function InlineCategory({ t, tone, label, className }: { t: ActivityItem;
       <PopoverTrigger
         aria-label={`Category of ${t.merchant}: ${label}. Change it`}
         className={cn(
-          "pointer-events-auto relative z-10 -ml-1 inline-flex min-w-0 max-w-full items-center gap-1.5 min-h-11 -my-[13px] rounded-md px-1 text-left outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+          "pointer-events-auto relative z-10 -ml-1 inline-flex min-w-0 max-w-full items-center gap-1.5 min-h-11 -my-[13px] rounded-md px-1 text-left outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
           className,
         )}
       >

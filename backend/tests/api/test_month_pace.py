@@ -109,3 +109,17 @@ async def test_daily_series_is_a_running_total_for_this_month_and_all_of_last(au
     assert float(cur["points"][1]["spent"]) == 50
     assert prev["month"] == "2026-11" and len(prev["points"]) == 30  # the whole month
     assert float(prev["points"][-1]["total"]) == 70 and float(prev["points"][0]["total"]) == 0
+
+
+async def test_overview_recent_uses_the_list_order_date_then_id_descending(auth_client, db):
+    uid = auth_client.user.id
+    bank = await make_account(db, uid, name="Bank")
+    for _ in range(4):
+        await _spend(db, uid, bank, dt.date(2026, 12, 3), 10)
+    await _spend(db, uid, bank, dt.date(2026, 12, 8), 10)
+    await db.commit()
+    recent = (await auth_client.get("/api/dashboard/overview")).json()["recent_transactions"]
+    listed = (await auth_client.get("/api/dashboard/transactions", params={"limit": 5})).json()
+    assert [r["id"] for r in recent] == [r["id"] for r in listed]
+    same_day = [r["id"] for r in recent if r["date"] == "2026-12-03"]
+    assert same_day == sorted(same_day, reverse=True)

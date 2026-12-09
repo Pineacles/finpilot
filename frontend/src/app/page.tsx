@@ -27,7 +27,7 @@ function ReviewBanner() {
   return (
     <Link
       href="/review"
-      className="press surface flex min-h-[62px] items-center gap-3 rounded-[18px] px-4 py-3 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden"
+      className="press surface flex min-h-[62px] items-center gap-3 rounded-[18px] px-4 py-3 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden"
     >
       <Inbox className="size-5 text-muted-foreground" aria-hidden="true" />
       <span className="flex min-w-0 flex-1 flex-col">

@@ -31,7 +31,7 @@ export function CategoryLink({
       {...intent(href)}
       {...rest}
       className={cn(
-        "min-w-0 rounded-sm outline-none decoration-muted-foreground/60 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        "min-w-0 rounded-sm outline-none decoration-muted-foreground/60 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
         className,
       )}
     >

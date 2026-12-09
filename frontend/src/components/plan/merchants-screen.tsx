@@ -38,7 +38,7 @@ function Row({ m, labels, months }: { m: MerchantSpending; labels: string[]; mon
         <Link
           href={merchantHref(m.merchant, from, to)}
           title={`Open the payments to ${m.merchant}`}
-          className="col-start-1 row-start-1 min-w-0 truncate rounded-sm text-[14.5px] font-[620] outline-none hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="col-start-1 row-start-1 min-w-0 truncate rounded-sm text-[14.5px] font-[620] outline-none hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
           translate="no"
         >
           {m.merchant}

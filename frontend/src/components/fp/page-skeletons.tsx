@@ -63,17 +63,6 @@ export function PortfolioSkeleton({ delay }: { delay?: number } = {}) {
   );
 }
 
-export function PlanSkeleton({ delay }: { delay?: number } = {}) {
-  return (
-    <LoadingBlock delay={delay}>
-      <div className="grid gap-4 lg:grid-cols-12 lg:items-start">
-        <CardSkeleton className="h-[460px] lg:col-span-8" rows={5} />
-        <CardSkeleton className="h-[300px] lg:col-span-4" rows={3} />
-      </div>
-    </LoadingBlock>
-  );
-}
-
 export function StatsSkeleton({ delay }: { delay?: number } = {}) {
   return (
     <LoadingBlock delay={delay}>

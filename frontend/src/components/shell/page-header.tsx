@@ -24,7 +24,7 @@ export function PageHeader() {
     <header className="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 md:mb-5">
       <div className="flex min-w-0 flex-col gap-0.5">
         {title?.back && (
-          <Link href={title.back.href} className="-ml-1 flex min-h-8 w-fit items-center gap-1 rounded-md px-1 text-[13.5px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <Link href={title.back.href} className="-ml-1 flex min-h-8 w-fit items-center gap-1 rounded-md px-1 text-[13.5px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring">
             <ChevronLeft className="size-4" aria-hidden="true" />{title.back.label}
           </Link>
         )}
@@ -39,7 +39,7 @@ export function PageHeader() {
       </div>
       <div className="flex items-center gap-2">
         <div ref={setActions} className="flex items-center gap-2 empty:hidden" />
-        {pathname === "/" && <UserMenuButton className="flex size-11 items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden" />}
+        {pathname === "/" && <UserMenuButton className="flex size-11 items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden" />}
         {!ownPrimary && (
           <Button onClick={openAdd} className="max-md:hidden">
             <Plus data-icon="inline-start" aria-hidden="true" />

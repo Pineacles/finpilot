@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AreaChart, Area } from "recharts";
 import { TrendingUp } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { ChangePill } from "@/components/fp/change-pill";
 import { Money } from "@/components/fp/money";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import {
-  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, ZoomBrush, chartTheme, lastPointDot, trendStroke, chartMotion,
+  AreaGradient, CartesianGrid, ChartFrame, MoneyTooltip, XAxis, YAxis, ZoomControls, useZoom, chartTheme, lastPointDot, trendStroke, chartMotion,
 } from "@/components/fp/chart";
 import { amount, amountInt, dayMonth, pct, signed } from "@/lib/format";
 import { closeLine, inRange, niceScale, rangeTrend, type ValueRange } from "@/lib/portfolio";
@@ -44,10 +44,16 @@ export interface ValueCardProps {
 export function PortfolioValueCard({ value, currency, timeline, timelineLoading = false, day, total, today }: ValueCardProps) {
   const [range, setRange] = useState<ValueRange>("1Y");
 
-  const rows = useMemo(() => {
+  const all = useMemo(() => {
     // the live value closes the line on today, so the line ends on the figure above it
     return inRange(closeLine(timeline, value, today), range, today);
   }, [timeline, value, range, today]);
+  // The long ranges can be zoomed; a new range or a different first day starts unzoomed again.
+  const zoom = useZoom(all.length);
+  const { reset } = zoom;
+  const firstDay = all[0]?.date;
+  useEffect(() => reset(), [range, firstDay, reset]);
+  const rows = useMemo(() => (zoom.enabled && (range === "1Y" || range === "ALL") ? all.slice(zoom.start, zoom.end + 1) : all), [all, zoom.enabled, zoom.start, zoom.end, range]);
 
   const scale = useMemo(() => niceScale(rows.map((r) => r.value)), [rows]);
   // Green when the range ends higher than it started, red when lower.
@@ -96,6 +102,7 @@ export function PortfolioValueCard({ value, currency, timeline, timelineLoading 
               { key: "value", label: `Value (${currency})`, numeric: true, format: (v) => amount(Number(v)) },
             ]}
             chartClassName="h-[200px] aspect-auto md:h-[230px]"
+            onDoubleClick={zoom.reset}
           >
             <AreaChart data={rows} margin={chartTheme.margin} accessibilityLayer>
               <AreaGradient id="pf-value" color={stroke} />
@@ -113,10 +120,10 @@ export function PortfolioValueCard({ value, currency, timeline, timelineLoading 
                 activeDot={{ ...chartTheme.activeDot, fill: stroke }}
                 {...chartMotion()}
               />
-              {longRange && <ZoomBrush dataKey="date" count={rows.length} tickFormatter={(d) => dayMonth(String(d))} />}
             </AreaChart>
           </ChartFrame>
         )}
+        {longRange && rows.length >= 2 && <ZoomControls zoom={zoom} count={all.length} label={(i) => dayMonth(all[i]?.date ?? "")} />}
       </CardContent>
     </Card>
   );

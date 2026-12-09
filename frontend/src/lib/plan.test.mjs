@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  budgetBar, budgetState, categoryBars, goalMonthly, goalPercent, monthLong, monthShort, recentMonths, stackMonths, suggest,
+  budgetBar, budgetState, goalMonthly, goalPercent, monthLong, monthShort, recentMonths, stackMonths, suggest,
 } from "./plan.ts";
 
 test("budget state: on track, close from 85 percent, over above 100", () => {
@@ -86,16 +86,6 @@ test("stacking keeps the top categories with their own colour and folds the rest
 
 test("stacking without overflow has no Other series", () => {
   assert.equal(stackMonths(months, 5).series.some((s) => s.key === "other"), false);
-});
-
-test("category bars sort by amount and compare with the previous month", () => {
-  const cur = { month: "2026-11", running: true, total: 0, categories: [cat("b", "Shopping", 5, 40), cat("a", "Groceries", 2, 90), cat("z", "New", 1, 0)] };
-  const prev = { month: "2026-10", running: false, total: 0, categories: [cat("a", "Groceries", 2, 100)] };
-  const bars = categoryBars(cur, prev);
-  assert.deepEqual(bars.map((b) => b.key), ["a", "b"]);
-  assert.equal(bars[0].change, -10);
-  assert.equal(bars[1].previous, 0);
-  assert.deepEqual(categoryBars(undefined, prev), []);
 });
 
 test("month names", () => {

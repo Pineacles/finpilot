@@ -69,7 +69,7 @@ export function NetWorthWidget() {
         icon={Wallet}
         kind="worth"
         title="Net worth"
-        action={<Link href={`/stats?period=${range === "1M" || range === "3M" ? "3" : range === "6M" ? "6" : "12"}#net-worth`} className="type-meta inline-flex min-h-11 items-center font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring md:min-h-0">Details</Link>}
+        action={<Link href={`/stats?period=${range === "1M" || range === "3M" ? "3" : range === "6M" ? "6" : "12"}#net-worth`} className="type-meta inline-flex min-h-11 items-center font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring md:min-h-0">Details</Link>}
       />
       <CardContent className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
         <div className="flex min-w-0 flex-col gap-3">

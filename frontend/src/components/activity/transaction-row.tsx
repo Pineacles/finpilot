@@ -174,7 +174,7 @@ export function TransactionRow({ t, animated, accountName, tone, onOpen, onCateg
             onOpen(t.id);
           }}
           className={cn(
-            "press absolute inset-0 rounded-[inherit] outline-none hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+            "press absolute inset-0 rounded-[inherit] outline-none hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
             isSelected && "bg-primary/10 hover:bg-primary/15",
           )}
         />
@@ -198,7 +198,7 @@ export function TransactionRow({ t, animated, accountName, tone, onOpen, onCateg
                 aria-label={`Select ${t.merchant}`}
                 onClick={(e) => sel.toggle(t.id, e.shiftKey)}
                 className={cn(
-                  "pointer-events-auto absolute inset-0 z-10 items-center justify-center rounded-[10px] border outline-none focus-visible:outline-2 focus-visible:outline-ring",
+                  "pointer-events-auto absolute inset-0 z-10 items-center justify-center rounded-[10px] border outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                   selecting ? "flex" : "hidden md:flex md:opacity-0 md:focus-visible:opacity-100 md:group-focus-within/row:opacity-100 md:group-hover/row:opacity-100",
                   isSelected ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card text-transparent",
                 )}

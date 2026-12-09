@@ -6,29 +6,6 @@ import type { ActivityItem } from "./types.ts";
 
 export type ActivityChip = "all" | "pending" | "review" | "transfers" | "uncategorized";
 
-export interface ActivityFilter {
-  chip: ActivityChip;
-  search: string;
-  accountId: string | null;
-  /** YYYY-MM, or null for every month. */
-  month: string | null;
-  /** One category's spending and income (transfers left out), from the overview's spending card. */
-  categoryId?: string | null;
-  /** With `categoryId`: every id that counts (the category and the ones below it). */
-  categoryIds?: ReadonlySet<string> | null;
-  /** One merchant by its exact name (the merchants view), not a text search. */
-  merchant?: string | null;
-  /** YYYY-MM bounds of the period, both included. */
-  fromMonth?: string | null;
-  toMonth?: string | null;
-  /** Only what the spending figures count: money out, no transfers, nothing filed under an income category. */
-  spendingOnly?: boolean;
-  /** Ids of the income categories, for `spendingOnly`. */
-  incomeIds?: ReadonlySet<string> | null;
-}
-
-export const EMPTY_FILTER: ActivityFilter = { chip: "all", search: "", accountId: null, month: null, categoryId: null };
-
 export type RowState = "pending" | "transfer" | "income" | "booked";
 
 /** A transfer is a card bill, savings move or own-account move: it never counts as spending. */
@@ -51,56 +28,7 @@ export function monthOf(date: string): string {
   return zurichDay(date).slice(0, 7);
 }
 
-export function matchesSearch(t: ActivityItem, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const numeric = q.replace(/[−']/g, (c) => (c === "−" ? "-" : "")).replace(",", ".");
-  return (
-    t.merchant.toLowerCase().includes(q) ||
-    (t.merchant_raw ?? "").toLowerCase().includes(q) ||
-    (t.description ?? "").toLowerCase().includes(q) ||
-    (t.counterparty_name ?? "").toLowerCase().includes(q) ||
-    (t.notes ?? "").toLowerCase().includes(q) ||
-    (t.category_name ?? "").toLowerCase().includes(q) ||
-    (t.parent_category_name ?? "").toLowerCase().includes(q) ||
-    Math.abs(t.amount).toFixed(2).includes(numeric.replace(/^-/, ""))
-  );
-}
-
-export function filterActivity(items: readonly ActivityItem[], f: ActivityFilter): ActivityItem[] {
-  return items.filter((t) => {
-    if (t.status === "void") return false;
-    if (f.accountId && t.account_id !== f.accountId) return false;
-    if (f.month && monthOf(t.date) !== f.month) return false;
-    if (f.merchant && t.merchant !== f.merchant) return false;
-    if (f.fromMonth && monthOf(t.date) < f.fromMonth) return false;
-    if (f.toMonth && monthOf(t.date) > f.toMonth) return false;
-    if (f.spendingOnly && (t.amount >= 0 || isTransfer(t) || (t.category_id && f.incomeIds?.has(t.category_id)))) return false;
-    if (f.categoryId) {
-      const inCategory = f.categoryIds ? f.categoryIds.has(t.category_id ?? "") : t.category_id === f.categoryId;
-      if (!inCategory || isTransfer(t)) return false;
-    }
-    if (f.chip === "pending" && t.status !== "pending") return false;
-    if (f.chip === "review" && !t.needs_review) return false;
-    if (f.chip === "transfers" && !isTransfer(t)) return false;
-    if (f.chip === "uncategorized" && (t.category_id || isTransfer(t))) return false;
-    return matchesSearch(t, f.search);
-  });
-}
-
 export interface ChipCounts { pending: number; review: number; transfers: number; uncategorized: number }
-
-export function chipCounts(items: readonly ActivityItem[]): ChipCounts {
-  const c = { pending: 0, review: 0, transfers: 0, uncategorized: 0 };
-  for (const t of items) {
-    if (t.status === "void") continue;
-    if (t.status === "pending") c.pending++;
-    if (t.needs_review) c.review++;
-    if (isTransfer(t)) c.transfers++;
-    else if (!t.category_id) c.uncategorized++;
-  }
-  return c;
-}
 
 export interface DayGroup { key: string; label: string; total: number; items: ActivityItem[] }
 export interface Grouped { pending: DayGroup | null; days: DayGroup[] }
@@ -169,11 +97,6 @@ export function monthTotals(items: readonly ActivityItem[], month: string): Mont
   }
   const r = (v: number) => Math.round(v * 100) / 100;
   return { spent: r(spent), pending: r(pending), income: r(income), transfers: r(transfers) };
-}
-
-/** Months present in the data, newest first, as YYYY-MM. */
-export function monthsIn(items: readonly ActivityItem[]): string[] {
-  return [...new Set(items.map((t) => monthOf(t.date)))].sort().reverse();
 }
 
 /** The first letter shown in a row avatar. */

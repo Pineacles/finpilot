@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useState, useSyncExternalStore } from "react";
-import { Area, Brush, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
+import { useCallback, useId, useState, useSyncExternalStore } from "react";
+import { Area, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 import { Table2, BarChart3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
@@ -225,6 +225,8 @@ export interface ChartFrameProps<Row extends Record<string, unknown>> {
   className?: string;
   /** Tailwind height/aspect class for the chart area. Default h-[220px]. */
   chartClassName?: string;
+  /** Double-click or double-tap on the chart (zoom reset). */
+  onDoubleClick?: () => void;
 }
 
 /** Wraps a recharts chart: role="img" with an aria-label summary, and a Show as table toggle that
@@ -237,6 +239,7 @@ export function ChartFrame<Row extends Record<string, unknown>>({
   children,
   className,
   chartClassName = "h-[220px] aspect-auto",
+  onDoubleClick,
 }: ChartFrameProps<Row>) {
   const [asTable, setAsTable] = useState(false);
   const tableId = useId();
@@ -268,9 +271,11 @@ export function ChartFrame<Row extends Record<string, unknown>>({
           </Table>
         </div>
       ) : (
-        <ChartContainer config={config} role="img" aria-label={label} className={chartClassName}>
-          {children}
-        </ChartContainer>
+        <div onDoubleClick={onDoubleClick}>
+          <ChartContainer config={config} role="img" aria-label={label} className={chartClassName}>
+            {children}
+          </ChartContainer>
+        </div>
       )}
       <div className="flex justify-end">
         <Button variant="ghost" size="sm" aria-pressed={asTable} aria-controls={asTable ? tableId : undefined} onClick={() => setAsTable((v) => !v)}>
@@ -282,22 +287,46 @@ export function ChartFrame<Row extends Record<string, unknown>>({
   );
 }
 
-/** A range selector under a long chart: drag the handles or focus one and use the arrow keys to zoom
- *  to a stretch of days. Shown only when there are enough points to be worth zooming. */
-export function ZoomBrush({ dataKey, count, tickFormatter }: { dataKey: string; count: number; tickFormatter?: (v: string) => string }) {
-  if (count < 30) return null;
+const MIN_ZOOM_POINTS = 30;
+
+/** The visible stretch of a long chart: indexes into its rows. Not zoomed means everything. */
+export function useZoom(count: number) {
+  const [range, setRange] = useState<[number, number] | null>(null);
+  const reset = useCallback(() => setRange(null), []);
+  const last = Math.max(0, count - 1);
+  const start = range ? Math.min(range[0], last) : 0;
+  const end = range ? Math.min(range[1], last) : last;
+  return {
+    start,
+    end,
+    enabled: count >= MIN_ZOOM_POINTS,
+    zoomed: range != null && (start > 0 || end < last),
+    /** A moved handle never crosses the other (at least two points stay visible). */
+    setStart: (v: number) => setRange([Math.min(v, end - 1), end]),
+    setEnd: (v: number) => setRange([start, Math.max(v, start + 1)]),
+    reset,
+  };
+}
+
+/** Zoom controls under a long chart: two labelled sliders (native, so arrow keys, Home and End work and
+ *  each has a 44 px hit area on touch) and a Reset zoom button once zoomed. */
+export function ZoomControls({ zoom, count, label }: { zoom: ReturnType<typeof useZoom>; count: number; label: (index: number) => string }) {
+  if (!zoom.enabled) return null;
+  const slider = "h-11 w-full cursor-pointer accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/25 md:h-8";
   return (
-    <Brush
-      dataKey={dataKey}
-      height={26}
-      travellerWidth={12}
-      stroke="var(--border)"
-      fill="var(--muted)"
-      fillOpacity={0.6}
-      tickFormatter={tickFormatter}
-      alwaysShowText={false}
-      aria-label="Zoom to a stretch of days. Use the arrow keys on a handle."
-    />
+    <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+      <label className="type-caption flex flex-col text-muted-foreground">
+        <span>Start of range: <span className="font-semibold text-foreground">{label(zoom.start)}</span></span>
+        <input type="range" min={0} max={count - 1} step={1} value={zoom.start} onChange={(e) => zoom.setStart(Number(e.target.value))} aria-label="Start of range" aria-valuetext={label(zoom.start)} className={slider} />
+      </label>
+      <label className="type-caption flex flex-col text-muted-foreground">
+        <span>End of range: <span className="font-semibold text-foreground">{label(zoom.end)}</span></span>
+        <input type="range" min={0} max={count - 1} step={1} value={zoom.end} onChange={(e) => zoom.setEnd(Number(e.target.value))} aria-label="End of range" aria-valuetext={label(zoom.end)} className={slider} />
+      </label>
+      {zoom.zoomed && (
+        <Button variant="outline" size="sm" className="min-h-11 md:min-h-8" onClick={zoom.reset}>Reset zoom</Button>
+      )}
+    </div>
   );
 }
 

@@ -134,7 +134,7 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
               <select aria-label="Account"
                 value={form.account_id}
                 onChange={(e) => setForm({ ...form, account_id: e.target.value })}
-                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
+                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer focus-visible:ring-3 focus-visible:ring-ring/25"
               >
                 {accounts.length === 0 && <option value="">No accounts</option>}
                 {accounts.map((a) => (
@@ -147,7 +147,7 @@ export function AddTransactionDialog({ accounts, categories, onCreated }: AddTra
               <select aria-label="Category"
                 value={form.category_id}
                 onChange={(e) => setForm({ ...form, category_id: e.target.value })}
-                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
+                className="w-full h-11 rounded-xl bg-accent px-3 text-[14px] border-0 outline-none cursor-pointer focus-visible:ring-3 focus-visible:ring-ring/25"
               >
                 <option value="">Uncategorized</option>
                 {groupedCategories.map((g) => (

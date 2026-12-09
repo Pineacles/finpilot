@@ -63,7 +63,7 @@ export function TabBar() {
           type="button"
           onClick={openAdd}
           aria-label="Add or import"
-          className="flex size-[52px] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/.28),0_8px_18px_-10px_var(--primary)] transition-transform duration-120 ease-out active:scale-[.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="flex size-[52px] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/.28),0_8px_18px_-10px_var(--primary)] transition-transform duration-120 ease-out active:scale-[.97] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <Plus className="size-6" strokeWidth={2.4} aria-hidden="true" />
         </button>
