@@ -112,3 +112,16 @@ test("the suggestion names the budgets it would change", () => {
   const s = suggest(budgets, 12, 30);
   assert.ok(s.id && s.donor.id && s.id !== s.donor.id);
 });
+
+test("budget pace: the share of the period gone and what the spending adds up to", async () => {
+  const { budgetPace } = await import("./plan.ts");
+  const mid = budgetPace(150, 300, "monthly", "2026-11-15"); // 15 of 30 days
+  assert.equal(mid.elapsed, 0.5);
+  assert.equal(mid.projected, 300);
+  assert.equal(mid.within, true);
+  assert.equal(budgetPace(200, 300, "monthly", "2026-11-15").within, false);
+  assert.equal(budgetPace(10, 300, "monthly", "2026-11-02"), null); // too early to say
+  assert.equal(budgetPace(10, 0, "monthly", "2026-11-15"), null);
+  assert.equal(budgetPace(70, 100, "weekly", "2026-12-09").elapsed, 3 / 7); // a Wednesday
+  assert.equal(budgetPace(0, 100, "yearly", "2026-07-02").elapsed.toFixed(2), "0.50");
+});

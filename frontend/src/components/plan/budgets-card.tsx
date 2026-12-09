@@ -7,22 +7,19 @@ import { Lightbulb, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CardSkeleton } from "@/components/fp/page-skeletons";
 import { CardHeading } from "@/components/fp/card-heading";
-import { CategoryLink } from "@/components/fp/category-link";
 import { EmptyState } from "@/components/fp/empty-state";
 import { Money } from "@/components/fp/money";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { toast } from "@/components/ui/toast";
 import { api, screensApi } from "@/lib/api";
-import { amount } from "@/lib/format";
-import { budgetBar, budgetState, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
+import Link from "next/link";
+import { amount, amountInt } from "@/lib/format";
+import { budgetBar, budgetPace, budgetState, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { useQueryFlag } from "@/hooks/use-query-flag";
 import { PlanFromAverages } from "@/components/plan/plan-from-averages";
@@ -30,11 +27,11 @@ import { toneSlot } from "@/lib/tone";
 import type { Budget } from "@/lib/types";
 import { PiggyBank } from "lucide-react";
 
-function BudgetBar({ spent, amountValue, state }: { spent: number; amountValue: number; state: ReturnType<typeof budgetState> }) {
+function BudgetBar({ spent, amountValue, state, marker }: { spent: number; amountValue: number; state: ReturnType<typeof budgetState>; marker?: number }) {
   const bar = budgetBar(spent, amountValue);
   const fill = state === "close" ? "var(--warning)" : "var(--primary)";
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={`${Math.round((spent / (amountValue || 1)) * 100)} percent used`}>
+    <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={`${Math.round((spent / (amountValue || 1)) * 100)} percent used${marker != null ? `, ${Math.round(marker * 100)} percent of the period gone` : ""}`}>
       <div
         className="bar-grow h-full rounded-full"
         style={{
@@ -45,7 +42,43 @@ function BudgetBar({ spent, amountValue, state }: { spent: number; amountValue: 
               : `linear-gradient(90deg, ${fill} ${bar.overFrom * 100}%, transparent ${bar.overFrom * 100}%), repeating-linear-gradient(45deg, var(--loss) 0 2.5px, transparent 2.5px 6px)`,
         }}
       />
+      {marker != null && <span className="absolute inset-y-0 w-0.5 bg-foreground/70" style={{ left: `${marker * 100}%` }} aria-hidden="true" />}
     </div>
+  );
+}
+
+/** The budget's amount as a button: tap it, type a new amount, Enter saves (the row changes at once). */
+function AmountEdit({ b, onSave }: { b: Budget; onSave: (amount: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const done = (save: boolean) => {
+    const n = Number(text.replace(",", "."));
+    setEditing(false);
+    if (save && n > 0 && n !== b.amount) onSave(n);
+  };
+  if (editing) {
+    return (
+      <Input
+        autoFocus
+        inputMode="decimal"
+        aria-label={`New amount for ${b.name}`}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => done(true)}
+        onKeyDown={(e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); }}
+        className="h-11 w-28 text-right tabular-nums md:h-8"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => { setText(String(b.amount)); setEditing(true); }}
+      aria-label={`Change the amount of ${b.name}, now ${amount(b.amount)}`}
+      className="-my-3 inline-flex min-h-11 items-center rounded-md px-1 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring md:-my-1.5 md:min-h-8"
+    >
+      of {amount(b.amount)}
+    </button>
   );
 }
 
@@ -168,7 +201,6 @@ export function BudgetsCard() {
   const [editPlan, setEditPlan] = useState(false);
   const [adding, setAdding] = useState(false);
   const [planning, setPlanning] = useState(false);
-  const [removing, setRemoving] = useState<Budget | null>(null);
   const reduced = useReducedMotion();
   const [dismissed, setDismissed] = useState(false);
   // /budgets?new=1&category=ID&name=...&amount=N opens the new-budget dialog already filled in.
@@ -193,12 +225,45 @@ export function BudgetsCard() {
       await qc.cancelQueries({ queryKey: ["budgets"] });
       const before = qc.getQueriesData<Budget[]>({ queryKey: ["budgets"] });
       qc.setQueriesData<Budget[]>({ queryKey: ["budgets"] }, (items) => (Array.isArray(items) ? items.filter((b) => b.id !== id) : items));
-      setRemoving(null);
       return { before };
     },
     onError: (_e, _id, ctx) => {
       for (const [key, data] of ctx?.before ?? []) qc.setQueryData(key, data);
       toast.add({ title: "The budget was not deleted", description: "It is back in the list. Try again.", type: "error", timeout: 6000 });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["budgets"] }),
+  });
+  // Delete at once with an Undo that makes the same budget again.
+  const removeWithUndo = (b: Budget) => {
+    del.mutate(b.id, {
+      onSuccess: () =>
+        toast.add({
+          title: `${b.name} budget deleted`,
+          description: "Your transactions stay.",
+          timeout: 7000,
+          actionProps: {
+            children: "Undo",
+            onClick: () => {
+              api.createBudget({ name: b.name, category_id: b.category_id ?? undefined, amount: b.amount, period: b.period, start_date: b.start_date, end_date: b.end_date ?? undefined })
+                .then(() => qc.invalidateQueries({ queryKey: ["budgets"] }))
+                .catch(() => toast.add({ title: "The budget was not restored", description: "Add it again with New budget.", type: "error" }));
+            },
+          },
+        }),
+    });
+  };
+  // A new amount shows at once; a failure puts the old one back.
+  const reamount = useMutation({
+    mutationFn: (t: { id: string; amount: number }) => screensApi.updateBudget(t.id, { amount: t.amount }),
+    onMutate: async (t) => {
+      await qc.cancelQueries({ queryKey: ["budgets"] });
+      const before = qc.getQueriesData<Budget[]>({ queryKey: ["budgets"] });
+      qc.setQueriesData<Budget[]>({ queryKey: ["budgets"] }, (items) => (Array.isArray(items) ? items.map((x) => (x.id === t.id ? { ...x, amount: t.amount } : x)) : items));
+      return { before };
+    },
+    onError: (_e, _t, ctx) => {
+      for (const [key, data] of ctx?.before ?? []) qc.setQueryData(key, data);
+      toast.add({ title: "The amount was not changed", description: "The old amount is back. Try again.", type: "error", timeout: 6000 });
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["budgets"] }),
   });
@@ -215,6 +280,7 @@ export function BudgetsCard() {
   const [y, m, d] = asOf.split("-").map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
   const tip = dismissed || !isRunning ? null : suggest(list, d, daysInMonth);
+  const pace = (b: Budget) => (isRunning ? budgetPace(b.spent, b.amount, b.period, asOf) : null);
   const fixed = (recurring.data ?? []).filter((r) => r.active);
   const fixedTotal = fixed.reduce((s, r) => s + monthlyEquivalent(r.amount, String(r.frequency)), 0);
   const catColor = (id: string | null) => cats.data?.find((c) => c.id === id)?.color_index ?? null;
@@ -275,16 +341,23 @@ export function BudgetsCard() {
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="tone-dot" data-tone={toneSlot(catColor(b.category_id) ?? -1)} aria-hidden="true" />
-                      <CategoryLink categoryId={b.category_id} className="truncate text-[14.5px] font-semibold" translate="no" title="Open the category">{b.name}</CategoryLink>
+                      {b.category_id ? (
+                        <Link href={`/transactions?category=${encodeURIComponent(b.category_id)}&month=${shown}`} className="truncate text-[14.5px] font-semibold hover:underline" translate="no" title={`Payments in ${monthLong(shown)}`}>{b.name}</Link>
+                      ) : (
+                        <span className="truncate text-[14.5px] font-semibold" translate="no">{b.name}</span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
-                      <span className="whitespace-nowrap tabular-nums text-[14px]"><span className="font-semibold">{amount(b.spent)}</span> <span className="text-muted-foreground">of {amount(b.amount)}</span></span>
-                      <Button variant="ghost" size="icon-sm" className="-mr-1.5 text-muted-foreground" aria-label={`Delete budget ${b.name}`} onClick={() => setRemoving(b)}><Trash2 aria-hidden="true" /></Button>
+                      <span className="flex items-center whitespace-nowrap tabular-nums text-[14px]"><span className="font-semibold">{amount(b.spent)}</span>&nbsp;<AmountEdit b={b} onSave={(n) => reamount.mutate({ id: b.id, amount: n })} /></span>
+                      <Button variant="ghost" size="icon-sm" className="-mr-1.5 text-muted-foreground" aria-label={`Delete budget ${b.name}`} onClick={() => removeWithUndo(b)}><Trash2 aria-hidden="true" /></Button>
                     </div>
-                    <div className="col-span-2"><BudgetBar spent={b.spent} amountValue={b.amount} state={state} /></div>
+                    <div className="col-span-2"><BudgetBar spent={b.spent} amountValue={b.amount} state={state} marker={pace(b)?.elapsed} /></div>
                     <div className="col-span-2 flex items-center justify-between gap-3">
                       <StatusBadge status={state} />
-                      <span className="type-meta tabular-nums text-muted-foreground">{b.amount - b.spent >= 0 ? `${amount(b.amount - b.spent)} left` : `${amount(b.spent - b.amount)} over`}</span>
+                      <span className="type-meta tabular-nums text-muted-foreground">
+                        {pace(b) && b.spent <= b.amount && <span className={pace(b)?.within ? "" : "text-loss"}>{pace(b)?.within ? `On pace for ${amountInt(pace(b)?.projected ?? 0)}` : `On pace for ${amountInt(pace(b)?.projected ?? 0)}, over`}. </span>}
+                        {b.amount - b.spent >= 0 ? `${amount(b.amount - b.spent)} left` : `${amount(b.spent - b.amount)} over`}
+                      </span>
                     </div>
                   </motion.li>
                 );
@@ -338,18 +411,6 @@ export function BudgetsCard() {
       {editPlan && <PlanEdit current={plan} month={ms?.month ?? asOf.slice(0, 7)} open onOpenChange={setEditPlan} />}
       <PlanFromAverages open={planning} onOpenChange={setPlanning} startDate={`${runningMonth}-01`} />
       <NewBudget key={prefill.key} open={adding} onOpenChange={setAdding} prefill={prefill.values} />
-      <AlertDialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete the {removing?.name} budget?</AlertDialogTitle>
-            <AlertDialogDescription>Your transactions stay. Only the budget goes.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={del.isPending} onClick={() => removing && del.mutate(removing.id)}>Delete budget</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

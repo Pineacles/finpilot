@@ -222,3 +222,34 @@ export function recentMonths(today: string, count: number): string[] {
   }
   return out;
 }
+
+export interface Pace {
+  /** How much of the period has passed, 0 to 1. */
+  elapsed: number;
+  /** Spent so far spread over the whole period. */
+  projected: number;
+  /** The projection stays within the amount. */
+  within: boolean;
+}
+
+/** Where a budget stands in its period on `asOf` (YYYY-MM-DD): the tick on the bar and what the pace
+ *  adds up to. Monthly (day of month), weekly (Monday first) and yearly (day of year). Null in the
+ *  first tenth of the period (too little to project from) or without an amount. */
+export function budgetPace(spent: number, amount: number, period: string, asOf: string): Pace | null {
+  if (!(amount > 0)) return null;
+  const [y, m, d] = asOf.split("-").map(Number);
+  let elapsed: number;
+  if (period === "weekly") {
+    const wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; // Monday = 0
+    elapsed = (wd + 1) / 7;
+  } else if (period === "yearly") {
+    const day = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 0)) / 86400000);
+    const days = (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 366 : 365;
+    elapsed = day / days;
+  } else {
+    elapsed = d / new Date(Date.UTC(y, m, 0)).getUTCDate();
+  }
+  if (elapsed < 0.1) return null;
+  const projected = Math.round((Math.max(0, spent) / elapsed) * 100) / 100;
+  return { elapsed, projected, within: projected <= amount };
+}
