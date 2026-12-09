@@ -14,34 +14,36 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+  # Image groups take every update type, so digest-only refreshes of the pinned base images arrive
+  # weekly too (a pinned digest otherwise freezes OS security fixes).
   - package-ecosystem: docker
     directory: /backend
     schedule:
       interval: weekly
     groups:
-      docker-minor-and-patch:
-        update-types: [minor, patch]
+      docker-images:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /frontend
     schedule:
       interval: weekly
     groups:
-      docker-minor-and-patch:
-        update-types: [minor, patch]
+      docker-images:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /backup
     schedule:
       interval: weekly
     groups:
-      docker-minor-and-patch:
-        update-types: [minor, patch]
+      docker-images:
+        patterns: ["*"]
   - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
     groups:
-      docker-compose-minor-and-patch:
-        update-types: [minor, patch]
+      docker-compose-images:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
