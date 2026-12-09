@@ -16,6 +16,11 @@ export function categoryTransactionsHref(id: string, children = false): string {
 /** Activity filtered to the payments that have no category. */
 export const UNCATEGORIZED_HREF = "/transactions?chip=uncategorized";
 
+/** Payments to one merchant (the activity search matches the merchant name). */
+export function merchantHref(merchant: string): string {
+  return `/transactions?search=${encodeURIComponent(merchant)}`;
+}
+
 /** Budgets with the new-budget dialog open and the category, its name and an amount filled in. */
 export function suggestBudgetHref(categoryId: string, name: string, amount: number): string {
   return `/budgets?new=1&category=${encodeURIComponent(categoryId)}&name=${encodeURIComponent(name)}&amount=${encodeURIComponent(String(amount))}`;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Search, Tag } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -20,10 +20,25 @@ export interface CategoryPickerProps {
   className?: string;
 }
 
-/** Searchable category list in a popover: parents are headings, children are the choices. */
-export function CategoryPicker({ categories, value, onChange, defaultOpen = false, id, className }: CategoryPickerProps) {
-  const [open, setOpen] = useState(defaultOpen);
+/** The search field and the grouped list of choices: parents are headings, children are the choices.
+ *  Shared by the picker in the sheet and the popover on a row. */
+export function CategoryChoices({ categories, value, onChoose, focusSearch = false }: {
+  categories: readonly ToneCategory[];
+  value: string | null;
+  onChoose: (id: string) => void;
+  /** Keep asking for focus on the search field a moment after mount (inside a sheet that claims it). */
+  focusSearch?: boolean;
+}) {
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusSearch) return;
+    const timers = [60, 250, 500].map((ms) => window.setTimeout(() => {
+      const el = searchRef.current;
+      if (el && document.activeElement !== el) el.focus();
+    }, ms));
+    return () => timers.forEach(window.clearTimeout);
+  }, [focusSearch]);
   const byId = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -36,10 +51,45 @@ export function CategoryPicker({ categories, value, onChange, defaultOpen = fals
       }))
       .filter((g) => g.choices.length > 0);
   }, [categories, query]);
-  const current = value ? byId.get(value) : undefined;
-
   return (
-    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQuery(""); }}>
+    <>
+      <div className="relative p-1">
+        <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search categories…" aria-label="Search categories" className="h-10 pl-8" autoFocus />
+      </div>
+      <div className="max-h-[min(320px,50dvh)] overflow-y-auto overscroll-contain">
+        {groups.length === 0 && <p className="px-3 py-4 text-center type-meta text-muted-foreground">No category found.</p>}
+        {groups.map(({ parent, choices }) => (
+          <div key={parent.id} role="group" aria-label={parent.name}>
+            {parent.children.length > 0 && <p className="px-2.5 pt-2 pb-1 type-caption text-muted-foreground">{parent.name}</p>}
+            {choices.map((c) => {
+              const tc = byId.get(c.id);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onChoose(c.id)}
+                  className="flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13.5px] font-medium outline-none hover:bg-muted focus-visible:bg-muted"
+                >
+                  <ToneDot tone={toneSlot(tc?.color_index ?? -1)} />
+                  <span className="flex-1 truncate">{c.name}</span>
+                  {c.id === value && <Check className="size-4 text-primary" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** Searchable category list in a popover. */
+export function CategoryPicker({ categories, value, onChange, defaultOpen = false, id, className }: CategoryPickerProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  const current = value ? categories.find((c) => c.id === value) : undefined;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         id={id}
         className={cn(
@@ -52,33 +102,7 @@ export function CategoryPicker({ categories, value, onChange, defaultOpen = fals
         <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[min(320px,calc(100vw-32px))] gap-1 p-1.5">
-        <div className="relative p-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search categories…" aria-label="Search categories" className="h-10 pl-8" autoFocus />
-        </div>
-        <div className="max-h-[min(320px,50dvh)] overflow-y-auto overscroll-contain">
-          {groups.length === 0 && <p className="px-3 py-4 text-center type-meta text-muted-foreground">No category found.</p>}
-          {groups.map(({ parent, choices }) => (
-            <div key={parent.id} role="group" aria-label={parent.name}>
-              {parent.children.length > 0 && <p className="px-2.5 pt-2 pb-1 type-caption text-muted-foreground">{parent.name}</p>}
-              {choices.map((c) => {
-                const tc = byId.get(c.id);
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => { onChange(c.id); setOpen(false); }}
-                    className="flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13.5px] font-medium outline-none hover:bg-muted focus-visible:bg-muted"
-                  >
-                    <ToneDot tone={toneSlot(tc?.color_index ?? -1)} />
-                    <span className="flex-1 truncate">{c.name}</span>
-                    {c.id === value && <Check className="size-4 text-primary" aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
+        {open && <CategoryChoices categories={categories} value={value} focusSearch={defaultOpen} onChoose={(cid) => { onChange(cid); setOpen(false); }} />}
       </PopoverContent>
     </Popover>
   );

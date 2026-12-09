@@ -329,6 +329,26 @@ export interface CategoryAverages {
   categories: CategoryAverage[];
 }
 
+export interface MerchantSpending {
+  merchant: string;
+  total: number;
+  payments: number;
+  average: number;
+  /** Percent of all spending in the window. */
+  share: number;
+  /** One amount per month of the window, oldest first. */
+  series: number[];
+}
+
+export interface MerchantSpendingResponse {
+  currency: string;
+  months: number;
+  month_labels: string[];
+  total: number;
+  merchant_count: number;
+  merchants: MerchantSpending[];
+}
+
 export interface CategoryDetail {
   currency: string;
   kind: "expense" | "income";

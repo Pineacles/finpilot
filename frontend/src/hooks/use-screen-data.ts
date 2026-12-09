@@ -9,7 +9,8 @@ import { api, screensApi } from "@/lib/api";
 import { screenApi } from "@/lib/screen-api";
 import { queryKeys } from "@/hooks/queries";
 import { toast } from "@/components/ui/toast";
-import { deleteHandlers, restoreHandlers, saveHandlers, splitHandlers, type Notify } from "@/lib/optimistic";
+import { ACTIVITY_KEY, TONE_KEY, categoryPatch, deleteHandlers, errorMessage, invalidateAggregates, restoreHandlers, saveHandlers, splitHandlers, type Notify } from "@/lib/optimistic";
+import type { ActivityItem, ToneCategory } from "@/lib/types";
 
 export const screenKeys = {
   activity: () => ["transactions", "activity"] as const,
@@ -35,6 +36,17 @@ export function useTransactionDetail(id: string | null) {
     queryKey: screenKeys.detail(id ?? ""),
     queryFn: () => screenApi.transaction(id as string),
     enabled: !!id,
+  });
+}
+
+/** How many other payments carry this one's merchant name (what "use this category for my other
+ *  payments" would change). Only asked once the category is being changed. */
+export function useSimilarCount(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["transactions", "similar", id],
+    queryFn: () => screenApi.similarCount(id),
+    enabled,
+    staleTime: 60_000,
   });
 }
 
@@ -126,5 +138,34 @@ export function useSaveSplit() {
     ...splitHandlers(qc, notifyError),
     onSuccess: (_d: void, v: SplitVars) =>
       toast.add({ title: v.parts ? "Split saved" : "Split removed", type: "success", timeout: 4000 }),
+  });
+}
+
+/** Set one category on many rows (the selection bar). The rows change at once; a failure puts them
+ *  back and says so. Resolves with how many the server changed. */
+export function useBulkCategorize() {
+  const qc = useQueryClient();
+  return useMutation<{ status: string; updated: number }, Error, { ids: string[]; categoryId: string }, { before: Map<string, Partial<ActivityItem>> }>({
+    mutationFn: ({ ids, categoryId }) => api.bulkManualCategorize(ids, categoryId),
+    async onMutate({ ids, categoryId }) {
+      await qc.cancelQueries({ queryKey: ACTIVITY_KEY });
+      const patch = categoryPatch(qc.getQueryData<ToneCategory[]>(TONE_KEY), categoryId) ?? { category_id: categoryId };
+      const before = new Map<string, Partial<ActivityItem>>();
+      const set = new Set(ids);
+      qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => {
+        if (!items) return items;
+        return items.map((t) => {
+          if (!set.has(t.id)) return t;
+          before.set(t.id, { category_id: t.category_id, category_name: t.category_name, parent_category_name: t.parent_category_name });
+          return { ...t, ...patch, needs_review: false };
+        });
+      });
+      return { before };
+    },
+    onError(error, _v, ctx) {
+      qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => items?.map((t) => (ctx?.before.has(t.id) ? { ...t, ...ctx.before.get(t.id) } : t)));
+      notifyError("The category was not changed", errorMessage(error, "The payments are back as they were. Try again."));
+    },
+    onSettled: () => invalidateAggregates(qc),
   });
 }

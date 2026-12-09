@@ -1,7 +1,8 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { Plus } from "lucide-react";
+import Link from "next/link";
+import { ChevronLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { phoneTitleFor, titleFor } from "@/lib/nav";
 import { useAddSheet } from "@/components/shell/add-sheet";
@@ -16,16 +17,22 @@ export function PageHeader() {
   const desktop = titleFor(pathname);
   const phone = phoneTitleFor(pathname);
   const { openAdd } = useAddSheet();
-  const { setActions, setMeta, ownPrimary } = useHeaderSlots();
+  const { setActions, setMeta, ownPrimary, title } = useHeaderSlots();
   if (!desktop || !phone) return null;
   return (
     <header className="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 md:mb-5">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {title?.back && (
+          <Link href={title.back.href} className="-ml-1 flex min-h-8 w-fit items-center gap-1 rounded-md px-1 text-[13.5px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+            <ChevronLeft className="size-4" aria-hidden="true" />{title.back.label}
+          </Link>
+        )}
       <div className="flex min-w-0 items-baseline gap-x-3 gap-y-0.5 max-md:flex-col">
-        <h1 className="type-large-title md:type-title">
-          <span className="md:hidden">{phone}</span>
-          <span className="hidden md:inline">{desktop}</span>
+        <h1 className="type-large-title break-words md:type-title" translate={title ? "no" : undefined}>
+          {title ? title.text : (<><span className="md:hidden">{phone}</span><span className="hidden md:inline">{desktop}</span></>)}
         </h1>
         <div ref={setMeta} className="empty:hidden text-[15px] font-medium text-muted-foreground" />
+      </div>
       </div>
       <div className="flex items-center gap-2">
         <div ref={setActions} className="flex items-center gap-2 empty:hidden" />

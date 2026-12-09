@@ -15,7 +15,7 @@ export function monthLabel(month: string): string {
 
 const chipClass = (on: boolean) =>
   cn(
-    "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold whitespace-nowrap outline-none transition-colors duration-120 md:h-8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+    "relative inline-flex h-10 shrink-0 items-center before:absolute before:inset-x-0 before:-inset-y-0.5 before:content-[''] md:before:hidden gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold whitespace-nowrap outline-none transition-colors duration-120 md:h-8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
     on ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted",
   );
 
@@ -106,7 +106,7 @@ export function FilterBar(p: FilterBarProps) {
           </button>
         )}
       </div>
-      <div className="-mx-[18px] flex gap-2 overflow-x-auto px-[18px] pb-1 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0" role="group" aria-label="Filters">
+      <div className="-mx-[18px] flex gap-2 overflow-x-auto px-[18px] pt-0.5 pb-1 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0" role="group" aria-label="Filters">
         {chips.map((c) => {
           const on = p.chip === c.id;
           return (

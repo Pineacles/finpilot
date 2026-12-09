@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  chipCounts, filterActivity, groupByMonth, matchesSearch, groupActivity, initial, isTransfer, monthTotals, monthsIn, parseAmount, rowState, splitIsValid, EMPTY_FILTER,
+  chipCounts, filterActivity, groupByMonth, rangeBetween, matchesSearch, groupActivity, initial, isTransfer, monthTotals, monthsIn, parseAmount, rowState, splitIsValid, EMPTY_FILTER,
 } from "./activity.ts";
 
 const base = { account_id: "a1", currency: "CHF", original_amount: null, original_currency: null, category_id: "c1", category_name: "Groceries", parent_category_name: null, notes: null, external_ref: null, created_at: "2026-11-12T10:00:00Z", amount_estimated: false, needs_review: false };
@@ -113,4 +113,12 @@ test("a category filter with ids keeps the children", () => {
   const rows = [tx({ category_id: "p" }), tx({ category_id: "k" }), tx({ category_id: "z" })];
   assert.equal(filterActivity(rows, { ...EMPTY_FILTER, categoryId: "p" }).length, 1);
   assert.equal(filterActivity(rows, { ...EMPTY_FILTER, categoryId: "p", categoryIds: new Set(["p", "k"]) }).length, 2);
+});
+
+test("rangeBetween: both ends included, either direction, unknown end gives the target", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  assert.deepEqual(rangeBetween(order, "b", "d"), ["b", "c", "d"]);
+  assert.deepEqual(rangeBetween(order, "d", "b"), ["b", "c", "d"]);
+  assert.deepEqual(rangeBetween(order, "c", "c"), ["c"]);
+  assert.deepEqual(rangeBetween(order, "zz", "c"), ["c"]);
 });

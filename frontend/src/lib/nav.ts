@@ -82,6 +82,7 @@ export const PAGE_TITLES: Record<string, string> = {
   "/goals": "Budgets and goals",
   "/stats": "Statistics",
   "/averages": "Averages",
+  "/stats/merchants": "Merchants",
   "/categories/": "Category",
   "/settings": "Settings",
   "/categories": "Settings",
@@ -109,6 +110,7 @@ export const PHONE_TITLES: Record<string, string> = {
   "/goals": "Plan",
   "/stats": "Plan",
   "/averages": "Plan",
+  "/stats/merchants": "Plan",
   "/portfolio": "Invest",
 };
 

@@ -30,6 +30,7 @@ function qs(params: object): string {
 export const screenApi = {
   activity: (params: ActivityParams = {}) => apiRequest<ActivityItem[]>(`/api/dashboard/transactions${qs(params)}`),
   transaction: (id: string) => apiRequest<TransactionDetail>(`/api/dashboard/transactions/${encodeURIComponent(id)}`),
+  similarCount: (id: string) => apiRequest<{ count: number }>(`/api/dashboard/transactions/${encodeURIComponent(id)}/similar-count`),
   toneCategories: () => apiRequest<ToneCategory[]>("/api/dashboard/categories"),
   monthSummary: () => apiRequest<MonthSummary>("/api/dashboard/month-summary"),
   netWorth: (days: number) => apiRequest<NetWorthSeries>(`/api/dashboard/stats/net-worth?days=${days}`),

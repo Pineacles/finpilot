@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ChevronRight, Inbox } from "lucide-react";
 import { EditLayoutBar } from "@/components/dashboard/edit-layout-bar";
@@ -8,11 +9,19 @@ import { useDashboardLayout } from "@/components/dashboard/use-dashboard-layout"
 import { WIDGET_BY_ID } from "@/components/dashboard/widget-registry";
 import { SPAN_CLASS } from "@/lib/dashboard";
 import { longDay } from "@/lib/format";
-import { useReviewCount } from "@/hooks/use-review-count";
+import { useReviewCountState } from "@/hooks/use-review-count";
+import { readReviewCountCache, writeReviewCountCache } from "@/lib/review";
+
+const noopSubscribe = () => () => {};
 
 /** Phone only: one line that leads to Review, right after the month tile. */
 function ReviewBanner() {
-  const count = useReviewCount();
+  const { count, loading } = useReviewCountState();
+  const cached = useSyncExternalStore(noopSubscribe, readReviewCountCache, () => 0);
+  useEffect(() => { if (!loading) writeReviewCountCache(count); }, [loading, count]);
+  // While the count is on its way the banner holds the height it had last time, so the cards below
+  // do not jump down when it arrives.
+  if (loading && cached > 0) return <div className="min-h-14 md:hidden" aria-hidden="true" />;
   if (count === 0) return null;
   return (
     <Link
@@ -31,6 +40,9 @@ function ReviewBanner() {
 
 export default function OverviewPage() {
   const { layout } = useDashboardLayout();
+  // The saved layout is read from this browser right after hydration; the grid stays invisible until
+  // then so the default layout is never painted first and swapped (a visible jump).
+  const ready = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const visible = layout.filter((item) => item.visible && WIDGET_BY_ID[item.id]);
 
   return (
@@ -38,7 +50,7 @@ export default function OverviewPage() {
       <PageMeta><span suppressHydrationWarning>{longDay(new Date())}</span></PageMeta>
       <EditLayoutBar />
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12" style={ready ? undefined : { visibility: "hidden" }}>
         {visible.map((item, i) => {
           const Widget = WIDGET_BY_ID[item.id].component;
           return (

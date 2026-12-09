@@ -20,6 +20,7 @@ import { SuggestBudgetLink } from "@/components/plan/suggest-budget-link";
 import { DetailSheet } from "@/components/activity/detail-sheet";
 import { useActivityParams } from "@/components/activity/use-activity-params";
 import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
+import { PageTitle } from "@/components/shell/page-actions";
 import { screensApi } from "@/lib/api";
 import { screenApi } from "@/lib/screen-api";
 import { toneSlot } from "@/lib/tone";
@@ -163,7 +164,7 @@ function Inner({ id }: { id: string }) {
 
   return (
     <div className="stagger content-in flex max-w-[980px] flex-col gap-4">
-      <BackLink />
+      <PageTitle text={d.category.name} back={{ href: "/stats", label: "Statistics" }} />
       <Card>
         <CardContent className="flex flex-col gap-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -172,7 +173,6 @@ function Inner({ id }: { id: string }) {
                 <span className="size-3.5 rounded-full" style={{ background: color }} />
               </span>
               <div className="min-w-0">
-                <h2 className="type-title truncate" translate="no">{d.category.name}</h2>
                 <p className="type-meta flex flex-wrap items-center gap-x-2 text-muted-foreground">
                   <Badge variant="secondary" className="capitalize">{d.category.type}</Badge>
                   {d.category.parent_id && <span>in <CategoryLink categoryId={d.category.parent_id} className="font-medium text-foreground">{d.category.parent_name}</CategoryLink></span>}
@@ -197,7 +197,7 @@ function Inner({ id }: { id: string }) {
                   tone={budget.spent > budget.amount ? "loss" : undefined}
                 />
               ) : (
-                <Figure label="Budget" value={<span className="text-[15px] font-semibold text-muted-foreground">No budget</span>} note={d.suggested_budget != null ? <SuggestBudgetLink categoryId={d.category.id} name={d.category.name} amount={d.suggested_budget} className="mt-1" /> : undefined} />
+                <Figure label="Budget" value={<span className="text-[15px] font-semibold text-muted-foreground">No budget</span>} note={d.suggested_budget != null ? <SuggestBudgetLink categoryId={d.category.id} name={d.category.name} amount={d.suggested_budget} /> : undefined} />
               )
             ) : (
               <Figure label="Payments in 12 months" value={d.payments} />

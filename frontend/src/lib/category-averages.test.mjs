@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { stackMonths } from "./plan.ts";
-import { breakdown, foldedCategories, budgetMarker, categoryHref, categoryTransactionsHref, categoryTree, suggestBudgetHref, UNCATEGORIZED_HREF, resolveActive, sparkHeights } from "./category-averages.ts";
+import { breakdown, foldedCategories, budgetMarker, categoryHref, categoryTransactionsHref, categoryTree, merchantHref, suggestBudgetHref, UNCATEGORIZED_HREF, resolveActive, sparkHeights } from "./category-averages.ts";
 
 const cat = (id, name, total, tone = 0) => ({ category_id: id, name, color_index: tone, total });
 const month = (month, categories) => ({ month, running: false, total: 0, categories });
@@ -88,4 +88,8 @@ test("a kept list makes the chart and the breakdown fold the same categories", (
   // a single leftover is shown as itself by the breakdown, so the chart does not fold it either
   const one = stackMonths(months, 3, breakdown(months, 3).head.map((r) => r.key));
   assert.deepEqual(one.series.map((s) => s.key), ["a", "b", "c", "e"]);
+});
+
+test("a merchant opens the payments searched for its name", () => {
+  assert.equal(merchantHref("Corner Shop & Co"), "/transactions?search=Corner%20Shop%20%26%20Co");
 });

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, Cell, AreaChart, Area } from "recharts";
-import { BarChart3, ChevronDown, PieChart, Scale, Table2, TrendingUp } from "lucide-react";
+import { BarChart3, ChevronDown, PieChart, Scale, Store, Table2, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -107,7 +107,12 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
         kind="bank"
         title="Spending by category"
         description={`Last ${months} months, ${period}`}
-        action={<Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/averages" />}><Scale data-icon="inline-start" aria-hidden="true" />Averages</Button>}
+        action={
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/stats/merchants" />}><Store data-icon="inline-start" aria-hidden="true" />Merchants</Button>
+            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/averages" />}><Scale data-icon="inline-start" aria-hidden="true" />Averages</Button>
+          </div>
+        }
       />
       <CardContent className="flex flex-col gap-3">
         <CardGapNote month={cur.month} />
@@ -138,7 +143,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
                     onClick={() => setOtherOpen(!otherOpen)}
                     onFocus={() => hl.setActive("other")}
                     onBlur={() => hl.setActive(null)}
-                    className="col-start-1 row-start-1 -ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left md:col-auto md:row-auto text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                    className="relative col-start-1 row-start-1 -ml-1 flex min-w-0 before:absolute before:-inset-y-3 before:inset-x-0 before:content-[''] items-center gap-1.5 rounded-md px-1 py-0.5 text-left md:col-auto md:row-auto text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                     <span className="truncate">Other</span>

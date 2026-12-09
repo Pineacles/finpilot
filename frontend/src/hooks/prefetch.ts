@@ -33,6 +33,7 @@ export const q = {
   categoryDetail: (id: string) => queryOptions({ queryKey: ["category-detail", id, 12], queryFn: () => screensApi.categoryDetail(id, 12) }),
   averages: (months: number, kind: "expense" | "income") =>
     queryOptions({ queryKey: ["category-averages", months, kind], queryFn: () => screensApi.categoryAverages(months, kind) }),
+  merchants: (months: number) => queryOptions({ queryKey: ["merchant-spending", months, 50], queryFn: () => screensApi.merchantSpending(months, 50) }),
   goals: () => queryOptions({ queryKey: ["goals"], queryFn: api.goals }),
   milestones: () => queryOptions({ queryKey: ["milestones"], queryFn: api.milestones }),
 };
@@ -58,6 +59,8 @@ export function routeQueries(href: string) {
       return [q.goals(), q.milestones()];
     case "/averages":
       return [q.averages(6, "expense")];
+    case "/stats/merchants":
+      return [q.merchants(6)];
     case "/stats":
       return [q.spending(6)];
     default:

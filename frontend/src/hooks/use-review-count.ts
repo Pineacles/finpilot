@@ -10,11 +10,16 @@ import { reviewCount } from "@/lib/review";
  * so no badge is drawn then.
  */
 export function useReviewCount(): number {
-  const { data } = useQuery({
+  return useReviewCountState().count;
+}
+
+/** The count plus whether the first answer is still on its way (the banner holds its height then). */
+export function useReviewCountState(): { count: number; loading: boolean } {
+  const { data, isPending } = useQuery({
     queryKey: ["review"],
     queryFn: () => screenApi.reviewQueue(),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
-  return reviewCount(data?.counts);
+  return { count: reviewCount(data?.counts), loading: isPending };
 }

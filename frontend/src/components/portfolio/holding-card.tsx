@@ -235,7 +235,7 @@ export function HoldingCard({ detail, loading, failed, onRetry, range, onRangeCh
                     strokeDasharray="5 4"
                     strokeWidth={1.25}
                     ifOverflow="hidden"
-                    label={{ value: `Your average ${amount(avg)}`, position: "insideBottomRight", fill: "var(--foreground)", fontSize: 11, fontWeight: 560 }}
+                    label={{ value: `Your average ${amount(avg)}`, position: "insideTopLeft", dy: -4, fill: "var(--foreground)", fontSize: 11, fontWeight: 560, stroke: "var(--card)", strokeWidth: 4, strokeLinejoin: "round", paintOrder: "stroke" }}
                   />
                 )}
                 <Area

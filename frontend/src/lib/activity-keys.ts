@@ -1,7 +1,7 @@
 // Keyboard shortcuts of the Activity list: J and K move between rows, C changes the focused row's
-// category, / jumps to the search field. Pure, so node --test can run activity-keys.test.mjs.
+// category, X selects it, / jumps to the search field. Pure, so node --test can run activity-keys.test.mjs.
 
-export type ActivityShortcut = "next" | "prev" | "category" | "search";
+export type ActivityShortcut = "next" | "prev" | "category" | "search" | "select";
 
 export interface KeyInput {
   key: string;
@@ -20,6 +20,7 @@ export function activityShortcut(e: KeyInput): ActivityShortcut | null {
     case "j": return "next";
     case "k": return "prev";
     case "c": return "category";
+    case "x": return "select";
     case "/": return "search";
     default: return null;
   }

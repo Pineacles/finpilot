@@ -2,6 +2,7 @@
 
 import { useCallback } from "react";
 import { toast } from "@/components/ui/toast";
+import { useBulkDeleteTransactions } from "@/hooks/queries";
 import { useDeleteTransaction, useRestoreTransaction } from "@/hooks/use-screen-data";
 
 /** Delete a transaction and offer Undo in a toast for 6 seconds (DESIGN.md section 11). The row
@@ -31,6 +32,30 @@ export function useDeleteWithUndo() {
         },
       });
       return null;
+    },
+    [del, restore],
+  );
+  return { run, pending: del.isPending };
+}
+
+/** Delete many transactions with one request and offer one Undo for all of them. The rows leave the
+ *  list at once; a failure puts them back. Resolves to true when it worked. */
+export function useBulkDeleteWithUndo() {
+  const del = useBulkDeleteTransactions();
+  const restore = useRestoreTransaction();
+  const run = useCallback(
+    async (ids: string[]): Promise<boolean> => {
+      try {
+        await del.mutateAsync(ids);
+      } catch {
+        return false; // the hook already put the rows back and said so
+      }
+      toast.add({
+        title: ids.length === 1 ? "Transaction deleted" : `${ids.length} transactions deleted`,
+        timeout: 8000,
+        actionProps: { children: "Undo", onClick: () => { for (const id of ids) restore.mutate({ id }); } },
+      });
+      return true;
     },
     [del, restore],
   );

@@ -26,7 +26,7 @@ type Kind = "expense" | "income";
 
 /** A strip of one bar per full month, scaled to the row's own largest month. Decoration: the
  *  figures beside it say the same, and `title` names every month for a pointer. */
-function Strip({ series, labels, color, className }: { series: ReadonlyArray<number | null>; labels: string[]; color: string; className?: string }) {
+export function Strip({ series, labels, color, className }: { series: ReadonlyArray<number | null>; labels: string[]; color: string; className?: string }) {
   const heights = sparkHeights(series);
   return (
     <span className={cn("flex h-7 items-end gap-[3px]", className)} aria-hidden="true">
@@ -100,7 +100,7 @@ function Row({ row, labels, kind, child, expanded, onToggle }: { row: CategoryAv
                 onClick={onToggle}
                 aria-expanded={expanded}
                 aria-label={`${expanded ? "Hide" : "Show"} the ${row.children.length} sub-categories of ${row.name}`}
-                className="-ml-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                className="relative -ml-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground before:absolute before:-inset-2 before:content-[''] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <ChevronDown className={cn("size-4 transition-transform duration-150 motion-reduce:transition-none", !expanded && "-rotate-90")} aria-hidden="true" />
               </button>
@@ -191,7 +191,7 @@ export function AveragesScreen() {
           }
         />
         <CardContent className="flex flex-col gap-3">
-          <Refreshing active={q.isPlaceholderData} className="flex flex-col gap-3">
+          <Refreshing active={q.isPlaceholderData} className="flex flex-col gap-3 pt-2">
           {q.isError && !data ? (
             <ErrorState title="Averages could not be loaded" message="Check your connection and try again." onRetry={() => void q.refetch()} />
           ) : !data ? (
@@ -204,7 +204,7 @@ export function AveragesScreen() {
                 <p className="type-caption text-muted-foreground">Data starts later than {data.months} months ago, so the average covers the {data.months_counted} month{data.months_counted === 1 ? "" : "s"} there is.</p>
               )}
               <List data={data} kind={kind} />
-              <p className="type-caption text-muted-foreground">
+              <p className="type-caption mt-3 text-muted-foreground">
                 A budget counts a category&apos;s own payments, so over or under compares it with the own average. Transfers, card bills and trips are left out, refunds reduce spending.
               </p>
             </>

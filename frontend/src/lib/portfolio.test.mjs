@@ -192,3 +192,10 @@ test("instrument group: the broker's stored type wins, the name is only a fallba
   assert.equal(instrumentGroup({ instrument_type: null, asset_type: "private", name: "iShares Core SPI ETF" }), "etf");
   assert.equal(instrumentGroup({ instrument_type: "cash", asset_type: "equity", name: "Apple" }), "stock");
 });
+
+test("niceScale never starts below zero when every value is positive", () => {
+  const s = niceScale([1000, 60000, 58000]);
+  assert.equal(s.domain[0], 0);
+  assert.equal(s.ticks.every((t) => t >= 0), true);
+  assert.equal(niceScale([-50, 20]).domain[0] < 0, true);
+});

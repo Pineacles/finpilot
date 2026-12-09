@@ -21,9 +21,12 @@ import { amount, fullDate } from "@/lib/format";
 import { categoryRuleNote, provenanceSteps, type StepIcon } from "@/lib/provenance";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
-import { useSaveTransaction, useTransactionDetail } from "@/hooks/use-screen-data";
+import { useSaveTransaction, useSimilarCount, useTransactionDetail } from "@/hooks/use-screen-data";
 import { cn } from "@/lib/utils";
 import type { ToneCategory, TransactionDetail } from "@/lib/types";
+
+/** More other payments than this ask for a confirm step before they change. */
+const CONFIRM_ABOVE = 20;
 
 const STEP_ICON: Record<StepIcon, React.ComponentType<{ className?: string }>> = {
   mail: Mail, clock: Clock, file: FileText, pen: PenLine, tag: Tag, repeat: Repeat, link: Link2, alert: CircleAlert,
@@ -106,23 +109,32 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
   const [categoryId, setCategoryId] = useState<string | null>(d.category_id);
   const [notes, setNotes] = useState(d.notes ?? "");
   const [applyAll, setApplyAll] = useState(true);
+  const [confirming, setConfirming] = useState(false);
 
   const categoryChanged = categoryId !== d.category_id && categoryId !== null;
   const notesChanged = notes !== (d.notes ?? "");
   const dirty = categoryChanged || notesChanged;
   const currentName = categoryId ? categories.find((c) => c.id === categoryId)?.name ?? d.category_name : null;
+  const similar = useSimilarCount(d.id, categoryChanged && !transfer);
+  const others = similar.data?.count ?? 0;
+  const willChangeOthers = categoryChanged && applyAll && others > 0;
   const rule = categoryChanged ? null : categoryRuleNote(d.provenance.category_source, d.merchant, d.category_name);
   const steps = provenanceSteps(d);
 
   // Optimistic: the row changes and the sheet closes at once. A failed save puts the row back and
   // says so in a toast (use-screen-data), so there is nothing left to show in the sheet.
-  const onSave = () => {
+  const commit = (all: boolean) => {
     save.mutate({
       id: d.id,
-      ...(categoryChanged ? { category_id: categoryId as string, apply_category_to_all: applyAll } : {}),
+      ...(categoryChanged ? { category_id: categoryId as string, apply_category_to_all: all && others > 0 } : {}),
       ...(notesChanged ? { notes } : {}),
     });
     onClose();
+  };
+  // Changing a lot of other payments at once asks one more question before it happens.
+  const onSave = () => {
+    if (willChangeOthers && others > CONFIRM_ABOVE) setConfirming(true);
+    else commit(applyAll);
   };
 
   const onDelete = () => {
@@ -156,11 +168,11 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
           <Label htmlFor="tx-category">Category</Label>
           <CategoryPicker id="tx-category" categories={categories} value={categoryId} onChange={setCategoryId} defaultOpen={focusCategory} />
           {rule && <p className="type-meta text-muted-foreground">{rule}</p>}
-          {categoryChanged && (
+          {categoryChanged && others > 0 && (
             <div className="flex items-center gap-2 pt-1">
               <Checkbox id="apply-all" checked={applyAll} onCheckedChange={(v) => setApplyAll(v === true)} />
               <Label htmlFor="apply-all" className="type-meta font-medium">
-                Also use {currentName} for my other <span translate="no">{d.merchant}</span> transactions
+                Also use {currentName} for my {others} other <span translate="no">{d.merchant}</span> {others === 1 ? "payment" : "payments"}
               </Label>
             </div>
           )}
@@ -213,6 +225,19 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
         </ul>
       </section>
 
+      {confirming && (
+        <div role="alertdialog" aria-labelledby="confirm-bulk-h" className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+          <h3 id="confirm-bulk-h" className="text-[14px] font-[650]">Change {others + 1} payments?</h3>
+          <p className="type-meta text-muted-foreground">
+            This sets {currentName} on this payment and on {others} other <span translate="no">{d.merchant}</span> payments, and files future ones there too.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => commit(true)} autoFocus>Change all</Button>
+            <Button variant="outline" onClick={() => commit(false)}>Only this one</Button>
+          </div>
+        </div>
+      )}
+
       <footer className="sticky -bottom-6 flex items-center justify-between gap-2 bg-gradient-to-t from-[var(--glass-strong)] from-70% to-transparent pt-3 pb-1 max-md:-bottom-4">
         <Button variant="destructive" onClick={onDelete} disabled={remove.pending}>
           <Trash2 aria-hidden="true" />
@@ -220,7 +245,7 @@ function DetailBody({ d, accountName, categories, focusCategory, onClose, onSpli
         </Button>
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={onSave} disabled={!dirty || save.isPending}>
+          <Button onClick={onSave} disabled={!dirty || save.isPending || confirming}>
             {save.isPending && <Spinner aria-hidden="true" />}
             {save.isPending ? "Saving…" : "Save changes"}
           </Button>

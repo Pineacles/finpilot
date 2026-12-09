@@ -117,6 +117,15 @@ export function groupActivity(items: readonly ActivityItem[], now: Date = new Da
   };
 }
 
+/** The ids from `a` to `b` in list order, both ends included (shift-click on a row). Either end that
+ *  is not in the list gives just `b`. */
+export function rangeBetween(order: readonly string[], a: string, b: string): string[] {
+  const i = order.indexOf(a);
+  const j = order.indexOf(b);
+  if (i < 0 || j < 0) return [b];
+  return order.slice(Math.min(i, j), Math.max(i, j) + 1);
+}
+
 export interface MonthGroup { month: string; items: ActivityItem[] }
 
 /** Rows (already newest first) in one group per month, newest month first, order kept inside a month. */

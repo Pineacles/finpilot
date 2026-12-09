@@ -132,3 +132,26 @@ export function reviewCount(counts: Record<string, number> | undefined): number 
 export function reviewSubtitle(n: number): string {
   return n === 0 ? "Nothing to review" : `${n} ${n === 1 ? "item needs" : "items need"} a decision`;
 }
+
+const COUNT_KEY = "fp:review-count";
+
+/** The review count this browser saw last time, so the phone banner can hold its place on a reload
+ *  instead of pushing the page down when the count arrives. 0 when unknown. */
+export function readReviewCountCache(): number {
+  try {
+    const n = typeof localStorage === "undefined" ? 0 : Number(localStorage.getItem(COUNT_KEY));
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function writeReviewCountCache(count: number): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (count > 0) localStorage.setItem(COUNT_KEY, String(count));
+    else localStorage.removeItem(COUNT_KEY);
+  } catch {
+    // Storage blocked: the banner simply appears when the count arrives.
+  }
+}

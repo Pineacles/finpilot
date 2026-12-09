@@ -10,7 +10,8 @@ test("J, K, C and slash map to their actions, in either case", () => {
   assert.equal(k("K"), "prev");
   assert.equal(k("c"), "category");
   assert.equal(k("/"), "search");
-  assert.equal(k("x"), null);
+  assert.equal(k("x"), "select");
+  assert.equal(k("q"), null);
 });
 
 test("shortcuts stay out of the way of typing, modifiers and open sheets", () => {

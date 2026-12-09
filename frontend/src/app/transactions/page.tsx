@@ -11,6 +11,8 @@ import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { ActivitySkeleton } from "@/components/fp/page-skeletons";
 import { PageActions } from "@/components/shell/page-actions";
 import { ActivityList } from "@/components/activity/activity-list";
+import { SelectionProvider } from "@/components/activity/selection";
+import { SelectionBar } from "@/components/activity/selection-bar";
 import { DetailSheet } from "@/components/activity/detail-sheet";
 import { FilterBar } from "@/components/activity/filter-bar";
 import { CardGapNote } from "@/components/fp/card-gap-note";
@@ -69,6 +71,8 @@ function ActivityInner() {
   const limit = Math.max(shown, highlightAt >= 0 ? highlightAt + 20 : 0);
   const visible = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
   const grouped = useMemo(() => groupActivity(visible), [visible]);
+  // The ids in the order they are shown (for shift-click ranges).
+  const order = useMemo(() => [...(grouped.pending?.items ?? []), ...grouped.days.flatMap((g) => g.items)].map((t) => t.id), [grouped]);
   const counts = useMemo(() => chipCounts(items), [items]);
   const months = useMemo(() => monthsIn(items), [items]);
   const cardMonth = params.month ?? (months.includes(zurichDay(new Date()).slice(0, 7)) ? zurichDay(new Date()).slice(0, 7) : months[0]);
@@ -100,6 +104,10 @@ function ActivityInner() {
       if (action === "search") {
         e.preventDefault();
         document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+      } else if (action === "select") {
+        // X ticks the focused row's checkbox (the row's own control, so the selection stays in one place).
+        const box = at >= 0 ? rows[at].parentElement?.querySelector<HTMLElement>('[role="checkbox"]') : null;
+        if (box) { e.preventDefault(); box.click(); }
       } else if (action === "category") {
         const id = at >= 0 ? rows[at].dataset.tx : undefined;
         if (id) { e.preventDefault(); openCategory(id); }
@@ -125,6 +133,7 @@ function ActivityInner() {
   const filtersOn = params.chip !== "all" || params.search !== "" || params.accountId !== null || params.month !== null || params.categoryId !== null;
 
   return (
+    <SelectionProvider order={order}>
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
       <div className="flex min-w-0 flex-col gap-5">
         <PageActions>
@@ -197,6 +206,7 @@ function ActivityInner() {
                 Show more ({filtered.length - limit} left)
               </Button>
             )}
+            <SelectionBar items={items} categories={categories} />
           </div>
         )}
       </div>
@@ -216,6 +226,7 @@ function ActivityInner() {
         onView={(v) => set({ view: v === "split" ? "split" : null })}
       />
     </div>
+    </SelectionProvider>
   );
 }
 

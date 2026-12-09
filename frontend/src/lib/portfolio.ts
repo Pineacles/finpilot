@@ -114,7 +114,8 @@ export function niceScale(values: ReadonlyArray<number>): { domain: [number, num
   const lo = Math.min(...finite);
   const hi = Math.max(...finite);
   const span = hi - lo || Math.max(Math.abs(hi) * 0.02, 1);
-  const padLo = lo - span * 0.05;
+  // Padding never takes an all-positive axis below zero (a -5'000 tick on a portfolio of positive values).
+  const padLo = lo >= 0 ? Math.max(0, lo - span * 0.05) : lo - span * 0.05;
   const padHi = hi + span * 0.05;
   const pow = 10 ** Math.floor(Math.log10((padHi - padLo) / 4));
   let step = pow;

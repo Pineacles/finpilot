@@ -14,7 +14,12 @@ interface Slots {
   /** The page has its own primary action, so the header leaves out the general Add button. */
   ownPrimary: boolean;
   setOwnPrimary: (v: boolean) => void;
+  /** A page that is called after what it shows (a category) replaces the route's generic title. */
+  title: PageTitleValue | null;
+  setTitle: (t: PageTitleValue | null) => void;
 }
+
+export interface PageTitleValue { text: string; back?: { href: string; label: string } }
 
 const HeaderSlots = createContext<Slots | null>(null);
 
@@ -22,8 +27,9 @@ export function HeaderSlotsProvider({ children }: { children: React.ReactNode })
   const [actions, setActions] = useState<HTMLElement | null>(null);
   const [meta, setMeta] = useState<HTMLElement | null>(null);
   const [ownPrimary, setOwnPrimary] = useState(false);
+  const [title, setTitle] = useState<PageTitleValue | null>(null);
   return (
-    <HeaderSlots.Provider value={{ actions, meta, setActions, setMeta, ownPrimary, setOwnPrimary }}>{children}</HeaderSlots.Provider>
+    <HeaderSlots.Provider value={{ actions, meta, setActions, setMeta, ownPrimary, setOwnPrimary, title, setTitle }}>{children}</HeaderSlots.Provider>
   );
 }
 
@@ -49,4 +55,16 @@ export function PageActions({ children, primary = false }: { children: React.Rea
 export function PageMeta({ children }: { children: React.ReactNode }) {
   const { meta } = useHeaderSlots();
   return meta ? createPortal(children, meta) : null;
+}
+
+/** Makes `text` the page title (with an optional back link above it) while the page is shown. */
+export function PageTitle({ text, back }: { text: string; back?: { href: string; label: string } }) {
+  const { setTitle } = useHeaderSlots();
+  const href = back?.href;
+  const label = back?.label;
+  useEffect(() => {
+    setTitle({ text, back: href && label ? { href, label } : undefined });
+    return () => setTitle(null);
+  }, [text, href, label, setTitle]);
+  return null;
 }

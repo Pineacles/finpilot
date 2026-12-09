@@ -7,10 +7,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { prefetchRoute } from "@/hooks/prefetch";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 
-type Seg = "/budgets" | "/goals" | "/stats" | "/averages";
-const SEGS: readonly string[] = ["/budgets", "/goals", "/stats", "/averages"];
+type Seg = "/budgets" | "/goals" | "/stats" | "/averages" | "/stats/merchants";
+const SEGS: readonly string[] = ["/budgets", "/goals", "/stats", "/averages", "/stats/merchants"];
 
-/** Phone only: Plan holds Budgets, Goals, Statistics and Averages in one segmented control. */
+/** Phone only: Plan holds Budgets, Goals, Statistics, Averages and Merchants ("Shops" on the narrow control) in one segmented control. */
 export function PlanTabs() {
   const pathname = useNavTarget();
   const router = useRouter();
@@ -27,6 +27,7 @@ export function PlanTabs() {
           { value: "/goals", label: "Goals" },
           { value: "/stats", label: "Stats" },
           { value: "/averages", label: "Averages" },
+          { value: "/stats/merchants", label: "Shops" },
         ]}
         onIntent={(v) => prefetchRoute(qc, v)}
         className="w-full [&>*]:flex-1"
