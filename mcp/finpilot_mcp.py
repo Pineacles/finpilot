@@ -2711,7 +2711,7 @@ def forwarder_mode() -> bool:
     return env("FINPILOT_MODE") == "ingest"
 
 
-def served(t: "Tool") -> bool:
+def served(t: Tool) -> bool:
     return (t.name == INGEST_TOOL) == forwarder_mode()
 
 
