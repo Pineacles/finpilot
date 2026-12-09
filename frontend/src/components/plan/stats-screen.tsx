@@ -307,6 +307,12 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
   const hasData = trend ? trend.some((t) => t.value > 0) : data.months.some((m) => m.total > 0);
   const monthDim = (month: unknown) => (sel.month && month !== sel.month ? SOFT : 1);
   const pickMonth = (month: string) => setSel({ month: sel.month === month ? null : month });
+  // A segment tap drills in place: that category's months, with the tapped month kept. Other opens its list instead.
+  const drillSegment = (key: string, month: string) => {
+    if (key === "other") { setOtherOpen(true); pickMonth(month); return; }
+    if (key === "picked") { pickMonth(month); return; }
+    setSel({ category: key, month });
+  };
   const reduced = useReducedMotion();
   const folded = b.rest;
   const seriesKeys = useMemo(() => new Set(series.map((x) => x.key)), [series]);
@@ -365,7 +371,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
                   animationDuration={240}
                   onMouseEnter={() => hl.setActive(s.key)}
                   onMouseLeave={() => hl.setActive(null)}
-                  onClick={(_d: unknown, index: number) => { const r = chartRows[index]; if (r) pickMonth(String(r.month)); }}
+                  onClick={(_d: unknown, index: number) => { const r = chartRows[index]; if (r) drillSegment(s.key, String(r.month)); }}
                   style={{ cursor: "pointer", transition: "opacity 150ms ease-out" }}
                 >
                   {chartRows.map((r) => (
@@ -422,7 +428,7 @@ function PerMonth({ data, hl, otherOpen, setOtherOpen, sel, setSel }: { data: Sp
                   <ChevronDown className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                 </button>
               ) : (
-                <button type="button" onClick={() => setSel({ category: s.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring" title={`${s.label}: show its months`}>
+                <button type="button" aria-pressed={sel.category === s.key} onClick={() => setSel({ category: sel.category === s.key ? null : s.key })} className="flex min-h-11 items-center gap-1.5 rounded-md px-1.5 md:min-h-7 outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring" title={`${s.label}: show its months`}>
                   <span className="size-2.5 rounded-sm" style={{ background: toneVar(s.tone ?? -1) }} aria-hidden="true" />{s.label}
                 </button>
               )}
