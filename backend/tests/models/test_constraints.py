@@ -51,6 +51,7 @@ from app.models import (
     WatchlistItem,
 )
 from app.models.planning import SubscriptionState
+from app.models.qr_bills import QrBill
 from app.models.trips import NameCheck, Trip
 
 UserFactory = Callable[..., Awaitable[User]]
@@ -396,6 +397,14 @@ def _owned_rows(owner: User, ids: dict[str, str]) -> dict[str, Any]:
         "trips": Trip(user_id=uid, name="Korea", start_date=NOW.date(), end_date=NOW.date()),
         "name_checks": NameCheck(user_id=uid, key="migros"),
         "subscription_states": SubscriptionState(user_id=uid, key="streamly", status="confirmed"),
+        "qr_bills": QrBill(
+            user_id=uid,
+            payload_hash="0" * 64,
+            creditor_name="Muster AG",
+            iban="CH0000000000000000000",
+            currency="CHF",
+            reference_type="NON",
+        ),
         "loan_scenarios": LoanScenario(user_id=uid, name="Car", price=1000, term_months=12, interest_pct=0),
         "job_runs": JobRun(user_id=uid, job="mail_poll", started_at=NOW, status="ok"),
     }

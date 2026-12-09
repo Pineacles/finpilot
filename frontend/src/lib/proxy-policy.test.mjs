@@ -35,6 +35,9 @@ test("body caps per path", () => {
   assert.ok(bodyCapFor("/api/dashboard/portfolio/imports/commit") > 10 * 1024 * 1024);
   assert.ok(bodyCapFor("/api/dashboard/portfolio/imports/commit") < 11 * 1024 * 1024);
   assert.equal(bodyCapFor("/api/import/csv/other"), 64 * 1024);
+  assert.ok(bodyCapFor("/api/dashboard/qr-bills/scan") > 8 * 1024 * 1024);
+  assert.ok(bodyCapFor("/api/dashboard/qr-bills/scan") < 9 * 1024 * 1024);
+  assert.equal(bodyCapFor("/api/dashboard/qr-bills/parse"), 64 * 1024);
 });
 
 test("declared length", () => {

@@ -27,6 +27,9 @@ dependencies = [
     "tzdata>=2026.6",
     "regex>=2026.11.9",
     "openpyxl>=3.1.5",
+    "zxing-cpp==3.0.0",
+    "pypdfium2==5.15.2",
+    "pillow==13.0.0",
 ]
 
 [project.optional-dependencies]

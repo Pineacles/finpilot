@@ -48,7 +48,7 @@ per table, UTF-8, one object per line:
 
 `accounts`, `balance_observations`, `categories`, `merchants`, `rules`, `transactions`,
 `transaction_splits`, `card_statements`, `budgets`, `savings_goals`, `milestones`,
-`recurring_expenses`, `trips`, `stock_positions`, `stock_transactions` (each as `<name>.json`),
+`recurring_expenses`, `subscription_states`, `qr_bills`, `trips`, `stock_positions`, `stock_transactions` (each as `<name>.json`),
 `settings.json` and `manifest.json`.
 
 - Money is a decimal string with a dot (`"-12.50"`), dates are ISO 8601, timestamps carry their

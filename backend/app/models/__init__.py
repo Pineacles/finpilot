@@ -29,6 +29,7 @@ from app.models.portfolio import (
     StockTransaction,
     SymbolClassification,
 )
+from app.models.qr_bills import QrBill
 from app.models.settings import UserSetting
 from app.models.trips import NameCheck, Trip
 from app.models.user import LoginFailure, RecoveryCode, User, UserSession
@@ -58,6 +59,7 @@ __all__ = [
     "NameCheck",
     "Notification",
     "PortfolioSnapshot",
+    "QrBill",
     "Quote",
     "RecoveryCode",
     "RecurringExpense",

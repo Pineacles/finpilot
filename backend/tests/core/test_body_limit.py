@@ -184,3 +184,12 @@ async def test_overlong_query_or_path_is_refused_with_414() -> None:
     rec = Recorder([])
     await BodyLimitMiddleware(echo_app)(scope("/api/" + "a" * 600, {}), rec.receive, rec.send)
     assert rec.status == 414
+
+
+def test_qr_bill_scan_path_takes_a_small_multipart_upload() -> None:
+    from app.core.body_limit import MULTIPART_OVERHEAD, QR_SCAN_UPLOAD_BYTES, limit_for
+
+    lim = limit_for("/api/dashboard/qr-bills/scan")
+    assert lim.multipart and lim.max_bytes == QR_SCAN_UPLOAD_BYTES + MULTIPART_OVERHEAD
+    assert not limit_for("/api/dashboard/qr-bills/parse").multipart
+    assert not limit_for("/api/dashboard/qr-bills").multipart

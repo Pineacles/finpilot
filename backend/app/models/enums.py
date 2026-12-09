@@ -153,6 +153,11 @@ class SubscriptionStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class QrBillStatus(StrEnum):
+    OPEN = "open"
+    PAID = "paid"
+
+
 class TradeType(StrEnum):
     BUY = "buy"
     SELL = "sell"

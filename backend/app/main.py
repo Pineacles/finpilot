@@ -25,6 +25,7 @@ from app.api.endpoints import (
     portfolio_holdings,
     portfolio_import,
     portfolio_sharing,
+    qr_bills,
     review,
     stats,
     subscriptions,
@@ -113,6 +114,7 @@ def create_app(environment: str | None = None) -> FastAPI:
     app.include_router(export.router)
     app.include_router(subscriptions.router)
     app.include_router(cashflow_forecast.router)
+    app.include_router(qr_bills.router)
     app.include_router(docs.router)
     app.include_router(portfolio_sharing.public_router)
     app.include_router(watchlist.router)

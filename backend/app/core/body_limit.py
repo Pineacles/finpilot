@@ -41,6 +41,9 @@ STATEMENT_UPLOAD_PATHS = frozenset(
         "/api/agent/imports/preview",
     }
 )
+# A photo or PDF of one QR-bill: the file is decoded in a sandboxed child.
+QR_SCAN_PATH = "/api/dashboard/qr-bills/scan"
+QR_SCAN_UPLOAD_BYTES = 8 * 1024 * 1024
 BROKER_UPLOAD_PATHS = frozenset(
     {
         "/api/dashboard/portfolio/imports/preview",
@@ -63,6 +66,8 @@ def limit_for(path: str) -> Limit:
         return Limit(settings.MAX_STATEMENT_UPLOAD_BYTES + MULTIPART_OVERHEAD, True)
     if path in BROKER_UPLOAD_PATHS:
         return Limit(settings.MAX_BROKER_UPLOAD_BYTES + MULTIPART_OVERHEAD, True)
+    if path == QR_SCAN_PATH:
+        return Limit(QR_SCAN_UPLOAD_BYTES + MULTIPART_OVERHEAD, True)
     if path == INGEST_PATH:
         return Limit(settings.MAX_INGEST_BODY_BYTES, False)
     return Limit(settings.MAX_BODY_BYTES, False)

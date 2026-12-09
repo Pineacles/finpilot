@@ -25,6 +25,10 @@ SUBSCRIPTIONS_LIMIT = "60/minute"
 SUBSCRIPTIONS_WRITE_LIMIT = "30/minute"
 # The projection reads the whole recent ledger of the signed-in user.
 FORECAST_LIMIT = "30/minute"
+# QR-bills: parsing is cheap, decoding an uploaded file starts a sandboxed child process.
+QR_PARSE_LIMIT = "30/minute"
+QR_SCAN_LIMIT = "10/minute"
+QR_WRITE_LIMIT = "30/minute"
 
 
 def key_bucket(request: Request) -> str:

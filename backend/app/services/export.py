@@ -25,8 +25,9 @@ from app.core import clock
 from app.models.account import Account, BalanceObservation
 from app.models.categorization import CategorizationRule, Category, Merchant
 from app.models.ledger import CardStatement, Transaction, TransactionSplit
-from app.models.planning import Budget, Milestone, RecurringExpense, SavingsGoal
+from app.models.planning import Budget, Milestone, RecurringExpense, SavingsGoal, SubscriptionState
 from app.models.portfolio import StockPosition, StockTransaction
+from app.models.qr_bills import QrBill
 from app.models.settings import UserSetting
 from app.models.trips import Trip
 from app.services import settings as settings_service
@@ -161,6 +162,8 @@ _TABLES: tuple[tuple[str, Any, tuple[Any, ...]], ...] = (
     ("savings_goals.json", SavingsGoal, (SavingsGoal.id,)),
     ("milestones.json", Milestone, (Milestone.id,)),
     ("recurring_expenses.json", RecurringExpense, (RecurringExpense.id,)),
+    ("subscription_states.json", SubscriptionState, (SubscriptionState.key,)),
+    ("qr_bills.json", QrBill, (QrBill.created_at, QrBill.id)),
     ("trips.json", Trip, (Trip.start_date, Trip.id)),
     ("stock_positions.json", StockPosition, (StockPosition.symbol, StockPosition.id)),
     ("stock_transactions.json", StockTransaction, (StockTransaction.executed_at, StockTransaction.id)),

@@ -30,7 +30,7 @@ class ForecastEvent(BaseModel):
     date: date
     label: str
     amount: MoneyOut  # signed: negative is money out
-    kind: Literal["income", "subscription", "recurring"]
+    kind: Literal["income", "subscription", "recurring", "bill"]
     account_id: str | None
 
 

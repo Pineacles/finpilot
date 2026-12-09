@@ -11,6 +11,10 @@ export const INGEST_BODY_CAP = 8 * 1024;
 const STATEMENT_UPLOAD_CAP = 20 * 1024 * 1024 + MULTIPART_OVERHEAD;
 const BROKER_UPLOAD_CAP = 10 * 1024 * 1024 + MULTIPART_OVERHEAD;
 
+// One photo or PDF of a QR-bill (the backend caps it at 8 MB too).
+const QR_SCAN_PATH = "/api/dashboard/qr-bills/scan";
+const QR_SCAN_CAP = 8 * 1024 * 1024 + MULTIPART_OVERHEAD;
+
 const STATEMENT_UPLOAD_PATHS = new Set([
   "/api/import/csv",
   "/api/import/csv/preview",
@@ -53,6 +57,7 @@ export function bodyCapFor(pathname: string): number {
   const path = trimmed(pathname);
   if (STATEMENT_UPLOAD_PATHS.has(path)) return STATEMENT_UPLOAD_CAP;
   if (BROKER_UPLOAD_PATHS.has(path)) return BROKER_UPLOAD_CAP;
+  if (path === QR_SCAN_PATH) return QR_SCAN_CAP;
   if (path === "/api/ingest/notifications") return INGEST_BODY_CAP;
   return DEFAULT_BODY_CAP;
 }

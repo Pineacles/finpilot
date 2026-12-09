@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.money import ZERO, quantize_to
 from app.models.account import Account
 from app.models.planning import Budget, RecurringExpense
+from app.models.qr_bills import QrBill
 from app.models.user import User
 from app.services import accounts as account_service
 from app.services import subscriptions as subs_service
@@ -48,7 +49,7 @@ class Event:
     date: date
     label: str
     amount: Decimal  # signed
-    kind: str  # income | subscription | recurring
+    kind: str  # income | subscription | recurring | bill
     account_id: str | None
     currency: str
 
@@ -183,6 +184,43 @@ async def build(db: AsyncSession, user: User, days: int = HORIZON_MAX) -> dict[s
             "to arrive tomorrow.",
         )
     )
+
+    # Saved QR-bills still to pay: on their due date, an overdue one tomorrow
+    bills = (
+        (
+            await db.execute(
+                select(QrBill).where(
+                    QrBill.user_id == user.id,
+                    QrBill.status == "open",
+                    QrBill.amount.is_not(None),
+                    QrBill.due_date.is_not(None),
+                    QrBill.due_date <= end,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for b in bills:
+        if b.amount is None or b.due_date is None:
+            continue
+        events.append(
+            Event(
+                max(b.due_date, today + timedelta(days=1)),
+                b.creditor_name,
+                -b.amount,
+                "bill",
+                primary,
+                b.currency,
+            )
+        )
+    if bills:
+        assumptions.append(
+            (
+                "bills",
+                f"{len(bills)} saved QR-bills with a due date are paid on that date (an overdue one tomorrow).",
+            )
+        )
 
     # Recurring income
     incomes = subs_service.detect(subs_service.income(flow), today)
