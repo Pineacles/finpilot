@@ -10,6 +10,7 @@ import { ChangePill } from "@/components/fp/change-pill";
 import { AreaGradient, ChartFrame, MoneyTooltip, chartTheme, lastPointDot, trendStroke, chartMotion } from "@/components/fp/chart";
 import { rangeTrend } from "@/lib/portfolio";
 import { ErrorState } from "@/components/fp/states";
+import { Refreshing } from "@/components/fp/refreshing";
 import { Money } from "@/components/fp/money";
 import { balanceDomain, balanceLineType, monthChange, monthTicks, NET_WORTH_DAYS, splitShares, type NetWorthRange } from "@/lib/dashboard";
 import { SegmentedControl } from "@/components/fp/segmented-control";
@@ -108,7 +109,7 @@ export function NetWorthWidget() {
           {series.isError ? (
             <ErrorState title="The history could not be loaded" message="The figure on the left is up to date." onRetry={() => series.refetch()} />
           ) : view ? (
-            <ChartFrame
+            <Refreshing active={series.isPlaceholderData}><ChartFrame
               config={{ value: { label: "Net worth", color: stroke } }}
               label={`Net worth over the selected range, from ${amountInt(view.rows[0].value)} to ${amountInt(view.end.net_worth)} Swiss francs`}
               columns={[
@@ -125,7 +126,7 @@ export function NetWorthWidget() {
                 <MoneyTooltip data={view.rows} dataKey="value" xKey="date" formatLabel={(d) => dayMonth(String(d))} />
                 <Area dataKey="value" stroke={stroke} fill="url(#nw-fill)" {...chartTheme.line} type={balanceLineType(series.data?.resolution)} dot={lastPointDot(view.rows.length - 1, stroke)} activeDot={{ ...chartTheme.activeDot, fill: stroke }} {...chartMotion()} />
               </AreaChart>
-            </ChartFrame>
+            </ChartFrame></Refreshing>
           ) : (
             <Skeleton className="h-[150px] w-full md:h-[190px]" />
           )}

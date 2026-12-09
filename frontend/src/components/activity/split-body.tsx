@@ -8,7 +8,6 @@ import { Label } from "@/components/ui/label";
 import { CategoryPicker } from "@/components/activity/category-picker";
 import { parseAmount, splitIsValid } from "@/lib/activity";
 import { amount } from "@/lib/format";
-import { toast } from "@/components/ui/toast";
 import { useSaveSplit } from "@/hooks/use-screen-data";
 import type { ToneCategory, TransactionDetail } from "@/lib/types";
 import { cn } from "@/lib/utils";

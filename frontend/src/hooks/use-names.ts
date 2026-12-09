@@ -1,11 +1,11 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { namesApi, tripsApi, type NamesShow } from "@/lib/names-api";
 import { invalidateMoney } from "@/hooks/use-screen-data";
 
 export function useNamesQuery(p: { show: NamesShow; category_id?: string; search?: string }) {
-  return useQuery({ queryKey: ["names", p], queryFn: () => namesApi.list({ ...p, limit: 300 }) });
+  return useQuery({ queryKey: ["names", p], queryFn: () => namesApi.list({ ...p, limit: 300 }), placeholderData: keepPreviousData });
 }
 
 export function useNameTransactions(key: string | null) {

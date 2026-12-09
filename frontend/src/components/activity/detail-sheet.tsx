@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, CircleAlert, Clock, FileText, Link2, Mail, PenLine, Repeat, Split, Tag, Trash2 } from "lucide-react";
+import { CircleAlert, Clock, FileText, Link2, Mail, PenLine, Repeat, Split, Tag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
@@ -10,7 +10,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "@/components/ui/toast";
 import { Money } from "@/components/fp/money";
 import { StatusBadge } from "@/components/fp/status-badge";
 import { ErrorState } from "@/components/fp/states";

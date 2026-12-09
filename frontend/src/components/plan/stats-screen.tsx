@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, Cell, AreaChart, Area } from "recharts";
 import { BarChart3, PieChart, Table2, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CardHeading } from "@/components/fp/card-heading";
 import { EmptyState } from "@/components/fp/empty-state";
+import { Refreshing } from "@/components/fp/refreshing";
 import { SegmentedControl } from "@/components/fp/segmented-control";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
 import { StatsSkeleton } from "@/components/fp/page-skeletons";
@@ -78,7 +79,7 @@ function CategoryBars({ months }: { months: NonNullable<ReturnType<typeof useSpe
 }
 
 function useSpending(n: number) {
-  return useQuery({ queryKey: ["spending-by-month", n], queryFn: () => screensApi.spendingByMonth(n, "category") });
+  return useQuery({ queryKey: ["spending-by-month", n], queryFn: () => screensApi.spendingByMonth(n, "category"), placeholderData: keepPreviousData });
 }
 
 function PerMonth({ data }: { data: NonNullable<ReturnType<typeof useSpending>["data"]> }) {
@@ -126,7 +127,7 @@ function PerMonth({ data }: { data: NonNullable<ReturnType<typeof useSpending>["
 }
 
 function NetWorth({ months }: { months: Months }) {
-  const q = useQuery({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]) });
+  const q = useQuery({ queryKey: ["net-worth", months], queryFn: () => screensApi.netWorth(DAYS[months]), placeholderData: keepPreviousData });
   const rows = (q.data?.points ?? []).map((p) => ({ date: p.date, net_worth: p.net_worth }));
   const scale = useMemo(() => niceScale([0, ...rows.map((r) => r.net_worth)]), [rows]);
   const first = q.data?.first_snapshot;
@@ -177,11 +178,11 @@ export function StatsScreen() {
       ) : spending.isError || !spending.data ? (
         <ErrorState title="Spending could not be loaded" onRetry={() => spending.refetch()} />
       ) : (
-        <div className="stagger grid gap-4 lg:grid-cols-2 lg:items-start">
+        <Refreshing active={spending.isPlaceholderData}><div className="stagger grid gap-4 lg:grid-cols-2 lg:items-start">
           <CategoryBars months={spending.data.months} />
           <PerMonth data={spending.data} />
           <NetWorth months={months} />
-        </div>
+        </div></Refreshing>
       )}
     </div>
   );
