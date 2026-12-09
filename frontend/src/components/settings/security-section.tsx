@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import QRCode from "qrcode";
 import { Check, Copy, Download, KeyRound, Laptop, Lock, ShieldCheck, Smartphone } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -35,7 +34,8 @@ function Qr({ uri }: { uri: string }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
     let live = true;
-    QRCode.toDataURL(uri, { margin: 1, width: 176 }).then((d) => { if (live) setSrc(d); }).catch(() => {});
+    // The QR encoder is only needed while enrolling two-factor, so it loads then, not with Settings.
+    import("qrcode").then((QRCode) => QRCode.toDataURL(uri, { margin: 1, width: 176 })).then((d) => { if (live) setSrc(d); }).catch(() => {});
     return () => { live = false; };
   }, [uri]);
   // eslint-disable-next-line @next/next/no-img-element
