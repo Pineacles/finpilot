@@ -276,3 +276,83 @@ export interface CardGapMonth {
   month: string; // YYYY-MM
   amount: number;
 }
+
+// ---- Averages per category and the category page ----------------------------------------------
+
+export interface AverageFigures {
+  monthly_average: number;
+  median_month: number;
+  min_month: number;
+  max_month: number;
+  last_month: number;
+  current_month: number;
+  period_total: number;
+  payments: number;
+  /** One entry per full month, oldest first; null before the first recorded payment. */
+  series: Array<number | null>;
+}
+
+export interface CategoryBudgetFigure {
+  amount: number;
+  period: string;
+  monthly: number;
+  own_average: number;
+  state: "under" | "over" | "on";
+}
+
+export interface CategoryAverage {
+  category_id: string | null;
+  name: string;
+  type: string | null;
+  parent_id: string | null;
+  color: string | null;
+  color_index: number | null;
+  icon: string | null;
+  own: AverageFigures;
+  total: AverageFigures;
+  share: number;
+  budget: CategoryBudgetFigure | null;
+  suggested_budget: number | null;
+  children: CategoryAverage[];
+}
+
+export interface CategoryAverages {
+  currency: string;
+  kind: "expense" | "income";
+  months: number;
+  months_counted: number;
+  window_start: string;
+  window_end: string;
+  current_month: string;
+  month_labels: string[];
+  total: AverageFigures;
+  categories: CategoryAverage[];
+}
+
+export interface CategoryDetail {
+  currency: string;
+  kind: "expense" | "income";
+  category: {
+    id: string;
+    name: string;
+    type: string;
+    icon: string | null;
+    color: string | null;
+    color_index: number | null;
+    parent_id: string | null;
+    parent_name: string | null;
+  };
+  months: number;
+  this_month: number;
+  last_month: number;
+  monthly_average: number;
+  median_month: number;
+  period_total: number;
+  payments: number;
+  months_list: Array<{ month: string; total: number; running: boolean }>;
+  top_merchants: Array<{ merchant: string; total: number; payments: number }>;
+  children: Array<{ category_id: string; name: string; color_index: number | null; total_in_period: number; this_month: number; monthly_average: number }>;
+  own_this_month: number;
+  budgets: Array<{ id: string; name: string; amount: number; period: string; spent: number; remaining: number; pct_used: number }>;
+  suggested_budget: number | null;
+}

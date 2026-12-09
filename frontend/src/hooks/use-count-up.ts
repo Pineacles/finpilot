@@ -15,7 +15,7 @@ function reducedMotion(): boolean {
  *
  *  It jumps straight to the target under reduced motion or when `enabled` is false, and a new target
  *  mid-count starts from the number on screen, so it never snaps back. */
-export function useCountUpText<T extends HTMLElement = HTMLSpanElement>(value: number, enabled: boolean, format: (n: number) => string) {
+export function useCountUpText<T extends HTMLElement = HTMLSpanElement>(value: number, enabled: boolean, format: (n: number) => string, durationMs = COUNT_UP_SECONDS * 1000) {
   const ref = useRef<T>(null);
   const shown = useRef(value);
   const formatRef = useRef(format);
@@ -35,7 +35,7 @@ export function useCountUpText<T extends HTMLElement = HTMLSpanElement>(value: n
     }
     el.textContent = formatRef.current(from);
     const controls = animate(from, value, {
-      duration: COUNT_UP_SECONDS,
+      duration: durationMs / 1000,
       ease: COUNT_UP_EASE,
       onUpdate: (v) => {
         shown.current = v;
@@ -47,7 +47,7 @@ export function useCountUpText<T extends HTMLElement = HTMLSpanElement>(value: n
       },
     });
     return () => controls.stop();
-  }, [value, enabled]);
+  }, [value, enabled, durationMs]);
 
   return ref;
 }

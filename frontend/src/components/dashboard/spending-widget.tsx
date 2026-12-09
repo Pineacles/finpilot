@@ -10,6 +10,7 @@ import { ErrorState } from "@/components/fp/states";
 import { Money } from "@/components/fp/money";
 import { screensApi } from "@/lib/api";
 import { spendingHref, spendingRows } from "@/lib/dashboard";
+import { categoryHref } from "@/lib/category-averages";
 import { amount } from "@/lib/format";
 import { monthLong, monthShort } from "@/lib/plan";
 import { toneSlot, toneVar } from "@/lib/tone";
@@ -64,8 +65,8 @@ export function SpendingWidget() {
                 return (
                   <li key={r.key} className="row-in">
                     <Link
-                      href={spendingHref(current!.month, r)}
-                      aria-label={`${label}. ${r.key === "other" ? "Open Statistics" : "Show these transactions"}`}
+                      href={categoryHref(r.categoryId) ?? spendingHref(current!.month, r)}
+                      aria-label={`${label}. ${r.key === "other" ? "Open Statistics" : r.categoryId ? "Open the category" : "Show these transactions"}`}
                       className="press group/row grid grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 outline-none hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:grid-cols-[minmax(0,150px)_minmax(0,1fr)_auto_16px]"
                     >
                       <span className="flex min-w-0 items-center gap-2">

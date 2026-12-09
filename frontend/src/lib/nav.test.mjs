@@ -43,3 +43,18 @@ test("titles", () => {
   assert.equal(phoneTitleFor("/stats"), "Plan");
   assert.equal(titleFor("/nope"), null);
 });
+
+test("averages sit beside statistics, and a category page belongs to neither Settings nor Categories", () => {
+  assert.equal(isActive("/averages", find(DESKTOP_NAV, "Averages")), true);
+  assert.equal(isActive("/averages", find(TAB_NAV, "Plan")), true);
+  assert.equal(titleFor("/averages"), "Averages");
+  assert.equal(phoneTitleFor("/averages"), "Plan");
+  const cats = find(SETTINGS_NAV, "Categories");
+  assert.equal(isActive("/categories", cats), true);
+  assert.equal(isActive("/categories/abc", cats), false);
+  assert.equal(SETTINGS_NAV.some((i) => isActive("/categories/abc", i)), false);
+  assert.equal(isActive("/categories/abc", find(DESKTOP_NAV, "Statistics")), true);
+  assert.equal(isActive("/categories", find(DESKTOP_NAV, "Statistics")), false);
+  assert.equal(titleFor("/categories/abc"), "Category");
+  assert.equal(titleFor("/categories"), "Settings");
+});

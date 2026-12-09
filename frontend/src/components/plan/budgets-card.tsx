@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardHeading } from "@/components/fp/card-heading";
+import { CategoryLink } from "@/components/fp/category-link";
 import { EmptyState } from "@/components/fp/empty-state";
 import { Money } from "@/components/fp/money";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
@@ -257,7 +258,7 @@ export function BudgetsCard() {
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="tone-dot" data-tone={toneSlot(catColor(b.category_id) ?? -1)} aria-hidden="true" />
-                      <span className="truncate text-[14.5px] font-semibold" translate="no">{b.name}</span>
+                      <CategoryLink categoryId={b.category_id} className="truncate text-[14.5px] font-semibold" translate="no" title="Open the category">{b.name}</CategoryLink>
                     </div>
                     <div className="flex items-center gap-1">
                       <span className="whitespace-nowrap tabular-nums text-[14px]"><span className="font-semibold">{amount(b.spent)}</span> <span className="text-muted-foreground">of {amount(b.amount)}</span></span>

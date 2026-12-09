@@ -353,7 +353,7 @@ export { request as apiRequest };
 // ---- Accounts, portfolio detail, plan and statistics (refined screens) ------------------------
 import type {
   AccountRow, AccountReconcile, TxRow, MonthSummary, HoldingDetail, HoldingRange, TradeUpdate,
-  PortfolioView, ColoredCategory, SpendingByMonth, NetWorthSeries, LoanBaseline, LoanInputs, LoanResult, LoanScenario, Reserve, CardGapMonth,
+  PortfolioView, ColoredCategory, SpendingByMonth, CategoryAverages, CategoryDetail, NetWorthSeries, LoanBaseline, LoanInputs, LoanResult, LoanScenario, Reserve, CardGapMonth,
 } from "@/lib/finance-types";
 import type { Trade as PortfolioTrade, TransactionSplitPart } from "@/lib/types";
 
@@ -394,6 +394,12 @@ export const screensApi = {
   spendingByMonth: (months: number, level: "category" | "parent" = "category") =>
     request<SpendingByMonth>(`/api/dashboard/stats/spending-by-month?months=${months}&level=${level}`),
   netWorth: (days: number) => request<NetWorthSeries>(`/api/dashboard/stats/net-worth?days=${days}`),
+  /** Average per month of every category over the last full months (3, 6, 12), spending or income. */
+  categoryAverages: (months: number, kind: "expense" | "income" = "expense") =>
+    request<CategoryAverages>(`/api/dashboard/stats/category-averages?months=${months}&kind=${kind}`),
+  /** One category for its page: figures, a figure per month, receivers, children and budgets. */
+  categoryDetail: (id: string, months = 12) =>
+    request<CategoryDetail>(`/api/dashboard/stats/categories/${encodeURIComponent(id)}?months=${months}`),
   /** Budgets measured over one month ("YYYY-MM"), or the running period without it. */
   budgetsFor: (month?: string) => request<Budget[]>(`/api/dashboard/budgets${month ? `?month=${month}` : ""}`),
   updateBudget: (id: string, data: { name?: string; amount?: number; category_id?: string | null; period?: string; end_date?: string | null }) =>

@@ -21,6 +21,7 @@ no write key is configured.
 | `transaction` | read | One transaction in full: provenance (source and references, statement file and period, linked notifications, what each statement merge replaced and why, who set category and notes), and the agent changes made to it |
 | `accounts` | read | Accounts with available and booked balance, card owed (with its estimated share) |
 | `card` | read | Card owed split into booked, pending and the estimated share (computed by FinPilot), the rows behind it, and the bills with their check |
+| `category_averages` | read | What is spent (or earned) per category on average over the last 3, 6 or 12 full months (`GET /api/agent/category-averages`): monthly average, median, lowest and highest month, last month, the running month, share, payments, the budget and a `suggested_budget` (median month rounded up to a step of 5, 10 or 50) for planning budgets; parents with their children |
 | `budgets`, `goals`, `recurring`, `portfolio`, `categories`, `rules` | read | The user's plan and holdings |
 | `review_queue` | read | Items that need a second look, each with its allowed actions; `item_id` fetches one item by id |
 | `monthly_review` | read | The structured review of a month; each number comes with the filter or ids behind it |

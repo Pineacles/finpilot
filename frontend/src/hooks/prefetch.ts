@@ -30,6 +30,9 @@ export const q = {
   valueTimeline: () => queryOptions({ queryKey: ["value-timeline"], queryFn: api.portfolioValueTimeline }),
   colored: () => queryOptions({ queryKey: ["categories", "colored"], queryFn: screensApi.coloredCategories }),
   recurring: () => queryOptions({ queryKey: ["recurring"], queryFn: api.recurring }),
+  categoryDetail: (id: string) => queryOptions({ queryKey: ["category-detail", id, 12], queryFn: () => screensApi.categoryDetail(id, 12) }),
+  averages: (months: number, kind: "expense" | "income") =>
+    queryOptions({ queryKey: ["category-averages", months, kind], queryFn: () => screensApi.categoryAverages(months, kind) }),
   goals: () => queryOptions({ queryKey: ["goals"], queryFn: api.goals }),
   milestones: () => queryOptions({ queryKey: ["milestones"], queryFn: api.milestones }),
 };
@@ -37,6 +40,7 @@ export const q = {
 /** The queries each route needs first. Unknown routes warm nothing. */
 export function routeQueries(href: string) {
   const path = href.split("?")[0];
+  if (path.startsWith("/categories/")) return [q.categoryDetail(decodeURIComponent(path.slice("/categories/".length))), q.tone()];
   switch (path) {
     case "/":
       return [q.overview(), q.settings(), q.monthSummary(), q.spending(2), q.netWorthDays(183), q.review()];
@@ -52,6 +56,8 @@ export function routeQueries(href: string) {
       return [q.monthSummary(), budgetsQueryOptions(), q.colored(), q.recurring()];
     case "/goals":
       return [q.goals(), q.milestones()];
+    case "/averages":
+      return [q.averages(6, "expense")];
     case "/stats":
       return [q.spending(6)];
     default:
