@@ -13,9 +13,10 @@ from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import and_, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.money import ZERO, quantize_to, to_decimal
+from app.core.money import ZERO, normalize_iso_currency, quantize_to, to_decimal
 from app.models.account import Account
 from app.models.ledger import Transaction
 from app.services import card_statements
@@ -202,3 +203,53 @@ async def list_accounts_with_balances(db: AsyncSession, user_id: str) -> list[di
             }
         )
     return out
+
+
+class AccountInvalidError(Exception):
+    """The details of a new account are not acceptable; the message is safe to show."""
+
+
+class AccountExistsError(Exception):
+    """An account with this name or IBAN exists already."""
+
+
+async def create_account(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    name: str,
+    kind: str,
+    currency: str,
+    iban: str | None = None,
+    opening_balance: Decimal | None = None,
+) -> Account:
+    """Add a bank or cash account by hand and flush; the caller audits and commits. An opening balance
+    is the owner's own figure (source `manual`, so a statement never overwrites it)."""
+    if kind not in ("bank", "cash"):
+        raise AccountInvalidError("Only bank and cash accounts can be added by hand.")
+    clean = name.strip()
+    if not clean:
+        raise AccountInvalidError("The account needs a name.")
+    try:
+        code = normalize_iso_currency(currency)
+    except ValueError as exc:
+        raise AccountInvalidError(str(exc)) from None
+    normalized_iban = None
+    if iban and iban.strip():
+        from app.services import qr_bill  # the IBAN mod 97 check lives with the QR-bill checks
+
+        normalized_iban = "".join(iban.split()).upper()
+        if not qr_bill.iban_valid(normalized_iban):
+            raise AccountInvalidError("That IBAN is not valid (check the digits).")
+    account = Account(user_id=user_id, name=clean, kind=kind, currency=code, iban=normalized_iban)
+    if opening_balance is not None:
+        account.opening_balance = quantize_to(opening_balance, "0.01")
+        account.opening_balance_date = await user_today(db, user_id)
+        account.opening_balance_source = "manual"
+    try:
+        async with db.begin_nested():  # a savepoint, so a duplicate leaves the session usable
+            db.add(account)
+            await db.flush()
+    except IntegrityError:
+        raise AccountExistsError(clean) from None
+    return account

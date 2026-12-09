@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ChevronRight, Inbox } from "lucide-react";
+import { OnboardingGuide } from "@/components/dashboard/onboarding-guide";
 import { EditLayoutBar } from "@/components/dashboard/edit-layout-bar";
 import { PageMeta } from "@/components/shell/page-actions";
 import { useDashboardLayout } from "@/components/dashboard/use-dashboard-layout";
@@ -76,6 +77,7 @@ export default function OverviewPage() {
   return (
     <div className="flex flex-col gap-4 md:gap-5">
       <PageMeta><span suppressHydrationWarning>{longDay(new Date())}</span></PageMeta>
+      <OnboardingGuide />
       <EditLayoutBar />
 
       <div ref={gridRef} className="grid grid-cols-1 gap-4 md:grid-cols-8 lg:grid-cols-12" style={ready ? undefined : { visibility: "hidden" }}>

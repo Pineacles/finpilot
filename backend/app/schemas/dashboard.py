@@ -1,6 +1,6 @@
 import datetime as dt
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -134,3 +134,13 @@ class ReserveTarget(BaseModel):
 class CardGapMonth(BaseModel):
     month: str  # YYYY-MM
     amount: MoneyOut  # card spending not itemised yet, positive
+
+
+class AccountCreate(BaseModel):
+    """A bank or cash account added by hand (a statement import can create others by their IBAN)."""
+
+    name: str = Field(min_length=1, max_length=100)
+    kind: Literal["bank", "cash"] = "bank"
+    currency: str | None = Field(default=None, max_length=3)
+    iban: str | None = Field(default=None, max_length=42)
+    opening_balance: MoneyIn | None = None

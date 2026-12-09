@@ -28,6 +28,8 @@ FORECAST_LIMIT = "30/minute"
 # QR-bills: parsing is cheap, decoding an uploaded file starts a sandboxed child process.
 # The weekly recap reads a week of the signed-in user's ledger.
 RECAP_LIMIT = "30/minute"
+# Adding an account by hand (the first-run guide and Settings).
+ACCOUNT_CREATE_LIMIT = "20/minute"
 QR_PARSE_LIMIT = "30/minute"
 QR_SCAN_LIMIT = "10/minute"
 QR_WRITE_LIMIT = "30/minute"

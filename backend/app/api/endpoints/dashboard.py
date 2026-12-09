@@ -1,10 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
 from app.core.database import get_db
+from app.core.ratelimit import ACCOUNT_CREATE_LIMIT, limiter
+from app.models.enums import ActorKind
 from app.models.user import User
 from app.schemas.dashboard import (
+    AccountCreate,
     AccountOut,
     AccountValueRequest,
     CardGapMonth,
@@ -19,7 +22,7 @@ from app.schemas.dashboard import (
 from app.schemas.month import MonthSummary
 from app.schemas.reconcile_status import AccountReconcile
 from app.services import accounts as account_service
-from app.services import card_gap_summary, month_summary, overview, paid_in, reconcile_status, reserve
+from app.services import audit, card_gap_summary, month_summary, overview, paid_in, reconcile_status, reserve
 from app.services.accounts import AccountNotFoundError
 from app.services.user_time import user_today
 
@@ -53,6 +56,47 @@ async def list_accounts(
     """Every account (bank/credit_card/brokerage) with its computed
     (anchor-aware) balance."""
     return await account_service.list_accounts_with_balances(db, user.id)
+
+
+@router.post("/accounts", response_model=AccountOut, status_code=201)
+@limiter.limit(ACCOUNT_CREATE_LIMIT)
+async def create_account(
+    request: Request,
+    body: AccountCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Add a bank or cash account by hand, optionally with its IBAN (so a statement import finds it) and
+    today's balance. Cards, brokers and pension accounts come from their own screens."""
+    try:
+        account = await account_service.create_account(
+            db,
+            user.id,
+            name=body.name,
+            kind=body.kind,
+            currency=body.currency or user.base_currency,
+            iban=body.iban,
+            opening_balance=body.opening_balance,
+        )
+    except account_service.AccountInvalidError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except account_service.AccountExistsError:
+        raise HTTPException(
+            status_code=409, detail="An account with this name or IBAN exists already."
+        ) from None
+    await audit.record(
+        db,
+        action="account.created",
+        actor_kind=ActorKind.USER,
+        user_id=user.id,
+        actor_email=user.email,
+        entity_type="account",
+        entity_id=account.id,
+        after={"kind": account.kind, "currency": account.currency, "has_iban": account.iban is not None},
+    )
+    await db.commit()
+    rows = await account_service.list_accounts_with_balances(db, user.id)
+    return next(r for r in rows if r["id"] == account.id)
 
 
 @router.post("/accounts/{account_id}/set-balance", response_model=SetBalanceResponse)

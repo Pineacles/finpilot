@@ -69,6 +69,8 @@ SETTING_KEYS = {
     # Dashboard customization: JSON-encoded, read/written verbatim by the
     # frontend (this table is a plain string k/v store; no schema needed).
     "dashboard_layout": None,  # JSON: [{id, visible, order}] widget config
+    # First-run guide on the Overview: "1" once the owner skipped it (it only shows without accounts).
+    "onboarding_dismissed": None,
     "dismissed_recurring_suggestions": None,  # JSON: string[] of normalized merchant keys
     # Broker import: JSON {instrument key: {"ticker": ..., "manual": bool}}; the user's overrides for
     # instruments the exchange-suffix rule cannot map (services/portfolio/symbol_map.py).
