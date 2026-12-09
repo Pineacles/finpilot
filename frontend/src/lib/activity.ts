@@ -14,6 +14,8 @@ export interface ActivityFilter {
   month: string | null;
   /** One category's spending and income (transfers left out), from the overview's spending card. */
   categoryId?: string | null;
+  /** With `categoryId`: every id that counts (the category and the ones below it). */
+  categoryIds?: ReadonlySet<string> | null;
 }
 
 export const EMPTY_FILTER: ActivityFilter = { chip: "all", search: "", accountId: null, month: null, categoryId: null };
@@ -61,7 +63,10 @@ export function filterActivity(items: readonly ActivityItem[], f: ActivityFilter
     if (t.status === "void") return false;
     if (f.accountId && t.account_id !== f.accountId) return false;
     if (f.month && monthOf(t.date) !== f.month) return false;
-    if (f.categoryId && (t.category_id !== f.categoryId || isTransfer(t))) return false;
+    if (f.categoryId) {
+      const inCategory = f.categoryIds ? f.categoryIds.has(t.category_id ?? "") : t.category_id === f.categoryId;
+      if (!inCategory || isTransfer(t)) return false;
+    }
     if (f.chip === "pending" && t.status !== "pending") return false;
     if (f.chip === "review" && !t.needs_review) return false;
     if (f.chip === "transfers" && !isTransfer(t)) return false;
@@ -110,6 +115,21 @@ export function groupActivity(items: readonly ActivityItem[], now: Date = new Da
     pending: pending.length ? { key: "pending", label: "Pending, not yet on a statement", total: sum(pending), items: pending } : null,
     days,
   };
+}
+
+export interface MonthGroup { month: string; items: ActivityItem[] }
+
+/** Rows (already newest first) in one group per month, newest month first, order kept inside a month. */
+export function groupByMonth(items: readonly ActivityItem[]): MonthGroup[] {
+  const groups: MonthGroup[] = [];
+  const at = new Map<string, MonthGroup>();
+  for (const t of items) {
+    const month = monthOf(t.date);
+    let g = at.get(month);
+    if (!g) { g = { month, items: [] }; at.set(month, g); groups.push(g); }
+    g.items.push(t);
+  }
+  return groups.sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0));
 }
 
 export interface MonthTotals { spent: number; pending: number; income: number; transfers: number }

@@ -12,7 +12,7 @@ import { SecuritySection } from "@/components/settings/security-section";
 
 export default function SettingsPage() {
   return (
-    <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,720px)] lg:gap-8">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[200px_minmax(0,720px)] lg:gap-8">
       <SectionNav />
       <div className="flex flex-col gap-4">
         <PlanningSection />

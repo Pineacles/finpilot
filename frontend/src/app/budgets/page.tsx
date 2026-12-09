@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import { BudgetsCard } from "@/components/plan/budgets-card";
 import { AffordSection } from "@/components/plan/afford-section";
 import { GoalsSection } from "@/components/plan/goals-card";
@@ -8,9 +9,9 @@ import { GoalsSection } from "@/components/plan/goals-card";
 export default function BudgetsPage() {
   return (
     <>
-      <div className="stagger grid gap-4 lg:grid-cols-12 lg:items-start">
-        <div className="lg:col-span-8"><BudgetsCard /></div>
-        <div className="lg:col-span-4"><GoalsSection /></div>
+      <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        <div className="min-w-0 lg:col-span-8"><Suspense fallback={null}><BudgetsCard /></Suspense></div>
+        <div className="min-w-0 lg:col-span-4"><GoalsSection /></div>
       </div>
       <div className="mt-4"><AffordSection /></div>
     </>

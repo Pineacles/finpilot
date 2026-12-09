@@ -65,7 +65,7 @@ export function NetWorthWidget() {
   return (
     <Card className="h-full">
       <CardHeading icon={Wallet} kind="worth" title="Net worth" />
-      <CardContent className="grid gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
+      <CardContent className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
         <div className="flex min-w-0 flex-col gap-3">
           {overview.isError ? (
             <ErrorState title="Net worth could not be loaded" onRetry={() => overview.refetch()} />

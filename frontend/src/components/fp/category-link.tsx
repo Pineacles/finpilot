@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { usePrefetchOnIntent } from "@/hooks/prefetch";
-import { categoryHref } from "@/lib/category-averages";
+import { UNCATEGORIZED_HREF, categoryHref } from "@/lib/category-averages";
 import { cn } from "@/lib/utils";
 
 /** The one way a category name opens its page, wherever the name is shown (lists, legends, budgets,
  *  widgets). A real link: keyboard focus, a visible hover and focus state, middle click. Without an id
- *  (uncategorized, a folded Other) it renders plain text so nothing looks clickable that is not. */
+ *  (a folded Other) it renders plain text so nothing looks clickable that is not. */
 export function CategoryLink({
   categoryId,
   children,
@@ -21,7 +21,8 @@ export function CategoryLink({
   title?: string;
 } & Omit<React.ComponentProps<"a">, "href" | "children" | "className" | "title" | "id">) {
   const intent = usePrefetchOnIntent();
-  const href = categoryHref(categoryId);
+  // "uncategorized" has no page; it opens the payments that have no category.
+  const href = categoryId === "uncategorized" ? UNCATEGORIZED_HREF : categoryHref(categoryId);
   if (!href) return <span className={cn("min-w-0", className)}>{children}</span>;
   return (
     <Link

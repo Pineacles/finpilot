@@ -7,6 +7,9 @@ import type {
 } from "@/lib/types";
 
 export interface ActivityParams {
+  category_id?: string;
+  /** With `category_id`: the category and everything below it. */
+  include_children?: boolean;
   from_date?: string;
   to_date?: string;
   search?: string;

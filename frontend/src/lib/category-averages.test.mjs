@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { breakdown, foldedCategories, budgetMarker, categoryHref, categoryTransactionsHref, resolveActive, sparkHeights } from "./category-averages.ts";
+import { stackMonths } from "./plan.ts";
+import { breakdown, foldedCategories, budgetMarker, categoryHref, categoryTransactionsHref, categoryTree, suggestBudgetHref, UNCATEGORIZED_HREF, resolveActive, sparkHeights } from "./category-averages.ts";
 
 const cat = (id, name, total, tone = 0) => ({ category_id: id, name, color_index: tone, total });
 const month = (month, categories) => ({ month, running: false, total: 0, categories });
@@ -64,4 +65,27 @@ test("folded categories are the ones stackMonths puts into Other", () => {
   const months = [month("2026-10", [cat("a", "A", 50), cat("b", "B", 40), cat("c", "C", 10), cat("d", "D", 5)])];
   assert.deepEqual(foldedCategories(months, 2).map((r) => r.name), ["C", "D"]);
   assert.deepEqual(foldedCategories(months, 5), []);
+});
+
+test("links: children filter, uncategorized and the prefilled budget", () => {
+  assert.equal(categoryTransactionsHref("x", true), "/transactions?category=x&children=1");
+  assert.equal(UNCATEGORIZED_HREF, "/transactions?chip=uncategorized");
+  assert.equal(suggestBudgetHref("c 1", "Eating out", 1050), "/budgets?new=1&category=c%201&name=Eating%20out&amount=1050");
+});
+
+test("categoryTree walks every level below", () => {
+  const cats = [{ id: "a", parent_id: null }, { id: "b", parent_id: "a" }, { id: "c", parent_id: "b" }, { id: "d", parent_id: null }];
+  assert.deepEqual([...categoryTree("a", cats)].sort(), ["a", "b", "c"]);
+  assert.deepEqual([...categoryTree("d", cats)], ["d"]);
+});
+
+test("a kept list makes the chart and the breakdown fold the same categories", () => {
+  const months = [month("2026-09", [cat("a", "Rent", 100), cat("b", "Food", 40), cat("c", "Fun", 5), cat("e", "Pets", 3), cat("d", "Gym", 0)])];
+  const b = breakdown(months, 2);
+  const { series } = stackMonths(months, 2, b.head.map((r) => r.key));
+  assert.deepEqual(series.map((s) => s.key), ["a", "b", "other"]);
+  assert.equal(b.rest.length, 2);
+  // a single leftover is shown as itself by the breakdown, so the chart does not fold it either
+  const one = stackMonths(months, 3, breakdown(months, 3).head.map((r) => r.key));
+  assert.deepEqual(one.series.map((s) => s.key), ["a", "b", "c", "e"]);
 });

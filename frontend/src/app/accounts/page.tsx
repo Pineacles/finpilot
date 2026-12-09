@@ -53,7 +53,7 @@ function AccountsScreen() {
   const showDetail = !!selected && (desktop || !!requested);
   return (
     <div className="content-in flex flex-col gap-4">
-      <div className="stagger grid gap-4 md:grid-cols-12 md:items-start">
+      <div className="stagger grid grid-cols-1 gap-4 md:grid-cols-12 md:items-start">
         {showList && (
           <div className="md:col-span-5 xl:col-span-4">
             <AccountList accounts={list} selectedId={selected?.id ?? null} onSelect={select} />

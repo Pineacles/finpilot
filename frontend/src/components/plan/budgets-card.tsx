@@ -24,6 +24,7 @@ import { api, screensApi } from "@/lib/api";
 import { amount } from "@/lib/format";
 import { budgetBar, budgetState, monthLong, monthShort, monthlyEquivalent, recentMonths, suggest } from "@/lib/plan";
 import { SegmentedControl } from "@/components/fp/segmented-control";
+import { useQueryFlag } from "@/hooks/use-query-flag";
 import { toneSlot } from "@/lib/tone";
 import type { Budget } from "@/lib/types";
 import { PiggyBank } from "lucide-react";
@@ -79,10 +80,14 @@ function PlanEdit({ current, month, open, onOpenChange }: { current: number | nu
   );
 }
 
-function NewBudget({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+/** What the dialog opens with when a link (a suggestion on the averages page) fills it in. */
+interface BudgetPrefill { name: string; amount: string; category_id: string }
+const NO_PREFILL: BudgetPrefill = { name: "", amount: "", category_id: "" };
+
+function NewBudget({ open, onOpenChange, prefill = NO_PREFILL }: { open: boolean; onOpenChange: (o: boolean) => void; prefill?: BudgetPrefill }) {
   const qc = useQueryClient();
   const cats = useQuery({ queryKey: ["categories", "colored"], queryFn: screensApi.coloredCategories });
-  const [form, setForm] = useState({ name: "", amount: "", category_id: "", period: "monthly" });
+  const [form, setForm] = useState({ ...prefill, period: "monthly" });
   const create = useMutation({
     mutationFn: () =>
       api.createBudget({
@@ -94,7 +99,7 @@ function NewBudget({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
       }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["budgets"] });
-      setForm({ name: "", amount: "", category_id: "", period: "monthly" });
+      setForm({ ...NO_PREFILL, period: "monthly" });
       onOpenChange(false);
     },
   });
@@ -164,6 +169,17 @@ export function BudgetsCard() {
   const [removing, setRemoving] = useState<Budget | null>(null);
   const reduced = useReducedMotion();
   const [dismissed, setDismissed] = useState(false);
+  // /budgets?new=1&category=ID&name=...&amount=N opens the new-budget dialog already filled in.
+  const [prefill, setPrefill] = useState<{ key: number; values: BudgetPrefill }>({ key: 0, values: NO_PREFILL });
+  useQueryFlag("new", () => {
+    const sp = new URLSearchParams(window.location.search);
+    const amountText = sp.get("amount") ?? "";
+    setPrefill((p) => ({
+      key: p.key + 1,
+      values: { name: sp.get("name") ?? "", amount: Number(amountText) > 0 ? amountText : "", category_id: sp.get("category") ?? "" },
+    }));
+    setAdding(true);
+  });
   const move = useMutation({
     mutationFn: (t: { hotId: string; donorId: string; amount: number }) =>
       screensApi.moveBudget({ from_id: t.donorId, to_id: t.hotId, amount: t.amount }),
@@ -316,7 +332,7 @@ export function BudgetsCard() {
         </Card>
       )}
       {editPlan && <PlanEdit current={plan} month={ms?.month ?? asOf.slice(0, 7)} open onOpenChange={setEditPlan} />}
-      <NewBudget open={adding} onOpenChange={setAdding} />
+      <NewBudget key={prefill.key} open={adding} onOpenChange={setAdding} prefill={prefill.values} />
       <AlertDialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

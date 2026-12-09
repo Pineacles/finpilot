@@ -130,7 +130,7 @@ export interface StackRow {
 
 /** Stacks months by category: the `top` largest categories over the window keep their own colour,
  *  the rest fold into Other. Colours belong to the category (its color_index), never to its rank. */
-export function stackMonths(months: ReadonlyArray<MonthLike>, top = 5): { series: StackSeries[]; rows: StackRow[] } {
+export function stackMonths(months: ReadonlyArray<MonthLike>, top = 5, keep?: readonly string[]): { series: StackSeries[]; rows: StackRow[] } {
   const totals = new Map<string, { label: string; tone: number | null; total: number }>();
   for (const m of months) {
     for (const c of m.categories) {
@@ -141,10 +141,13 @@ export function stackMonths(months: ReadonlyArray<MonthLike>, top = 5): { series
     }
   }
   const ranked = [...totals.entries()].sort((a, b) => b[1].total - a[1].total);
-  const kept = ranked.slice(0, top);
+  // `keep` names the series to show on their own (the caller's own ranking, so a list beside the chart
+  // folds the same ones); everything else goes into Other when it adds up to something.
+  const kept = keep ? keep.flatMap((k) => { const v = totals.get(k); return v ? [[k, v] as const] : []; }) : ranked.slice(0, top);
   const keptKeys = new Set(kept.map(([k]) => k));
   const series: StackSeries[] = kept.map(([key, v]) => ({ key, label: v.label, tone: v.tone }));
-  if (ranked.length > top) series.push({ key: "other", label: "Other", tone: null });
+  const folds = keep ? ranked.some(([k, v]) => !keptKeys.has(k) && v.total > 0) : ranked.length > top;
+  if (folds) series.push({ key: "other", label: "Other", tone: null });
   const rows = months.map((m) => {
     const row: StackRow = { month: m.month, running: m.running, total: m.total };
     for (const s of series) row[s.key] = 0;

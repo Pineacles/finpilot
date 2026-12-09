@@ -23,7 +23,7 @@ import { screensApi } from "@/lib/api";
 import { amount, amountInt, fullDate } from "@/lib/format";
 import { CardGapNote } from "@/components/fp/card-gap-note";
 import { monthLong, monthShort, stackMonths } from "@/lib/plan";
-import { breakdown, foldedCategories, resolveActive, type BreakdownRow } from "@/lib/category-averages";
+import { breakdown, resolveActive, type BreakdownRow } from "@/lib/category-averages";
 import { useCountUpText } from "@/hooks/use-count-up";
 import { niceScale, rangeTrend } from "@/lib/portfolio";
 import { balanceDomain, balanceLineType, monthTicks } from "@/lib/dashboard";
@@ -31,7 +31,9 @@ import { toneVar } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 
 
-const TOP_ROWS = 7;
+/** Categories kept on their own in the breakdown and in the monthly chart: one list, so both fold the
+ *  same ones into Other and the counts and colours agree. */
+const TOP_ROWS = 6;
 const SOFT = 0.38; // opacity of what is not highlighted
 const FAST = 0.18; // seconds: bars and the Other list
 
@@ -59,18 +61,18 @@ function BreakdownItem({ row, max, hl, child }: { row: BreakdownRow; max: number
       onBlur={() => hl.setActive(null)}
       style={{ opacity: dim ? SOFT : 1 }}
       className={cn(
-        "relative grid grid-cols-[minmax(0,92px)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 transition-[opacity,background-color] duration-150 motion-reduce:transition-none md:grid-cols-[minmax(0,130px)_1fr_auto]",
+        "relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 transition-[opacity,background-color] duration-150 motion-reduce:transition-none md:grid-cols-[minmax(0,130px)_1fr_auto]",
         on && "bg-muted/80",
         "hover:bg-muted/60 focus-within:bg-muted/80",
         child && "ml-4",
       )}
     >
-      <span className="flex min-w-0 items-center gap-2 text-[13.5px]">
+      <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 text-[13.5px] md:col-auto md:row-auto">
         <span className="tone-dot" style={{ ["--tone" as string]: color }} aria-hidden="true" />
         {/* The link stretches over the whole row, so a tap anywhere opens the category. */}
-        <CategoryLink categoryId={row.categoryId} className="truncate after:absolute after:inset-0 after:content-['']" title={`${row.name}: open the category`}>{row.name}</CategoryLink>
+        <CategoryLink categoryId={row.key === "uncategorized" ? "uncategorized" : row.categoryId} className="truncate after:absolute after:inset-0 after:content-['']" title={`${row.name}: open the category`}>{row.name}</CategoryLink>
       </span>
-      <span className="relative h-[22px] rounded-[7px] bg-muted" aria-hidden="true">
+      <span className="relative col-span-2 row-start-2 h-[22px] rounded-[7px] bg-muted md:col-span-1 md:row-auto" aria-hidden="true">
         <motion.span
           className="absolute inset-y-0 left-0 rounded-[7px]"
           style={{ background: color }}
@@ -79,7 +81,7 @@ function BreakdownItem({ row, max, hl, child }: { row: BreakdownRow; max: number
           transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }}
         />
       </span>
-      <span className="flex min-w-[84px] flex-col items-end">
+      <span className="col-start-2 row-start-1 flex min-w-[84px] flex-col items-end md:col-auto md:row-auto">
         <span className="text-[14px] font-[640] tabular-nums"><Tween value={row.total} /></span>
         <span className="type-caption tabular-nums text-muted-foreground">{row.share.toFixed(1)} %</span>
       </span>
@@ -115,7 +117,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
           <div className="max-h-[360px] overflow-auto rounded-lg border">
             <Table>
               <TableHeader><TableRow><TableHead>Category</TableHead><TableHead className="text-right">Total</TableHead><TableHead className="text-right">Share</TableHead></TableRow></TableHeader>
-              <TableBody>{rowsAll.map((r) => <TableRow key={r.key}><TableCell><CategoryLink categoryId={r.categoryId}>{r.name}</CategoryLink></TableCell><TableCell className="text-right tabular-nums">{amount(r.total)}</TableCell><TableCell className="text-right tabular-nums">{r.share.toFixed(1)} %</TableCell></TableRow>)}</TableBody>
+              <TableBody>{rowsAll.map((r) => <TableRow key={r.key}><TableCell><CategoryLink categoryId={r.key === "uncategorized" ? "uncategorized" : r.categoryId}>{r.name}</CategoryLink></TableCell><TableCell className="text-right tabular-nums">{amount(r.total)}</TableCell><TableCell className="text-right tabular-nums">{r.share.toFixed(1)} %</TableCell></TableRow>)}</TableBody>
             </Table>
           </div>
         ) : (
@@ -127,7 +129,7 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
                   onPointerEnter={() => hl.setActive("other")}
                   onPointerLeave={() => hl.setActive(null)}
                   style={{ opacity: effective.active != null && effective.active !== "other" ? SOFT : 1 }}
-                  className="grid grid-cols-[minmax(0,92px)_1fr_auto] items-center gap-3 rounded-lg px-2 py-1.5 transition-opacity duration-150 hover:bg-muted/60 motion-reduce:transition-none md:grid-cols-[minmax(0,130px)_1fr_auto]"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 transition-opacity duration-150 hover:bg-muted/60 motion-reduce:transition-none md:grid-cols-[minmax(0,130px)_1fr_auto]"
                 >
                   <button
                     type="button"
@@ -136,17 +138,17 @@ function CategoryBars({ data, months, hl, otherOpen, setOtherOpen }: { data: Spe
                     onClick={() => setOtherOpen(!otherOpen)}
                     onFocus={() => hl.setActive("other")}
                     onBlur={() => hl.setActive(null)}
-                    className="-ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                    className="col-start-1 row-start-1 -ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left md:col-auto md:row-auto text-[13.5px] outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", !otherOpen && "-rotate-90")} aria-hidden="true" />
                     <span className="truncate">Other</span>
                     <span className="type-caption shrink-0 text-muted-foreground">({b.rest.length})</span>
                     <span className="sr-only">{otherOpen ? "Hide the smaller categories" : "Show the smaller categories"}</span>
                   </button>
-                  <span className="relative h-[22px] rounded-[7px] bg-muted" aria-hidden="true">
+                  <span className="relative col-span-2 row-start-2 h-[22px] rounded-[7px] bg-muted md:col-span-1 md:row-auto" aria-hidden="true">
                     <motion.span className="absolute inset-y-0 left-0 rounded-[7px]" style={{ background: toneVar(-1) }} initial={false} animate={{ width: `${(b.other.total / max) * 100}%` }} transition={{ duration: reduced ? 0 : FAST, ease: "easeOut" }} />
                   </span>
-                  <span className="flex min-w-[84px] flex-col items-end">
+                  <span className="col-start-2 row-start-1 flex min-w-[84px] flex-col items-end md:col-auto md:row-auto">
                     <span className="text-[14px] font-[640] tabular-nums"><Tween value={b.other.total} /></span>
                     <span className="type-caption tabular-nums text-muted-foreground">{b.other.share.toFixed(1)} %</span>
                   </span>
@@ -189,25 +191,27 @@ function useSpending(n: number) {
 }
 
 function PerMonth({ data, hl, otherOpen, setOtherOpen }: { data: SpendingData; hl: Highlight; otherOpen: boolean; setOtherOpen: (v: boolean) => void }) {
-  const { series, rows } = useMemo(() => stackMonths(data.months, 5), [data]);
+  const b = useMemo(() => breakdown(data.months, TOP_ROWS), [data]);
+  const { series, rows } = useMemo(() => stackMonths(data.months, TOP_ROWS, b.head.map((r) => r.key)), [data, b]);
   const config = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: toneVar(s.tone ?? -1) }]));
   const chartRows: Record<string, string | number | boolean>[] = rows.map((r) => ({ ...r, label: monthShort(r.month), longLabel: `${monthLong(r.month)} ${r.month.slice(0, 4)}` }));
   const running = data.months.find((m) => m.running);
   const hasData = data.months.some((m) => m.total > 0);
-  const folded = useMemo(() => foldedCategories(data.months, 5), [data]);
+  const folded = b.rest;
   const seriesKeys = useMemo(() => new Set(series.map((x) => x.key)), [series]);
   const active = resolveActive(hl.active, seriesKeys);
   return (
     <Card>
       <CardHeading icon={BarChart3} kind="bank" title="Spending per month" />
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex flex-col gap-3 lg:flex-1">
         {!hasData ? <EmptyState icon={BarChart3} title="No spending in this period" /> : (
           <ChartFrame
             config={config}
             label={`Spending per month for the last ${data.months.length} months, stacked by category.`}
             rows={chartRows}
             columns={[{ key: "label", label: "Month" }, ...series.map((s) => ({ key: s.key, label: s.label, numeric: true, format: (v: unknown) => amount(Number(v)) })), { key: "total", label: "Total", numeric: true, format: (v: unknown) => amount(Number(v)) }]}
-            chartClassName="h-[240px] aspect-auto"
+            className="lg:flex-1"
+            chartClassName="h-[240px] aspect-auto lg:h-auto lg:min-h-[240px] lg:flex-1"
           >
             <BarChart data={chartRows} margin={chartTheme.margin}>
               <CartesianGrid {...chartTheme.grid} />
@@ -336,7 +340,7 @@ export function StatsScreen() {
       ) : spending.isError || !spending.data ? (
         <ErrorState title="Spending could not be loaded" onRetry={() => spending.refetch()} />
       ) : (
-        <Refreshing active={spending.isPlaceholderData}><div className="stagger grid gap-4 lg:grid-cols-2 lg:items-start">
+        <Refreshing active={spending.isPlaceholderData}><div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-2">
           <CategoryBars data={spending.data} months={months} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} />
           <PerMonth data={spending.data} hl={hl} otherOpen={otherOpen} setOtherOpen={setOtherOpen} />
           <NetWorth months={months} />

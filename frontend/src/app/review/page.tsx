@@ -108,7 +108,7 @@ export default function ReviewPage() {
     ));
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
       <div className="flex min-w-0 flex-col">
         <p className="mb-4 type-meta text-muted-foreground" aria-live="polite">{queue.data ? reviewSubtitle(Math.max(0, count)) : " "}</p>
 
