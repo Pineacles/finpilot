@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePrefetchOnIntent } from "@/hooks/prefetch";
 import { motion } from "motion/react";
 import { ChevronsUpDown, Settings } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -40,6 +41,7 @@ export function AppSidebar() {
   const pathname = useNavTarget();
   const { user } = useAuth();
   const review = useReviewCount();
+  const intent = usePrefetchOnIntent();
   const settingsActive = SETTINGS_NAV.some((i) => isActive(pathname, i));
 
   return (
@@ -61,7 +63,7 @@ export function AppSidebar() {
                 return (
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton
-                      render={<Link href={item.href} onClick={() => setNavTarget(item.href)} />}
+                      render={<Link href={item.href} onClick={() => setNavTarget(item.href)} {...intent(item.href)} />}
                       isActive={active}
                       aria-current={active ? "page" : undefined}
                       tooltip={item.label}
@@ -88,7 +90,7 @@ export function AppSidebar() {
         <SidebarMenu className="gap-1">
           <SidebarMenuItem>
             <SidebarMenuButton
-              render={<Link href="/settings" onClick={() => setNavTarget("/settings")} />}
+              render={<Link href="/settings" onClick={() => setNavTarget("/settings")} {...intent("/settings")} />}
               isActive={settingsActive}
               aria-current={settingsActive ? "page" : undefined}
               tooltip="Settings"

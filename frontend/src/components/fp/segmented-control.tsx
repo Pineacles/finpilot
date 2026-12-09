@@ -20,6 +20,8 @@ export interface SegmentedControlProps<T extends string> {
   "aria-label": string;
   size?: "default" | "sm";
   className?: string;
+  /** Pointer, focus or touch on a segment before it is chosen (to warm what it opens). */
+  onIntent?: (value: T) => void;
 }
 
 /** Single-choice segmented control on ToggleGroup. Active: raised control fill, foreground text.
@@ -30,6 +32,7 @@ export function SegmentedControl<T extends string>({
   options,
   size = "default",
   className,
+  onIntent,
   ...rest
 }: SegmentedControlProps<T>) {
   // The selected segment's fill slides to the new segment (shared layout, 220 ms ease-out).
@@ -51,6 +54,9 @@ export function SegmentedControl<T extends string>({
           value={o.value}
           aria-label={o.ariaLabel}
           size={size}
+          onPointerEnter={onIntent ? () => onIntent(o.value) : undefined}
+          onFocus={onIntent ? () => onIntent(o.value) : undefined}
+          onTouchStart={onIntent ? () => onIntent(o.value) : undefined}
           className={cn(
             "relative isolate rounded-[9px] px-3 text-muted-foreground transition-colors duration-150 hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:font-semibold aria-pressed:text-foreground data-[pressed]:bg-transparent data-[pressed]:text-foreground",
             size === "sm" ? "h-7" : "h-9 md:h-8",
