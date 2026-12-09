@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { moneyParts } from "@/lib/format";
-import { useCountUp } from "@/hooks/use-count-up";
+import { useCountUpText } from "@/hooks/use-count-up";
 
 // Money is never ambiguous (DESIGN.md sections 4 and 8). One component renders every amount:
 // the sign is U+2212, the currency is a raised span in figures and absent in rows and tables,
@@ -51,10 +51,14 @@ export function Money({ value, size = "row", currency, state = "booked", tone, s
   const figure = FIGURES.has(size);
   const plus = showPlus || state === "income";
   const cur = currency === undefined ? (figure ? "CHF" : false) : currency;
-  // Figures count to a new value; the label always says the real one.
-  const shown = useCountUp(value, figure);
-  const { sign, digits, currency: code } = moneyParts(shown, { currency: cur, showPlus: plus });
   const real = moneyParts(value, { currency: cur, showPlus: plus });
+  // Figures count to a new value (written into the text node, no re-render per frame); the label
+  // and the text React renders are always the real one.
+  const figureRef = useCountUpText(value, figure, (n) => {
+    const p = moneyParts(n, { currency: cur, showPlus: plus });
+    return p.sign + p.digits;
+  });
+  const code = real.currency;
 
   let toneClass = "text-foreground";
   if (state === "pending") toneClass = "amount-pending";
@@ -76,8 +80,7 @@ export function Money({ value, size = "row", currency, state = "booked", tone, s
           </span>
         )}
         {state === "estimate" && <span>{"≈ "}</span>}
-        {sign}
-        {digits}
+        <span ref={figureRef}>{real.sign + real.digits}</span>
       </span>
     </span>
   );

@@ -1,41 +1,53 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-
-const DURATION = 520;
-const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+import { useLayoutEffect, useRef } from "react";
+import { animate } from "motion/react";
+import { COUNT_UP_EASE, COUNT_UP_SECONDS, shouldTween } from "@/lib/count-up";
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** The number to show while `value` changes: it counts from the old value to the new one in about
- *  half a second (ease-out), and jumps straight there under reduced motion or when `enabled` is
- *  false. A new target mid-count starts from the number on screen, so it never snaps back. */
-export function useCountUp(value: number, enabled = true): number {
-  const [shown, setShown] = useState(value);
-  const shownRef = useRef(value);
-  const frame = useRef(0);
+/** Counts a number on screen from its old value to `value` without re-rendering React: the tween
+ *  writes straight into the text of the element the returned ref is attached to. Render that element
+ *  with the REAL final text as its only child (so server render, screen readers and a re-render all
+ *  see the true value); this hook only moves what is painted in between.
+ *
+ *  It jumps straight to the target under reduced motion or when `enabled` is false, and a new target
+ *  mid-count starts from the number on screen, so it never snaps back. */
+export function useCountUpText<T extends HTMLElement = HTMLSpanElement>(value: number, enabled: boolean, format: (n: number) => string) {
+  const ref = useRef<T>(null);
+  const shown = useRef(value);
+  const formatRef = useRef(format);
+  // Declared first, so it runs before the tween effect below in the same commit.
+  useLayoutEffect(() => {
+    formatRef.current = format;
+  });
 
-  useEffect(() => {
-    cancelAnimationFrame(frame.current);
-    const from = shownRef.current;
-    if (!enabled || from === value || reducedMotion() || !Number.isFinite(from)) {
-      shownRef.current = value;
-      frame.current = requestAnimationFrame(() => setShown(value));
-      return () => cancelAnimationFrame(frame.current);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const from = shown.current;
+    if (!shouldTween({ enabled, from, to: value, reducedMotion: reducedMotion() })) {
+      shown.current = value;
+      el.textContent = formatRef.current(value);
+      return;
     }
-    const start = performance.now();
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / DURATION);
-      const next = t >= 1 ? value : from + (value - from) * easeOut(t);
-      shownRef.current = next;
-      setShown(next);
-      if (t < 1) frame.current = requestAnimationFrame(tick);
-    };
-    frame.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame.current);
+    el.textContent = formatRef.current(from);
+    const controls = animate(from, value, {
+      duration: COUNT_UP_SECONDS,
+      ease: COUNT_UP_EASE,
+      onUpdate: (v) => {
+        shown.current = v;
+        el.textContent = formatRef.current(v);
+      },
+      onComplete: () => {
+        shown.current = value;
+        el.textContent = formatRef.current(value);
+      },
+    });
+    return () => controls.stop();
   }, [value, enabled]);
 
-  return enabled ? shown : value;
+  return ref;
 }
