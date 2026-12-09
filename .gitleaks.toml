@@ -1,0 +1,14 @@
+title = "FinPilot gitleaks config"
+
+[extend]
+useDefault = true
+
+# The tests use invented keys, passwords and IBANs to exercise secret handling and masking.
+# Real secrets live only in .env, which is git-ignored.
+[allowlist]
+description = "Invented values in tests and fixtures"
+paths = [
+  '''backend/tests/''',
+  '''mcp/test_finpilot_mcp\.py''',
+  '''frontend/src/.*\.test\.mjs''',
+]

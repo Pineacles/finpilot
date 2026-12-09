@@ -1,0 +1,4 @@
+{
+  "comment": "Largest route first-load JS (uncompressed bytes, from .next/diagnostics/route-bundle-stats.json). Measured 1577192 on /categories/[id] with Next 16.4.5 (Turbopack); budget is that plus 10 percent. Raise it deliberately, in a commit that says why.",
+  "maxFirstLoadUncompressedJsBytes": 1735000
+}
