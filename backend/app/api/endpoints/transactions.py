@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.auth import get_current_user
+from app.core.clock import today, user_tz
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.agent import DashboardTransactionDetail
@@ -33,6 +34,9 @@ async def list_transactions(
     include_children: bool = False,
     merchant: str | None = None,
     spending_only: bool = False,
+    account_id: str | None = None,
+    uncategorized: bool = False,
+    transfers: bool | None = None,
     from_date: date | None = None,
     to_date: date | None = None,
     search: str | None = None,
@@ -54,6 +58,9 @@ async def list_transactions(
         include_children=include_children,
         merchant=merchant,
         spending_only=spending_only,
+        account_id=account_id,
+        uncategorized=uncategorized,
+        transfers=transfers,
         from_date=from_date,
         to_date=to_date,
         search=search,
@@ -65,6 +72,41 @@ async def list_transactions(
     )
     return await transaction_service.list_transactions(
         db, user.id, flt=flt, limit=limit, offset=offset, with_bank_text=True
+    )
+
+
+class ListFacetsOut(BaseModel):
+    pending: int
+    review: int
+    transfers: int
+    uncategorized: int
+    months: list[str]
+    month: str | None
+    spent: float
+    pending_spent: float
+    income: float
+    transfers_volume: float
+
+
+@router.get("/transactions/facets", response_model=ListFacetsOut)
+async def list_facets(
+    month: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}$")] = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Chip counts, months with rows and one month's card figures, over every transaction."""
+    f = await transaction_service.list_facets(db, user.id, month=month, today=today(user_tz(user)))
+    return ListFacetsOut(
+        pending=f.pending,
+        review=f.review,
+        transfers=f.transfers,
+        uncategorized=f.uncategorized,
+        months=f.months,
+        month=f.month,
+        spent=float(f.spent),
+        pending_spent=float(f.pending_spent),
+        income=float(f.income),
+        transfers_volume=float(f.transfer_volume),
     )
 
 

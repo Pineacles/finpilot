@@ -142,3 +142,47 @@ test("split: split_count follows the parts and rolls back", async () => {
   assert.equal(list().find((t) => t.id === "a").split_count, undefined);
   assert.equal(calls[0].title, "The split was not saved");
 });
+
+// ---- Paged lists (the Activity page and a category's payments) ---------------------------------
+
+const LIST_KEY = ["transactions", "list", "rows", { chip: "all" }];
+const withPaged = () => {
+  const ctx = setup();
+  ctx.qc.setQueryData(LIST_KEY, { pages: [[row("a", "2026-12-03"), row("b", "2026-12-02")], [row("c", "2026-12-01")]], pageParams: [0, 100] });
+  const ids = () => ctx.qc.getQueryData(LIST_KEY).pages.map((p) => p.map((t) => t.id));
+  return { ...ctx, ids };
+};
+
+test("save patches a row on a later page and rolls it back", async () => {
+  const { qc, calls, notify, ids } = withPaged();
+  const h = saveHandlers(qc, notify);
+  const input = { id: "c", category_id: "c2", notes: "late" };
+  const ctx = await h.onMutate(input);
+  const page2 = () => qc.getQueryData(LIST_KEY).pages[1][0];
+  assert.equal(page2().category_name, "Cafe");
+  assert.equal(page2().notes, "late");
+  h.onError(new Error("no"), input, ctx);
+  assert.equal(page2().category_name, "Groceries");
+  assert.equal(page2().notes, null);
+  assert.deepEqual(ids(), [["a", "b"], ["c"]]);
+  assert.equal(calls.length, 1);
+});
+
+test("delete removes the row from every page and from the full list", async () => {
+  const { qc, notify, ids, list } = withPaged();
+  const h = deleteHandlers(qc, notify);
+  await h.onMutate("b");
+  assert.deepEqual(ids(), [["a"], ["c"]]);
+  assert.deepEqual(list().map((t) => t.id), ["a", "c"]);
+  assert.equal(deletedStash.get("b").id, "b");
+  deletedStash.delete("b");
+});
+
+test("a row only in a paged list is found, stashed and removed", async () => {
+  const { qc, notify, ids } = withPaged();
+  qc.setQueryData(ACTIVITY_KEY, []);
+  await deleteHandlers(qc, notify).onMutate("c");
+  assert.deepEqual(ids(), [["a", "b"], []]);
+  assert.equal(deletedStash.get("c").merchant, "Migros");
+  deletedStash.delete("c");
+});

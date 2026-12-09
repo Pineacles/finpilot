@@ -16,6 +16,11 @@ export interface ActivityParams {
   status?: "pending" | "booked";
   kind?: "regular" | "transfer";
   needs_review?: boolean;
+  merchant?: string;
+  spending_only?: boolean;
+  account_id?: string;
+  uncategorized?: boolean;
+  transfers?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -27,7 +32,22 @@ function qs(params: object): string {
   return s ? `?${s}` : "";
 }
 
+/** Chip counts, months with rows and one month's card figures, over every transaction. */
+export interface ListFacets {
+  pending: number;
+  review: number;
+  transfers: number;
+  uncategorized: number;
+  months: string[];
+  month: string | null;
+  spent: number;
+  pending_spent: number;
+  income: number;
+  transfers_volume: number;
+}
+
 export const screenApi = {
+  facets: (month: string | null) => apiRequest<ListFacets>(`/api/dashboard/transactions/facets${qs({ month: month ?? undefined })}`),
   activity: (params: ActivityParams = {}) => apiRequest<ActivityItem[]>(`/api/dashboard/transactions${qs(params)}`),
   transaction: (id: string) => apiRequest<TransactionDetail>(`/api/dashboard/transactions/${encodeURIComponent(id)}`),
   similarCount: (id: string) => apiRequest<{ count: number }>(`/api/dashboard/transactions/${encodeURIComponent(id)}/similar-count`),

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowLeftRight, FilePlus2, SearchX } from "lucide-react";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, SkeletonRows } from "@/components/fp/empty-state";
 import { ErrorState, LoadingBlock } from "@/components/fp/states";
+import { Refreshing } from "@/components/fp/refreshing";
 import { ActivitySkeleton } from "@/components/fp/page-skeletons";
 import { PageActions } from "@/components/shell/page-actions";
 import { ActivityList } from "@/components/activity/activity-list";
@@ -20,29 +21,26 @@ import { MonthCard, ReviewCard } from "@/components/activity/month-card";
 import { useActivityParams } from "@/components/activity/use-activity-params";
 import { useDeleteWithUndo } from "@/components/activity/use-delete-undo";
 import { AddTransactionDialog } from "@/components/transactions/add-transaction-dialog";
-import { chipCounts, filterActivity, groupActivity, monthTotals, monthsIn } from "@/lib/activity";
-import { zurichDay } from "@/lib/format";
-import { categoryTree } from "@/lib/category-averages";
+import { groupActivity } from "@/lib/activity";
+import { isFiltered, listQuery } from "@/lib/activity-query";
 import { activityShortcut, moveFocus } from "@/lib/activity-keys";
 import { useOverviewQuery } from "@/hooks/queries";
 import { useReviewCount } from "@/hooks/use-review-count";
-import { invalidateMoney, useActivityQuery, useToneCategoriesQuery } from "@/hooks/use-screen-data";
-import type { ActivityItem, ToneCategory } from "@/lib/types";
+import { invalidateMoney, useActivityList, useListFacets, useToneCategoriesQuery } from "@/hooks/use-screen-data";
+import type { ToneCategory } from "@/lib/types";
 
-const PAGE = 120;
-const NONE: ActivityItem[] = [];
+const MAX_HIGHLIGHT_PAGES = 30;
+const NO_MONTHS: string[] = [];
 const NO_CATEGORIES: ToneCategory[] = [];
 
 function ActivityInner() {
   const qc = useQueryClient();
   const { params, set } = useActivityParams();
-  const activity = useActivityQuery();
   const categoriesQuery = useToneCategoriesQuery();
   const overview = useOverviewQuery();
   const reviewCount = useReviewCount();
   const remove = useDeleteWithUndo();
 
-  const items = activity.data ?? NONE;
   const categories = categoriesQuery.data ?? NO_CATEGORIES;
   const accountList = useMemo(() => (overview.data?.accounts ?? []).map((a) => ({ id: a.id, name: a.name })), [overview.data]);
   const accountMap = useMemo(() => new Map(accountList.map((a) => [a.id, a.name])), [accountList]);
@@ -56,31 +54,50 @@ function ActivityInner() {
     return () => clearTimeout(t);
   }, [searchText, params.search, set]);
 
-  const [shown, setShown] = useState(PAGE);
-  const categoryIds = useMemo(
-    () => (params.categoryId && params.includeChildren ? categoryTree(params.categoryId, categories) : null),
-    [params.categoryId, params.includeChildren, categories],
-  );
-  const incomeIds = useMemo(() => (params.spendingOnly ? new Set(categories.filter((c) => c.type === "income").map((c) => c.id)) : null), [params.spendingOnly, categories]);
+  // Every control is a request parameter: the server filters, searches and pages.
   const filter = useMemo(
     () => ({
-      chip: params.chip, search: params.search, accountId: params.accountId, month: params.month, categoryId: params.categoryId, categoryIds,
-      merchant: params.merchant, fromMonth: params.fromMonth, toMonth: params.toMonth, spendingOnly: params.spendingOnly, incomeIds,
+      chip: params.chip, search: params.search, accountId: params.accountId, month: params.month, categoryId: params.categoryId,
+      includeChildren: params.includeChildren, merchant: params.merchant, fromMonth: params.fromMonth, toMonth: params.toMonth, spendingOnly: params.spendingOnly,
     }),
-    [params.chip, params.search, params.accountId, params.month, params.categoryId, categoryIds, params.merchant, params.fromMonth, params.toMonth, params.spendingOnly, incomeIds],
+    [params.chip, params.search, params.accountId, params.month, params.categoryId, params.includeChildren, params.merchant, params.fromMonth, params.toMonth, params.spendingOnly],
   );
-  const filtered = useMemo(() => filterActivity(items, filter), [items, filter]);
-  // A highlighted row (?highlight=ID) is always inside the shown part.
-  const highlightAt = params.highlight ? filtered.findIndex((t) => t.id === params.highlight) : -1;
-  const limit = Math.max(shown, highlightAt >= 0 ? highlightAt + 20 : 0);
-  const visible = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
-  const grouped = useMemo(() => groupActivity(visible), [visible]);
+  const query = useMemo(() => listQuery(filter), [filter]);
+  const { main, pending: pendingList, rows: items } = useActivityList(query);
+  const facets = useListFacets(params.month);
+  const grouped = useMemo(() => groupActivity(items), [items]);
   // The ids in the order they are shown (for shift-click ranges).
   const order = useMemo(() => [...(grouped.pending?.items ?? []), ...grouped.days.flatMap((g) => g.items)].map((t) => t.id), [grouped]);
-  const counts = useMemo(() => chipCounts(items), [items]);
-  const months = useMemo(() => monthsIn(items), [items]);
-  const cardMonth = params.month ?? (months.includes(zurichDay(new Date()).slice(0, 7)) ? zurichDay(new Date()).slice(0, 7) : months[0]);
-  const totals = useMemo(() => (cardMonth ? monthTotals(items, cardMonth) : null), [items, cardMonth]);
+  const counts = useMemo(
+    () => ({ pending: facets.data?.pending ?? 0, review: facets.data?.review ?? 0, transfers: facets.data?.transfers ?? 0, uncategorized: facets.data?.uncategorized ?? 0 }),
+    [facets.data],
+  );
+  const months = facets.data?.months ?? NO_MONTHS;
+  const cardMonth = facets.data?.month ?? null;
+  const totals = useMemo(
+    () => (facets.data?.month ? { spent: facets.data.spent, pending: facets.data.pending_spent, income: facets.data.income, transfers: facets.data.transfers_volume } : null),
+    [facets.data],
+  );
+
+  // Scrolling near the end loads the next page.
+  const sentinel = useRef<HTMLDivElement | null>(null);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = main;
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasNextPage) return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+    }, { rootMargin: "800px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, items.length]);
+
+  // A highlighted row (?highlight=ID) is looked for page by page until it is loaded.
+  const highlightAt = params.highlight ? items.findIndex((t) => t.id === params.highlight) : -1;
+  const loadedPages = main.data?.pages.length ?? 0;
+  useEffect(() => {
+    if (params.highlight && highlightAt < 0 && hasNextPage && !isFetchingNextPage && loadedPages < MAX_HIGHLIGHT_PAGES) void fetchNextPage();
+  }, [params.highlight, highlightAt, hasNextPage, isFetchingNextPage, fetchNextPage, loadedPages]);
 
   // ?highlight=ID (from Statistics) scrolls to the row and pulses it once.
   useEffect(() => {
@@ -133,8 +150,9 @@ function ActivityInner() {
     if (t) void remove.run(id, t.merchant);
   };
 
-  const loading = activity.isLoading || categoriesQuery.isLoading;
-  const filtersOn = params.chip !== "all" || params.search !== "" || params.accountId !== null || params.month !== null || params.categoryId !== null || params.merchant !== null;
+  const loading = main.isLoading || categoriesQuery.isLoading;
+  const filtersOn = isFiltered(filter);
+  const switching = main.isPlaceholderData || (pendingList.isPlaceholderData && !query.status);
 
   return (
     <SelectionProvider order={order}>
@@ -166,11 +184,11 @@ function ActivityInner() {
           onClearScope={() => set({ merchant: null, from: null, to: null, spending: null })}
         />
 
-        {activity.isError && (
+        {main.isError && (
           <ErrorState
             title="Activity could not be loaded"
             message={items.length ? "Showing what was loaded before." : "Check your connection and try again."}
-            onRetry={() => activity.refetch()}
+            onRetry={() => main.refetch()}
           />
         )}
 
@@ -179,8 +197,8 @@ function ActivityInner() {
             <Skeleton className="mb-3 h-4 w-40" />
             <SkeletonRows count={6} />
           </LoadingBlock>
-        ) : filtered.length === 0 && !activity.isError ? (
-          items.length === 0 ? (
+        ) : items.length === 0 && !main.isError ? (
+          !filtersOn ? (
             <EmptyState
               icon={ArrowLeftRight}
               title="Nothing here yet. Import a statement to see your activity."
@@ -195,8 +213,8 @@ function ActivityInner() {
             />
           )
         ) : (
-          <div className="content-in flex flex-col gap-5">
-            <CardGapNote month={cardMonth} className="lg:hidden" />
+          <Refreshing active={switching} className="flex flex-col gap-5">
+            {cardMonth && <CardGapNote month={cardMonth} className="lg:hidden" />}
             <ActivityList
               pending={grouped.pending}
               days={grouped.days}
@@ -207,13 +225,15 @@ function ActivityInner() {
               onSplit={openSplit}
               onDelete={onDelete}
             />
-            {filtered.length > limit && (
-              <Button variant="outline" className="self-center" onClick={() => setShown(limit + PAGE)}>
-                Show more ({filtered.length - limit} left)
-              </Button>
+            {hasNextPage && (
+              <div ref={sentinel} className="flex min-h-12 items-center justify-center">
+                <Button variant="outline" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+                  {isFetchingNextPage ? "Loading more" : "Show more"}
+                </Button>
+              </div>
             )}
             <SelectionBar items={items} categories={categories} />
-          </div>
+          </Refreshing>
         )}
       </div>
 

@@ -5,11 +5,12 @@ Shared between the dashboard router (transactions.py) and the agent API
 parse/validate the request, call into this module, shape the response.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, and_, delete, desc, func, or_, select
+from sqlalchemy import ColumnElement, String, and_, case, cast, delete, desc, func, not_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -45,6 +46,11 @@ class TransactionNotFoundError(NotFound):
         super().__init__(f"Transaction not found: {transaction_id}")
 
 
+# Kinds that move money without earning or spending it.
+MONEY_MOVES = ("transfer", "settlement")
+_AMOUNT_TEXT = re.compile(r"\d+(\.\d{0,2})?")
+
+
 @dataclass(frozen=True, slots=True)
 class TransactionFilter:
     """Everything a transaction list can be narrowed by. The dashboard and the agent API build the
@@ -78,6 +84,8 @@ class TransactionFilter:
     category_source: str | None = (
         None  # who set the category: rule, merchant, history, classifier, ai, agent, user
     )
+    # True: only transfers and card settlements; False: none of them; None: both.
+    transfers: bool | None = None
 
 
 def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement[bool]]:
@@ -109,6 +117,9 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
         conditions.append(
             or_(Transaction.category_id.is_(None), Transaction.category_id.not_in(income_categories))
         )
+    if f.transfers is not None:
+        moves = Transaction.kind.in_(MONEY_MOVES)
+        conditions.append(moves if f.transfers else not_(moves))
     if f.category_name:
         conditions.append(Category.name == f.category_name)
     if f.uncategorized:
@@ -122,14 +133,18 @@ def _filter_conditions(user_id: str, f: TransactionFilter) -> list[ColumnElement
     if f.search:
         like = f"%{escape_like(f.search)}%"
         # The cleaned name and what the bank sent: "SWISSCHARGE" finds the line whatever it was renamed to.
-        conditions.append(
-            or_(
-                Transaction.merchant.ilike(like, escape=LIKE_ESCAPE),
-                Transaction.description.ilike(like, escape=LIKE_ESCAPE),
-                Transaction.merchant_raw.ilike(like, escape=LIKE_ESCAPE),
-                Transaction.counterparty_name.ilike(like, escape=LIKE_ESCAPE),
-            )
-        )
+        matches = [
+            Transaction.merchant.ilike(like, escape=LIKE_ESCAPE),
+            Transaction.description.ilike(like, escape=LIKE_ESCAPE),
+            Transaction.merchant_raw.ilike(like, escape=LIKE_ESCAPE),
+            Transaction.counterparty_name.ilike(like, escape=LIKE_ESCAPE),
+            Transaction.notes.ilike(like, escape=LIKE_ESCAPE),
+            Category.name.ilike(like, escape=LIKE_ESCAPE),
+        ]
+        number = f.search.strip().replace(",", ".")
+        if _AMOUNT_TEXT.fullmatch(number):  # "12.5" finds a payment of 12.50
+            matches.append(cast(func.abs(Transaction.amount), String).like(f"%{number}%"))
+        conditions.append(or_(*matches))
     if f.needs_review is not None:
         conditions.append(Transaction.needs_review.is_(f.needs_review))
     if f.estimated is not None:
@@ -194,6 +209,76 @@ async def list_transactions(
         db,
         user_id,
         [_response(txn, cat, parent_cat, with_bank_text) for txn, cat, parent_cat in result.all()],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ListFacets:
+    pending: int
+    review: int
+    transfers: int
+    uncategorized: int
+    months: list[str]
+    month: str | None
+    spent: Decimal
+    pending_spent: Decimal
+    income: Decimal
+    transfer_volume: Decimal
+
+
+async def list_facets(db: AsyncSession, user_id: str, *, month: str | None, today: date) -> ListFacets:
+    """What the Activity page shows around its list, over every row and not just the loaded ones:
+    the filter chip counts, the months that have rows (newest first) and the month card's figures
+    for `month` (default: this month when it has rows, else the newest one). Void rows are left out."""
+    moves = Transaction.kind.in_(MONEY_MOVES)
+    month_key = func.to_char(Transaction.date, "YYYY-MM")
+    live = Transaction.user_id == user_id, Transaction.status != "void"
+    counts = (
+        await db.execute(
+            select(
+                func.count().filter(Transaction.status == "pending"),
+                func.count().filter(Transaction.needs_review.is_(True)),
+                func.count().filter(moves),
+                func.count().filter(not_(moves), Transaction.category_id.is_(None)),
+            ).where(*live)
+        )
+    ).one()
+    months = [
+        r[0]
+        for r in (await db.execute(select(month_key).where(*live).distinct().order_by(desc(month_key)))).all()
+    ]
+    this = today.strftime("%Y-%m")
+    chosen = month if month in months else (this if this in months else (months[0] if months else None))
+    spent = pending = income = volume = Decimal(0)
+    if chosen:
+        out = case((and_(not_(moves), Transaction.amount < 0), -Transaction.amount), else_=0)
+        row = (
+            await db.execute(
+                select(
+                    func.coalesce(func.sum(out), 0),
+                    func.coalesce(func.sum(out).filter(Transaction.status == "pending"), 0),
+                    func.coalesce(
+                        func.sum(
+                            case((and_(not_(moves), Transaction.amount > 0), Transaction.amount), else_=0)
+                        ),
+                        0,
+                    ),
+                    func.coalesce(func.sum(func.abs(Transaction.amount)).filter(moves), 0),
+                ).where(*live, month_key == chosen)
+            )
+        ).one()
+        spent, pending, income, volume = (Decimal(v) for v in row)
+    return ListFacets(
+        pending=counts[0],
+        review=counts[1],
+        transfers=counts[2],
+        uncategorized=counts[3],
+        months=months,
+        month=chosen,
+        spent=spent,
+        pending_spent=pending,
+        income=income,
+        transfer_volume=volume,
     )
 
 

@@ -4,12 +4,14 @@
 // same prefixes the older hooks invalidate (["transactions"], ["categories"], ["overview"]), so a
 // change made anywhere refreshes these screens too.
 
-import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, screensApi } from "@/lib/api";
 import { screenApi } from "@/lib/screen-api";
+import type { ListQuery } from "@/lib/activity-query";
 import { queryKeys } from "@/hooks/queries";
 import { toast } from "@/components/ui/toast";
-import { ACTIVITY_KEY, TONE_KEY, categoryPatch, deleteHandlers, errorMessage, invalidateAggregates, restoreHandlers, saveHandlers, splitHandlers, type Notify } from "@/lib/optimistic";
+import { ACTIVITY_KEY, TONE_KEY, cancelLists, categoryPatch, deleteHandlers, mapRows, errorMessage, invalidateAggregates, restoreHandlers, saveHandlers, splitHandlers, type Notify } from "@/lib/optimistic";
 import type { ActivityItem, ToneCategory } from "@/lib/types";
 
 export const screenKeys = {
@@ -25,6 +27,36 @@ export const activityQueryOptions = () => queryOptions({ queryKey: screenKeys.ac
 
 export function useActivityQuery() {
   return useQuery(activityQueryOptions());
+}
+
+export const LIST_PAGE = 100;
+
+/** The Activity list, filtered and paged by the server. Pending rows come as their own short list so
+ *  the group at the top is complete however far the main list has been scrolled. Both are infinite
+ *  queries under ["transactions", "list"], which the optimistic handlers patch in place. */
+export function useActivityList(query: ListQuery) {
+  const page = (q: ListQuery) => ({
+    initialPageParam: 0,
+    placeholderData: keepPreviousData,
+    queryFn: ({ pageParam }: { pageParam: number }) => screenApi.activity({ ...q, limit: LIST_PAGE, offset: pageParam }),
+    getNextPageParam: (last: ActivityItem[], all: ActivityItem[][]) => (last.length === LIST_PAGE ? all.length * LIST_PAGE : undefined),
+  });
+  const main = useInfiniteQuery({ queryKey: ["transactions", "list", "rows", query], ...page(query) });
+  const pending = useInfiniteQuery({
+    queryKey: ["transactions", "list", "pending", query],
+    ...page({ ...query, status: "pending" }),
+    enabled: !query.status,
+  });
+  const rows = useMemo(() => {
+    const pend = pending.data?.pages.flat() ?? [];
+    const seen = new Set(pend.map((t) => t.id));
+    return [...pend, ...(main.data?.pages.flat() ?? []).filter((t) => !seen.has(t.id))];
+  }, [main.data, pending.data]);
+  return { main, pending, rows };
+}
+
+export function useListFacets(month: string | null) {
+  return useQuery({ queryKey: ["transactions", "facets", month], queryFn: () => screenApi.facets(month), placeholderData: keepPreviousData });
 }
 
 export function useToneCategoriesQuery() {
@@ -148,12 +180,11 @@ export function useBulkCategorize() {
   return useMutation<{ status: string; updated: number }, Error, { ids: string[]; categoryId: string }, { before: Map<string, Partial<ActivityItem>> }>({
     mutationFn: ({ ids, categoryId }) => api.bulkManualCategorize(ids, categoryId),
     async onMutate({ ids, categoryId }) {
-      await qc.cancelQueries({ queryKey: ACTIVITY_KEY });
+      await cancelLists(qc);
       const patch = categoryPatch(qc.getQueryData<ToneCategory[]>(TONE_KEY), categoryId) ?? { category_id: categoryId };
       const before = new Map<string, Partial<ActivityItem>>();
       const set = new Set(ids);
-      qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => {
-        if (!items) return items;
+      mapRows(qc, (items) => {
         return items.map((t) => {
           if (!set.has(t.id)) return t;
           before.set(t.id, { category_id: t.category_id, category_name: t.category_name, parent_category_name: t.parent_category_name, category_source: t.category_source, category_confidence: t.category_confidence });
@@ -163,7 +194,7 @@ export function useBulkCategorize() {
       return { before };
     },
     onError(error, _v, ctx) {
-      qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) => items?.map((t) => (ctx?.before.has(t.id) ? { ...t, ...ctx.before.get(t.id) } : t)));
+      mapRows(qc, (items) => items.map((t) => (ctx?.before.has(t.id) ? { ...t, ...ctx.before.get(t.id) } : t)));
       notifyError("The category was not changed", errorMessage(error, "The payments are back as they were. Try again."));
     },
     onSettled: () => invalidateAggregates(qc),
@@ -179,11 +210,11 @@ export function useRestoreCategories() {
   return useMutation<{ status: string; updated: number }, Error, CategoryRestoreRow[]>({
     mutationFn: (rows) => api.restoreCategories(rows),
     async onMutate(rows) {
-      await qc.cancelQueries({ queryKey: ACTIVITY_KEY });
+      await cancelLists(qc);
       const byId = new Map(rows.map((r) => [r.transaction_id, r]));
       const cats = qc.getQueryData<ToneCategory[]>(TONE_KEY);
-      qc.setQueryData<ActivityItem[]>(ACTIVITY_KEY, (items) =>
-        items?.map((t) => {
+      mapRows(qc, (items) =>
+        items.map((t) => {
           const r = byId.get(t.id);
           if (!r) return t;
           const patch = r.category_id ? (categoryPatch(cats, r.category_id) ?? { category_id: r.category_id }) : { category_id: null, category_name: null, parent_category_name: null };
