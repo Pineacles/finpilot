@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment } from "react";
+import { AnimatePresence, useReducedMotion } from "motion/react";
 import { Money } from "@/components/fp/money";
 import { TransactionRow } from "@/components/activity/transaction-row";
 import type { DayGroup } from "@/lib/activity";
@@ -26,8 +26,13 @@ function toneOf(t: ActivityItem, categories: ReadonlyMap<string, ToneCategory>):
   return toneSlot(c.color_index);
 }
 
-function Group({ group, pending, ...rest }: Omit<ActivityListProps, "pending" | "days"> & { group: DayGroup; pending?: boolean }) {
+/** Rows from the top of the list that get layout animations; the rest are plain so a list of
+ *  hundreds never measures hundreds of rows on every change. */
+export const ANIMATED_ROWS = 40;
+
+function Group({ group, pending, firstIndex, ...rest }: Omit<ActivityListProps, "pending" | "days"> & { group: DayGroup; pending?: boolean; firstIndex: number }) {
   const { accounts, categories, onOpen, onCategory, onSplit, onDelete } = rest;
+  const reduced = useReducedMotion();
   return (
     <section aria-labelledby={`g-${group.key}`} className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between px-1">
@@ -35,10 +40,12 @@ function Group({ group, pending, ...rest }: Omit<ActivityListProps, "pending" | 
         <Money value={group.total} size="body" tone="muted" className="text-[13px] font-medium" />
       </div>
       <ul className={cn(pending ? "surface-pending" : "surface surface-flat md:rounded-[20px]", "overflow-hidden px-3 py-0.5 md:px-4 [&>li+li]:border-t [&>li+li]:border-border")}>
-        {group.items.map((t) => (
-          <Fragment key={t.id}>
+        <AnimatePresence initial={false}>
+          {group.items.map((t, i) => (
             <TransactionRow
+              key={t.id}
               t={t}
+              animated={!reduced && firstIndex + i < ANIMATED_ROWS}
               accountName={accounts.get(t.account_id)}
               tone={toneOf(t, categories)}
               onOpen={onOpen}
@@ -46,8 +53,8 @@ function Group({ group, pending, ...rest }: Omit<ActivityListProps, "pending" | 
               onSplit={onSplit}
               onDelete={onDelete}
             />
-          </Fragment>
-        ))}
+          ))}
+        </AnimatePresence>
       </ul>
     </section>
   );
@@ -55,11 +62,12 @@ function Group({ group, pending, ...rest }: Omit<ActivityListProps, "pending" | 
 
 /** The grouped list: the pending group first (dashed), then one card per day. */
 export function ActivityList({ pending, days, ...rest }: ActivityListProps) {
+  const groups = [...(pending ? [pending] : []), ...days];
+  const starts = groups.map((_, i) => groups.slice(0, i).reduce((n, g) => n + g.items.length, 0));
   return (
     <div className="flex flex-col gap-5">
-      {pending && <Group group={pending} pending {...rest} />}
-      {days.map((d) => (
-        <Group key={d.key} group={d} {...rest} />
+      {groups.map((g, i) => (
+        <Group key={g.key} group={g} pending={g === pending} firstIndex={starts[i]} {...rest} />
       ))}
     </div>
   );
