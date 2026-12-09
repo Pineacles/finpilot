@@ -370,6 +370,21 @@ async def update_transaction(
     )
 
 
+async def count_same_merchant(db: AsyncSession, user_id: str, transaction_id: str) -> int:
+    """How many OTHER transactions "use this category for my other payments" would reach: the same
+    merchant name, not void, not split (a split is its own decision and is skipped)."""
+    txn = await get_owned(db, Transaction, user_id, transaction_id)
+    split_ids = select(TransactionSplit.transaction_id)
+    query = select(func.count(Transaction.id)).where(
+        Transaction.user_id == user_id,
+        Transaction.merchant == txn.merchant,
+        Transaction.id != transaction_id,
+        Transaction.status != "void",
+        Transaction.id.not_in(split_ids),
+    )
+    return int((await db.execute(query)).scalar_one())
+
+
 def _soft_delete(txn: Transaction) -> None:
     """Void instead of delete: the row keeps its reference and key, so re-importing an overlapping
     statement does not bring it back. It is hidden from lists and stats and can be restored from
@@ -441,6 +456,10 @@ async def bulk_categorize(
         txn.category_id = category_id
         txn.category_source = source
         txn.category_confidence = None
+    # a category set on the transaction itself ends its split (the same rule as a single edit)
+    await db.execute(
+        delete(TransactionSplit).where(TransactionSplit.transaction_id.in_([t.id for t in txns]))
+    )
     await db.commit()
     if txns:
         from app.services import classifier

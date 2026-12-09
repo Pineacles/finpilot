@@ -75,6 +75,21 @@ async def get_transaction(
     return await provenance.get_dashboard_detail(db, user.id, transaction_id)
 
 
+class SimilarCount(BaseModel):
+    count: int
+
+
+@router.get("/transactions/{transaction_id}/similar-count", response_model=SimilarCount)
+async def similar_count(
+    transaction_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """How many other payments carry the same merchant name (what "use this category for my other
+    payments" would change). 404 for an unknown id or another user's."""
+    return SimilarCount(count=await transaction_service.count_same_merchant(db, user.id, transaction_id))
+
+
 @router.post("/transactions", response_model=TransactionResponse)
 async def create_transaction(
     body: TransactionCreate,

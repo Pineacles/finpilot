@@ -13,13 +13,14 @@ from app.api.deps.auth import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.category_averages import CategoryAveragesResponse, CategoryDetailResponse
+from app.schemas.merchant_stats import MerchantSpendingResponse
 from app.schemas.stats import (
     MonthlyStatsResponse,
     NetWorthResponse,
     SpendingByMonthResponse,
     YearlyStatsResponse,
 )
-from app.services import category_averages, stats_trend
+from app.services import category_averages, merchant_stats, stats_trend
 from app.services import stats as stats_service
 
 router = APIRouter(prefix="/api/dashboard/stats", tags=["stats"])
@@ -55,6 +56,18 @@ async def spending_by_month(
     settlements are excluded; pending purchases count and are reported in `pending`; the user's
     current month has `running: true`."""
     return await stats_trend.spending_by_month(db, user.id, months, level=level)
+
+
+@router.get("/merchants", response_model=MerchantSpendingResponse)
+async def merchants(
+    months: int = Query(default=6, ge=1, le=merchant_stats.MAX_MONTHS),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Spending per merchant over the last `months` months (the running one included): total, payments,
+    average, share and one amount per month. Same rules as the spending breakdowns."""
+    return await merchant_stats.spending_by_merchant(db, user.id, months, limit=limit)
 
 
 @router.get("/net-worth", response_model=NetWorthResponse)
